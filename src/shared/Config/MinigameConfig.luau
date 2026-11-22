@@ -1,0 +1,61 @@
+--!strict
+
+local GameTypes = require(script.Parent.Parent.Types.GameTypes)
+
+export type MinigameDefinition = GameTypes.MinigameDefinition
+export type MinigameId = GameTypes.MinigameId
+
+local MinigameConfig = {}
+
+MinigameConfig.Definitions = {
+	Sorting = {
+		Id = "Sorting" :: MinigameId,
+		Title = "Сортировка посылок",
+		Description = "Раскладывай целые коробки по символам и сбрасывай дрожащий брак в утиль.",
+		WingName = "Wing1_Sorting",
+		UnlockedAtAct = 1 :: GameTypes.ActId,
+		DurationSeconds = 75,
+		BaseReward = 35,
+		FailureNoisePenalty = 25,
+		MinPlayersRequired = 1,
+	},
+	FuseBox = {
+		Id = "FuseBox" :: MinigameId,
+		Title = "Калибровка щитка",
+		Description = "Повтори короткий световой код на рубильниках, пока команда держит коридор.",
+		WingName = "Wing2_Boiler",
+		UnlockedAtAct = 1 :: GameTypes.ActId,
+		DurationSeconds = 60,
+		BaseReward = 40,
+		FailureNoisePenalty = 35,
+		MinPlayersRequired = 1,
+	},
+	Boiler = {
+		Id = "Boiler" :: MinigameId,
+		Title = "Топка котла",
+		Description = "Носи уголь в котёл в условиях холода и не роняй пустые вагонетки.",
+		WingName = "Wing2_Boiler",
+		UnlockedAtAct = 2 :: GameTypes.ActId,
+		DurationSeconds = 85,
+		BaseReward = 55,
+		FailureNoisePenalty = 30,
+		MinPlayersRequired = 1,
+	},
+	RadioTower = {
+		Id = "RadioTower" :: MinigameId,
+		Title = "Запуск радиовышки",
+		Description = "Удерживай точки питания по сигналу на экране, пока Дежурный бродит в вестибюле.",
+		WingName = "Wing3_Archive",
+		UnlockedAtAct = 3 :: GameTypes.ActId,
+		DurationSeconds = 90,
+		BaseReward = 80,
+		FailureNoisePenalty = 45,
+		MinPlayersRequired = 1,
+	},
+} :: { [MinigameId]: MinigameDefinition }
+
+function MinigameConfig.Get(id: MinigameId): MinigameDefinition?
+	return MinigameConfig.Definitions[id]
+end
+
+return MinigameConfig
