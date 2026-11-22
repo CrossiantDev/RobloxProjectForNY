@@ -1,0 +1,220 @@
+--!strict
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local ShopCatalog = require(ReplicatedStorage.Shared.Config.ShopCatalog)
+local StoryConfig = require(ReplicatedStorage.Shared.Config.StoryConfig)
+local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local GameStateService = require(script.Parent.GameStateService)
+
+local InventoryService = {}
+
+local _trove = Trove.new()
+local _initialized = false
+local _inventories: { [Player]: { [string]: number } } = {}
+
+local function copyInventory(inv: { [string]: number }): { [string]: number }
+	return table.clone(inv)
+end
+
+local function updateObjectiveBoard(actId: GameTypes.ActId, isFinale: boolean)
+	local interactables = Workspace:FindFirstChild("Interactables")
+	if interactables == nil then
+		return
+	end
+	local board = interactables:FindFirstChild("ObjectiveBoard")
+	if board == nil then
+		return
+	end
+	local sg = board:FindFirstChildOfClass("SurfaceGui")
+	if sg == nil then
+		return
+	end
+	local label = sg:FindFirstChildOfClass("TextLabel")
+	if label == nil then
+		return
+	end
+
+	if isFinale then
+		label.Text =
+			"ЦЕЛЬ СМЕНЫ\nВорота гаража открыты!\nВперёд к выходу"
+	else
+		local actMeta = StoryConfig.Acts[actId]
+		if actMeta ~= nil then
+			label.Text =
+				string.format("ЦЕЛЬ СМЕНЫ\n%s\n%s", actMeta.Title, actMeta.Objective)
+		end
+	end
+end
+
+local function unlockDoorsForItem(itemId: string)
+	local interactables = Workspace:FindFirstChild("Interactables")
+	if interactables == nil then
+		return
+	end
+
+	local unlockedDoorIds: { [string]: boolean } = {}
+
+	for _, child in ipairs(interactables:GetChildren()) do
+		if child:IsA("BasePart") then
+			local reqId = child:GetAttribute("RequiredItemId")
+			local isLocked = child:GetAttribute("IsLocked")
+			if reqId == itemId and isLocked == true then
+				child:SetAttribute("IsLocked", false)
+				child.CanCollide = false
+				child.Transparency = 1
+				local doorId = child:GetAttribute("DoorId")
+				if typeof(doorId) == "string" then
+					unlockedDoorIds[doorId] = true
+				end
+			end
+		end
+	end
+
+	for _, child in ipairs(interactables:GetChildren()) do
+		if child:IsA("BasePart") and string.sub(child.Name, 1, 5) == "Lamp_" then
+			local doorId = child:GetAttribute("DoorId")
+			if typeof(doorId) == "string" and unlockedDoorIds[doorId] == true then
+				child.Color = Color3.fromRGB(60, 255, 110)
+			end
+		end
+	end
+end
+
+local function advanceStoryForProgressItem(itemId: string)
+	local event = RemoteNames.GetEvent(RemoteNames.Events.MatchStateChanged)
+	if itemId == "BoilerPass" and GameStateService.GetCurrentAct() < 2 then
+		GameStateService.SetAct(2)
+		GameStateService.SetPhase("Act2")
+		updateObjectiveBoard(2, false)
+	elseif itemId == "ArchiveKey" and GameStateService.GetCurrentAct() < 3 then
+		GameStateService.SetAct(3)
+		GameStateService.SetPhase("Act3")
+		updateObjectiveBoard(3, false)
+	elseif itemId == "GarageCode" then
+		GameStateService.SetPhase("Finale")
+		updateObjectiveBoard(3, true)
+	end
+
+	if event ~= nil then
+		event:FireAllClients({
+			Act = GameStateService.GetCurrentAct(),
+			Phase = GameStateService.GetCurrentPhase(),
+		})
+	end
+end
+
+function InventoryService.GetInventory(player: Player): { [string]: number }
+	local inv = _inventories[player]
+	if inv == nil then
+		return {}
+	end
+	return copyInventory(inv)
+end
+
+function InventoryService.GetCount(player: Player, itemId: string): number
+	local inv = _inventories[player]
+	if inv == nil then
+		return 0
+	end
+	return inv[itemId] or 0
+end
+
+function InventoryService.HasItem(player: Player, itemId: string): boolean
+	return InventoryService.GetCount(player, itemId) > 0
+end
+
+function InventoryService.CanAddItem(player: Player, item: ShopCatalog.ShopItem): (boolean, string?)
+	local currentCount = InventoryService.GetCount(player, item.Id)
+	if item.MaxOwned ~= nil and currentCount >= item.MaxOwned then
+		return false, "Достигнут лимит предмета"
+	end
+	return true, nil
+end
+
+function InventoryService.GrantItem(player: Player, item: ShopCatalog.ShopItem): boolean
+	local canAdd = InventoryService.CanAddItem(player, item)
+	if not canAdd then
+		return false
+	end
+
+	local inv = _inventories[player]
+	if inv == nil then
+		inv = {}
+		_inventories[player] = inv
+	end
+
+	inv[item.Id] = (inv[item.Id] or 0) + 1
+
+	local invEvent = RemoteNames.GetEvent(RemoteNames.Events.InventoryChanged)
+	if invEvent ~= nil then
+		invEvent:FireClient(player, copyInventory(inv))
+	end
+
+	if item.Category == "Progress" then
+		unlockDoorsForItem(item.Id)
+		advanceStoryForProgressItem(item.Id)
+	end
+
+	return true
+end
+
+function InventoryService.ConsumeItem(player: Player, itemId: string): boolean
+	local inv = _inventories[player]
+	if inv == nil then
+		return false
+	end
+	local count = inv[itemId] or 0
+	if count <= 0 then
+		return false
+	end
+	inv[itemId] = count - 1
+	if inv[itemId] == 0 then
+		inv[itemId] = nil
+	end
+
+	local invEvent = RemoteNames.GetEvent(RemoteNames.Events.InventoryChanged)
+	if invEvent ~= nil then
+		invEvent:FireClient(player, copyInventory(inv))
+	end
+	return true
+end
+
+function InventoryService.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+end
+
+function InventoryService.Start()
+	local function onPlayerAdded(player: Player)
+		if _inventories[player] == nil then
+			_inventories[player] = {}
+		end
+		local invEvent = RemoteNames.GetEvent(RemoteNames.Events.InventoryChanged)
+		if invEvent ~= nil then
+			invEvent:FireClient(player, copyInventory(_inventories[player]))
+		end
+	end
+
+	_trove:Connect(Players.PlayerAdded, onPlayerAdded)
+	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		_inventories[player] = nil
+	end)
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		onPlayerAdded(player)
+	end
+end
+
+function InventoryService.Destroy()
+	_trove:Clean()
+end
+
+return InventoryService

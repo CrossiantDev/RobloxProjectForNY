@@ -1,0 +1,234 @@
+--!strict
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
+local ShopCatalog = require(ReplicatedStorage.Shared.Config.ShopCatalog)
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local GameStateService = require(script.Parent.GameStateService)
+local InventoryService = require(script.Parent.InventoryService)
+
+local EconomyService = {}
+
+local PURCHASE_COOLDOWN_SECONDS = 0.35
+local KIOSK_MAX_DISTANCE = GameConfig.PROMPT_MAX_DISTANCE + 7
+
+local _trove = Trove.new()
+local _initialized = false
+local _balances: { [Player]: number } = {}
+local _lastPurchaseTime: { [Player]: number } = {}
+
+local function syncBalance(player: Player)
+	local currencyEvent = RemoteNames.GetEvent(RemoteNames.Events.CurrencyChanged)
+	if currencyEvent ~= nil then
+		currencyEvent:FireClient(player, _balances[player] or 0)
+	end
+end
+
+local function isNearKiosk(player: Player): boolean
+	local character = player.Character
+	if character == nil then
+		return false
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return false
+	end
+	local interactables = Workspace:FindFirstChild("Interactables")
+	if interactables == nil then
+		return false
+	end
+	local kioskAnchor = interactables:FindFirstChild("Kiosk_Shop")
+	if kioskAnchor == nil or not kioskAnchor:IsA("BasePart") then
+		return false
+	end
+	return (root.Position - kioskAnchor.Position).Magnitude <= KIOSK_MAX_DISTANCE
+end
+
+local function sendShopFeedback(player: Player, success: boolean, itemId: string, message: string)
+	local feedbackEvent = RemoteNames.GetEvent(RemoteNames.Events.ShopFeedback)
+	if feedbackEvent ~= nil then
+		feedbackEvent:FireClient(player, {
+			Success = success,
+			ItemId = itemId,
+			Message = message,
+		})
+	end
+end
+
+function EconomyService.GetBalance(player: Player): number
+	return _balances[player] or 0
+end
+
+function EconomyService.AddTokens(player: Player, amount: number)
+	if amount <= 0 then
+		return
+	end
+	_balances[player] = (_balances[player] or 0) + math.floor(amount)
+	syncBalance(player)
+end
+
+function EconomyService.SpendTokens(player: Player, amount: number): boolean
+	if amount <= 0 then
+		return false
+	end
+	local current = _balances[player] or 0
+	if current < amount then
+		return false
+	end
+	_balances[player] = current - amount
+	syncBalance(player)
+	return true
+end
+
+function EconomyService.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+end
+
+function EconomyService.Start()
+	local function onPlayerAdded(player: Player)
+		if _balances[player] == nil then
+			_balances[player] = GameConfig.STARTING_TOKENS
+		end
+		syncBalance(player)
+	end
+
+	_trove:Connect(Players.PlayerAdded, onPlayerAdded)
+	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		_balances[player] = nil
+		_lastPurchaseTime[player] = nil
+	end)
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		onPlayerAdded(player)
+	end
+
+	local purchaseFn = RemoteNames.GetFunction(RemoteNames.Functions.PurchaseItem)
+	if purchaseFn ~= nil then
+		purchaseFn.OnServerInvoke = function(player: Player, rawItemId: unknown)
+			local now = os.clock()
+			local last = _lastPurchaseTime[player] or 0
+			if now - last < PURCHASE_COOLDOWN_SECONDS then
+				return {
+					Success = false,
+					Message = "Слишком частые нажатия",
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+			_lastPurchaseTime[player] = now
+
+			if typeof(rawItemId) ~= "string" then
+				return {
+					Success = false,
+					Message = "Некорректный товар",
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
+			local item = ShopCatalog.GetItem(rawItemId)
+			if item == nil then
+				return {
+					Success = false,
+					Message = "Товар не найден",
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
+			if not isNearKiosk(player) then
+				sendShopFeedback(
+					player,
+					false,
+					item.Id,
+					"Подойди ближе к Киоску"
+				)
+				return {
+					Success = false,
+					Message = "Подойди ближе к Киоску",
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
+			if GameStateService.GetCurrentAct() < item.RequiredAct then
+				local msg = string.format("Откроется в Акте %d", item.RequiredAct)
+				sendShopFeedback(player, false, item.Id, msg)
+				return {
+					Success = false,
+					Message = msg,
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
+			local canAdd, limitReason = InventoryService.CanAddItem(player, item)
+			if not canAdd then
+				local msg = limitReason or "Уже куплено"
+				sendShopFeedback(player, false, item.Id, msg)
+				return {
+					Success = false,
+					Message = msg,
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
+			if not EconomyService.SpendTokens(player, item.Price) then
+				sendShopFeedback(player, false, item.Id, "Недостаточно талонов")
+				return {
+					Success = false,
+					Message = "Недостаточно талонов",
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
+			local granted = InventoryService.GrantItem(player, item)
+			if not granted then
+				EconomyService.AddTokens(player, item.Price)
+				sendShopFeedback(
+					player,
+					false,
+					item.Id,
+					"Не удалось выдать предмет"
+				)
+				return {
+					Success = false,
+					Message = "Не удалось выдать предмет",
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
+			local okMsg = string.format("Куплено: %s", item.Title)
+			sendShopFeedback(player, true, item.Id, okMsg)
+			return {
+				Success = true,
+				Message = okMsg,
+				NewBalance = EconomyService.GetBalance(player),
+			}
+		end
+	end
+
+	local initStateFn = RemoteNames.GetFunction(RemoteNames.Functions.GetInitialState)
+	if initStateFn ~= nil then
+		initStateFn.OnServerInvoke = function(player: Player)
+			if _balances[player] == nil then
+				_balances[player] = GameConfig.STARTING_TOKENS
+			end
+			return {
+				Act = GameStateService.GetCurrentAct(),
+				Phase = GameStateService.GetCurrentPhase(),
+				Tokens = EconomyService.GetBalance(player),
+				Inventory = InventoryService.GetInventory(player),
+			}
+		end
+	end
+end
+
+function EconomyService.Destroy()
+	_trove:Clean()
+end
+
+return EconomyService

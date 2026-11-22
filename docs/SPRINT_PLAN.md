@@ -24,10 +24,10 @@
 - [x] Подготовлена структура папок и `ScreenGui` в открытом плейсе `The Station #66` через `Roblox_Studio` MCP, запущен `rojo serve`.
 
 ### Блок Б — Серый прототип хаба и первый вертикальный тест (Дни 2–7)
-- [ ] Подключить Rojo в Studio (`Plugins -> Rojo -> Connect`) и убедиться в выводе `[Station66 Server] Ready` и `[Station66 Client] Ready`.
-- [ ] Собрать серый прототип вестибюля (`Hub_Lobby`), стойки Киоска «Дежурный», стартовых спавнов и запертой двери Акта 1.
-- [ ] Разметить зоны `Workspace.Zones` и подключить `ZoneService` поверх `ZonePlus`.
-- [ ] Реализовать базовые `EconomyService`, `InventoryService` и `ShopController` с покупкой фонарика через `ProximityPrompt` киоска.
-- [ ] Привязать включение фонарика и использование предмета через `ContextActionService` (сенсорные кнопки справа снизу).
+- [x] Подключить Rojo в Studio (`Plugins -> Rojo -> Connect`) и убедиться в выводе `[Station66 Server] Ready` и `[Station66 Client] Ready`.
+- [x] Собрать серый прототип вестибюля (`Hub_Lobby`), стойки Киоска «Дежурный», стартовых спавнов и запертой двери Акта 1.
+- [x] Настроить зимний холодный туман и атмосферу (`Lighting` / `Atmosphere`) и разметить `Zone_HubLobby` для `ZoneService` (`ZonePlus`).
+- [x] Реализовать `EconomyService`, `InventoryService` (с авто-разблокировкой дверей по пропускам) и `ShopController` с покупкой через `ProximityPrompt` киоска.
+- [x] Привязать включение фонарика (`LightingController` + `InputController`) через `ContextActionService` и собрать мобильный `HUD_Mobile` (`TopbarPlus` + `Lucide`) и `ShopUI`.
+- [x] Проверить хаб, HUD и `ShopUI` в `Device Simulator` (`iPhone 17 Pro`) с `screen_capture` и нулём ошибок в `get_console_output`.
 - [ ] До 30 ноября сгенерировать в Tripo AI первую партию моделей (Монстр, Киоск, Шкатулка, Снегоход), чтобы не потерять ноябрьские 300 кредитов.
-- [ ] Проверить хаб в `Device Simulator` (iPhone / Android) с `screen_capture` и нулём ошибок в `get_console_output`.

@@ -5,7 +5,11 @@ local ServerScriptService = game:GetService("ServerScriptService")
 
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
+
+local EconomyService = require(script.Services.EconomyService)
 local GameStateService = require(script.Services.GameStateService)
+local InventoryService = require(script.Services.InventoryService)
+local ZoneService = require(script.Services.ZoneService)
 
 local function verifyModule(label: string, moduleInstance: Instance?)
 	assert(
@@ -47,6 +51,9 @@ verifyDependencies()
 
 local services = {
 	GameStateService,
+	InventoryService,
+	EconomyService,
+	ZoneService,
 }
 
 for _, service in ipairs(services) do
