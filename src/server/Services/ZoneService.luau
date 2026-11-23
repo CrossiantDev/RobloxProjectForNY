@@ -22,14 +22,68 @@ local TRACKED_ZONES = {
 	"Zone_Wing3_Archive",
 	"Zone_Garage",
 	"Zone_Finale",
+	"Zone_Warehouse",
 }
 
 local _trove = Trove.new()
 local _initialized = false
 local _playersInHub: { [Player]: boolean } = {}
 local _playerZones: { [Player]: string } = {}
+local _zoneParts: { [string]: BasePart } = {}
+
+local function isPointInsidePart(part: BasePart, worldPos: Vector3): boolean
+	local localPos = part.CFrame:PointToObjectSpace(worldPos)
+	local half = part.Size * 0.5
+	return math.abs(localPos.X) <= half.X
+		and math.abs(localPos.Y) <= half.Y
+		and math.abs(localPos.Z) <= half.Z
+end
+
+local function syncPlayerZoneByPosition(player: Player)
+	local char = player.Character
+	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local pos = root.Position
+
+	local hubPart = _zoneParts["Zone_HubLobby"]
+	local inHubNow = if hubPart ~= nil then isPointInsidePart(hubPart, pos) else false
+	if _playersInHub[player] ~= inHubNow then
+		_playersInHub[player] = inHubNow
+		player:SetAttribute("InHub", inHubNow)
+		if inHubNow then
+			ZoneService.PlayerEnteredHub:Fire(player)
+		else
+			ZoneService.PlayerExitedHub:Fire(player)
+		end
+	end
+
+	for _, zoneName in ipairs(TRACKED_ZONES) do
+		local part = _zoneParts[zoneName]
+		if part ~= nil and isPointInsidePart(part, pos) then
+			if _playerZones[player] ~= zoneName then
+				_playerZones[player] = zoneName
+				player:SetAttribute("CurrentZone", zoneName)
+				ZoneService.PlayerZoneChanged:Fire(player, zoneName)
+			end
+			break
+		end
+	end
+end
 
 function ZoneService.IsPlayerInHub(player: Player): boolean
+	local char = player.Character
+	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	local hubPart = _zoneParts["Zone_HubLobby"]
+	if root ~= nil and root:IsA("BasePart") and hubPart ~= nil then
+		local inside = isPointInsidePart(hubPart, root.Position)
+		if _playersInHub[player] ~= inside then
+			_playersInHub[player] = inside
+			player:SetAttribute("InHub", inside)
+		end
+		return inside
+	end
 	return _playersInHub[player] == true
 end
 
@@ -67,6 +121,9 @@ function ZoneService.Start()
 	for _, zoneName in ipairs(TRACKED_ZONES) do
 		local zonePart = zonesFolder:FindFirstChild(zoneName)
 		if zonePart ~= nil then
+			if zonePart:IsA("BasePart") then
+				_zoneParts[zoneName] = zonePart
+			end
 			local zone = ZonePlus.new(zonePart)
 			_trove:Add(zone, "destroy")
 
@@ -80,6 +137,10 @@ function ZoneService.Start()
 						_playersInHub[player] = true
 						player:SetAttribute("InHub", true)
 						ZoneService.PlayerEnteredHub:Fire(player)
+					elseif _playersInHub[player] then
+						_playersInHub[player] = false
+						player:SetAttribute("InHub", false)
+						ZoneService.PlayerExitedHub:Fire(player)
 					end
 				end),
 				"Disconnect"
@@ -116,6 +177,16 @@ function ZoneService.Start()
 		player:SetAttribute("InHub", true)
 		player:SetAttribute("CurrentZone", "Zone_HubLobby")
 	end
+
+	-- Резервная синхронизация зон после телепортов (лифт, респавн, PivotTo)
+	_trove:Add(task.spawn(function()
+		while true do
+			task.wait(0.5)
+			for _, player in ipairs(Players:GetPlayers()) do
+				syncPlayerZoneByPosition(player)
+			end
+		end
+	end))
 end
 
 function ZoneService.Destroy()

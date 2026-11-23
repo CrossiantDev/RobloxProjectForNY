@@ -9,6 +9,8 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local RagdollService = require(script.Parent.RagdollService)
+
 local ReviveService = {}
 
 ReviveService.AllPlayersDowned = Signal.new()
@@ -43,11 +45,31 @@ local function clearPrompt(player: Player)
 	end
 end
 
+local function setFrostVisual(char: Model, enabled: boolean)
+	local existingHighlight = char:FindFirstChild("FrostbiteHighlight")
+	if enabled then
+		if existingHighlight == nil then
+			local hl = Instance.new("Highlight")
+			hl.Name = "FrostbiteHighlight"
+			hl.FillColor = Color3.fromRGB(130, 210, 255)
+			hl.FillTransparency = 0.45
+			hl.OutlineColor = Color3.fromRGB(220, 245, 255)
+			hl.OutlineTransparency = 0.1
+			hl.Parent = char
+		end
+	else
+		if existingHighlight ~= nil then
+			existingHighlight:Destroy()
+		end
+	end
+end
+
 local function applyMovementState(player: Player, isDowned: boolean)
 	local char = player.Character
 	if char == nil then
 		return
 	end
+	setFrostVisual(char, isDowned)
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hum ~= nil then
 		if isDowned then
@@ -56,6 +78,7 @@ local function applyMovementState(player: Player, isDowned: boolean)
 		else
 			hum.WalkSpeed = DEFAULT_WALK_SPEED
 			hum.JumpPower = DEFAULT_JUMP_POWER
+			hum.Health = hum.MaxHealth
 		end
 	end
 end
@@ -75,7 +98,7 @@ local function checkAllDowned()
 	end
 
 	_resetPending = true
-	task.delay(2.0, function()
+	task.delay(3.0, function()
 		ReviveService.AllPlayersDowned:Fire()
 		ReviveService.ResetAllToHub()
 		_resetPending = false
@@ -112,6 +135,7 @@ function ReviveService.RevivePlayer(player: Player)
 	_immuneUntil[player] = os.clock() + IMMUNITY_AFTER_REVIVE_SECONDS
 	player:SetAttribute("IsDowned", false)
 	clearPrompt(player)
+	RagdollService.Unragdoll(player)
 	applyMovementState(player, false)
 	broadcastDowned(player, false)
 end
@@ -168,6 +192,7 @@ function ReviveService.ResetAllToHub()
 
 	for index, player in ipairs(Players:GetPlayers()) do
 		ReviveService.RevivePlayer(player)
+		RagdollService.Unragdoll(player)
 		local char = player.Character
 		if char ~= nil and char.PrimaryPart ~= nil and #spawnPoints > 0 then
 			local targetSpawn = spawnPoints[((index - 1) % #spawnPoints) + 1]

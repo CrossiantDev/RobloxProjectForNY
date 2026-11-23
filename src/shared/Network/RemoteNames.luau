@@ -19,6 +19,7 @@ RemoteNames.Events = {
 	NoteCollected = "NoteCollected",
 	PlayerDownedChanged = "PlayerDownedChanged",
 	ShopFeedback = "ShopFeedback",
+	MonsterCombatEvent = "MonsterCombatEvent",
 }
 
 RemoteNames.Functions = {

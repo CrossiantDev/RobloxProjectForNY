@@ -13,6 +13,31 @@ local GameConfig = {
 	NOISE_ALERT_THRESHOLD = 100,
 	NOISE_DECAY_PER_SECOND = 4,
 
+	-- Боевые параметры монстра («Запоздавший Дежурный»)
+	MONSTER_PATROL_SPEED = 10.5,
+	MONSTER_INVESTIGATE_SPEED = 13.5,
+	MONSTER_CHASE_SPEED = 16.5,
+	MONSTER_VISION_RANGE = 56,
+	MONSTER_ATTACK_RANGE = 6.5,
+	MONSTER_ATTACK_DAMAGE = 35,
+	MONSTER_ATTACK_COOLDOWN = 2.1,
+	MONSTER_KNOCKBACK_SPEED = 56,
+	MONSTER_KNOCKBACK_UP = 24,
+	MONSTER_RAGDOLL_DURATION = 1.6,
+	MONSTER_FINISHER_HP_THRESHOLD = 40,
+	MONSTER_FINISHER_IMPACT_DELAY = 1.15,
+	MONSTER_FINISHER_DURATION = 1.85,
+	MONSTER_MEMORY_SECONDS = 5.5,
+
+	-- Опциональные опубликованные AnimationId (если пусто — берутся локальные KeyframeSequence)
+	MONSTER_ANIMATION_IDS = {
+		Walk = "",
+		Run = "",
+		Attack = "",
+		Recover = "",
+		Finisher = "",
+	},
+
 	-- Мобильные настройки интеракции и камеры
 	PROMPT_MAX_DISTANCE = 9,
 	CAMERA_MIN_ZOOM = 4,
