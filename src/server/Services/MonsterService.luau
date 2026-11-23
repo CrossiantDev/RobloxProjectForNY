@@ -47,8 +47,17 @@ local function collectWaypoints(): { BasePart }
 	local act = GameStateService.GetCurrentAct()
 	for _, child in ipairs(folder:GetChildren()) do
 		if child:IsA("BasePart") then
-			local isHub = string.sub(child.Name, 1, 7) == "Hub_WP_"
-			if not isHub or act >= 3 then
+			local name = child.Name
+			local include = string.sub(name, 1, 9) == "Wing1_WP_"
+				or (act >= 2 and string.sub(name, 1, 9) == "Wing2_WP_")
+				or (
+					act >= 3
+					and (
+						string.sub(name, 1, 9) == "Wing3_WP_"
+						or string.sub(name, 1, 7) == "Hub_WP_"
+					)
+				)
+			if include then
 				table.insert(list, child)
 			end
 		end
@@ -57,6 +66,13 @@ local function collectWaypoints(): { BasePart }
 		return a.Name < b.Name
 	end)
 	return list
+end
+
+local function setState(nextState: MonsterState)
+	_state = nextState
+	if _monsterModel ~= nil then
+		_monsterModel:SetAttribute("State", nextState)
+	end
 end
 
 local function isPlayerTargetable(player: Player): boolean
@@ -193,12 +209,12 @@ function MonsterService.Investigate(position: Vector3)
 		return
 	end
 	_investigateTarget = position
-	_state = "Investigate"
+	setState("Investigate")
 end
 
 function MonsterService.Stun(durationSeconds: number?)
 	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
-	_state = "Stunned"
+	setState("Stunned")
 	_stunUntil = os.clock() + dur
 	_chaseTarget = nil
 	_investigateTarget = nil
@@ -213,7 +229,7 @@ function MonsterService.ResetToFarWaypoint()
 	if mModel == nil or mRoot == nil then
 		return
 	end
-	_state = "Patrol"
+	setState("Patrol")
 	_chaseTarget = nil
 	_investigateTarget = nil
 	local farPos = getFarthestWaypointPos(Vector3.zero)
@@ -284,7 +300,7 @@ function MonsterService.Start()
 					if farPos ~= nil and _monsterModel ~= nil then
 						_monsterModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
 					end
-					_state = "Patrol"
+					setState("Patrol")
 				end
 				continue
 			end
@@ -292,12 +308,12 @@ function MonsterService.Start()
 			local seen = findNearestVisibleTarget()
 			if seen ~= nil then
 				_chaseTarget = seen
-				_state = "Chase"
+				setState("Chase")
 			elseif _state == "Chase" then
 				local target = _chaseTarget
 				if target == nil or not isPlayerTargetable(target) then
 					_chaseTarget = nil
-					_state = "Patrol"
+					setState("Patrol")
 				end
 			end
 
@@ -310,10 +326,10 @@ function MonsterService.Start()
 						_lastAttackTime = os.clock()
 						ReviveService.DownPlayer(_chaseTarget)
 						_chaseTarget = nil
-						_state = "Patrol"
+						setState("Patrol")
 					elseif dist > VISION_RANGE * 1.35 then
 						_chaseTarget = nil
-						_state = "Patrol"
+						setState("Patrol")
 					end
 				end
 			end
@@ -348,7 +364,7 @@ function MonsterService.Start()
 				_investigateTarget = nil
 				moveAlongPath(targetPos, 8)
 				if _state == "Investigate" then
-					_state = "Patrol"
+					setState("Patrol")
 				end
 			else
 				hum.WalkSpeed = PATROL_SPEED

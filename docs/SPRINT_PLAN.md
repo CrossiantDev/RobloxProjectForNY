@@ -37,4 +37,4 @@
 - [x] Создан базовый `Humanoid`-риг монстра `ServerStorage.Assets.MonsterRig.StationWatcher` (с красным фонарём и читаемым силуэтом; позже заменяется моделью из Tripo AI + Mixamo).
 - [x] Реализованы `NoiseService`, `ReviveService` (обморожение 25с, подъём за 3с, мягкий сброс при падении команды) и серверный FSM монстра в `MonsterService` (`Patrol`, `Investigate`, `Chase`, `Stunned`).
 - [x] `ZoneService` и `HudController` обновлены под все 6 зон станции.
-- [ ] Подключить Rojo в Studio после перезапуска и протестировать живой FSM монстра + `ReviveService` в плейтесте.
+- [x] Подключить Rojo в Studio после перезапуска и протестировать живой FSM монстра + `ReviveService` в плейтесте.
