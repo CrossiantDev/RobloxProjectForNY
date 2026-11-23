@@ -443,9 +443,9 @@ local function performFinisher(target: Player)
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
 	local victimPos = Vector3.new(
-		monsterPos.X + dirToVictim.X * 3.8,
+		monsterPos.X + dirToVictim.X * 4.8,
 		tRoot.Position.Y,
-		monsterPos.Z + dirToVictim.Z * 3.8
+		monsterPos.Z + dirToVictim.Z * 4.8
 	)
 	mModel:PivotTo(CFrame.lookAt(monsterPos, Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)))
 
@@ -527,7 +527,7 @@ local function moveAlongPath(
 
 	local path = PathfindingService:CreatePath({
 		AgentRadius = 2.0,
-		AgentHeight = 6.8,
+		AgentHeight = 9.5,
 		AgentCanJump = false,
 		WaypointSpacing = 5,
 	})

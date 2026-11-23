@@ -120,14 +120,14 @@ local function playFinisherCamera(monsterRoot: BasePart, impactDelay: number)
 		local shakeMag = 0.08 + progress * 0.32
 		local jitter =
 			Vector3.new((math.random() - 0.5) * shakeMag, (math.random() - 0.5) * shakeMag, 0)
-		local lookAtHead = monsterRoot.Position + Vector3.new(0, 1.9, 0)
+		local lookAtHead = monsterRoot.Position + Vector3.new(0, 3.0, 0)
 		local forward = monsterRoot.CFrame.LookVector
 		local right = monsterRoot.CFrame.RightVector
-		local dist = 5.2 - progress * 1.4
+		local dist = 6.4 - progress * 1.6
 		local camPos = monsterRoot.Position
 			+ forward * dist
 			+ right * (0.6 - progress * 0.4)
-			+ Vector3.new(0, 0.9, 0)
+			+ Vector3.new(0, 1.2, 0)
 			+ jitter
 		cam.CFrame = CFrame.lookAt(camPos, lookAtHead)
 	end)

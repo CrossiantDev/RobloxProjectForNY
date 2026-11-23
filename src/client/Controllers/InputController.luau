@@ -47,6 +47,7 @@ end
 
 function InputController.Start()
 	local localPlayer = Players.LocalPlayer
+	localPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
 	localPlayer.CameraMinZoomDistance = GameConfig.CAMERA_MIN_ZOOM
 	localPlayer.CameraMaxZoomDistance = GameConfig.CAMERA_MAX_ZOOM
 

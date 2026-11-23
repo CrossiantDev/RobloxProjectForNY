@@ -18,7 +18,7 @@ local GameConfig = {
 	MONSTER_INVESTIGATE_SPEED = 13.5,
 	MONSTER_CHASE_SPEED = 16.5,
 	MONSTER_VISION_RANGE = 56,
-	MONSTER_ATTACK_RANGE = 6.5,
+	MONSTER_ATTACK_RANGE = 7.2,
 	MONSTER_ATTACK_DAMAGE = 35,
 	MONSTER_ATTACK_COOLDOWN = 2.1,
 	MONSTER_KNOCKBACK_SPEED = 56,
@@ -38,10 +38,10 @@ local GameConfig = {
 		Finisher = "",
 	},
 
-	-- Мобильные настройки интеракции и камеры
+	-- Мобильные настройки интеракции и камеры (вид от 1 лица)
 	PROMPT_MAX_DISTANCE = 9,
-	CAMERA_MIN_ZOOM = 4,
-	CAMERA_MAX_ZOOM = 10,
+	CAMERA_MIN_ZOOM = 0.5,
+	CAMERA_MAX_ZOOM = 0.5,
 	STARTING_TOKENS = 20,
 }
 
