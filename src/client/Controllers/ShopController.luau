@@ -46,7 +46,7 @@ end
 
 local function refreshCards()
 	if _balanceLabel ~= nil then
-		_balanceLabel.Text = string.format("Талоны: %d", _currentBalance)
+		_balanceLabel.Text = string.format("КАССА: %d", _currentBalance)
 	end
 
 	for itemId, entry in pairs(_cardsById) do
@@ -55,22 +55,22 @@ local function refreshCards()
 		local owned = _inventory[itemId] or 0
 
 		if _currentAct < item.RequiredAct then
-			button.Text = string.format("Акт %d", item.RequiredAct)
-			button.BackgroundColor3 = Color3.fromRGB(70, 76, 90)
+			button.Text = string.format("АКТ %d", item.RequiredAct)
+			button.BackgroundColor3 = Color3.fromRGB(92, 84, 73)
 			button.Active = false
 		elseif item.MaxOwned ~= nil and owned >= item.MaxOwned then
 			button.Text = if item.MaxOwned == 1
-				then "Куплено"
-				else string.format("Макс (%d)", owned)
-			button.BackgroundColor3 = Color3.fromRGB(58, 92, 120)
+				then "ПОЛУЧЕНО"
+				else string.format("МАКС (%d)", owned)
+			button.BackgroundColor3 = Color3.fromRGB(27, 58, 107)
 			button.Active = false
 		elseif _currentBalance < item.Price then
-			button.Text = string.format("Нужно %d", item.Price)
-			button.BackgroundColor3 = Color3.fromRGB(115, 65, 70)
+			button.Text = string.format("НУЖНО %d ЖЕТ.", item.Price)
+			button.BackgroundColor3 = Color3.fromRGB(98, 72, 66)
 			button.Active = true
 		else
-			button.Text = string.format("Купить • %d", item.Price)
-			button.BackgroundColor3 = Color3.fromRGB(45, 130, 95)
+			button.Text = string.format("ВЫДАТЬ • %d", item.Price)
+			button.BackgroundColor3 = Color3.fromRGB(179, 38, 30)
 			button.Active = true
 		end
 	end
