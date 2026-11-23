@@ -9,6 +9,9 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local EconomyService = require(script.Services.EconomyService)
 local GameStateService = require(script.Services.GameStateService)
 local InventoryService = require(script.Services.InventoryService)
+local MonsterService = require(script.Services.MonsterService)
+local NoiseService = require(script.Services.NoiseService)
+local ReviveService = require(script.Services.ReviveService)
 local ZoneService = require(script.Services.ZoneService)
 
 local function verifyModule(label: string, moduleInstance: Instance?)
@@ -54,6 +57,9 @@ local services = {
 	InventoryService,
 	EconomyService,
 	ZoneService,
+	NoiseService,
+	ReviveService,
+	MonsterService,
 }
 
 for _, service in ipairs(services) do

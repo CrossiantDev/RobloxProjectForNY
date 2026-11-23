@@ -56,16 +56,32 @@ local function setMatchState(actId: GameTypes.ActId, phase: string)
 	end
 end
 
-local function updateZoneBadge(inHub: unknown)
+local ZONE_LABELS: { [string]: string } = {
+	Zone_HubLobby = "ВЕСТИБЮЛЬ",
+	Zone_Wing1_Sorting = "СКЛАД",
+	Zone_Wing2_Boiler = "КОТЕЛЬНАЯ",
+	Zone_Wing3_Archive = "АРХИВ",
+	Zone_Garage = "ГАРАЖ",
+	Zone_Finale = "ФИНАЛ",
+}
+
+local function updateZoneBadge(zoneName: unknown, inHub: unknown)
 	if _zoneLabel == nil then
 		return
 	end
+	if typeof(zoneName) == "string" and ZONE_LABELS[zoneName] ~= nil then
+		_zoneLabel.Text = ZONE_LABELS[zoneName]
+		_zoneLabel.TextColor3 = if zoneName == "Zone_HubLobby"
+			then Color3.fromRGB(27, 58, 107)
+			else Color3.fromRGB(179, 38, 30)
+		return
+	end
 	if inHub == false then
-		_zoneLabel.Text = "За порогом"
-		_zoneLabel.TextColor3 = Color3.fromRGB(255, 195, 130)
+		_zoneLabel.Text = "ЗА ПОРОГОМ"
+		_zoneLabel.TextColor3 = Color3.fromRGB(179, 38, 30)
 	else
-		_zoneLabel.Text = "Вестибюль"
-		_zoneLabel.TextColor3 = Color3.fromRGB(165, 225, 195)
+		_zoneLabel.Text = "ВЕСТИБЮЛЬ"
+		_zoneLabel.TextColor3 = Color3.fromRGB(27, 58, 107)
 	end
 end
 
@@ -168,10 +184,13 @@ function HudController.Start()
 		end)
 	end
 
-	_trove:Connect(localPlayer:GetAttributeChangedSignal("InHub"), function()
-		updateZoneBadge(localPlayer:GetAttribute("InHub"))
+	_trove:Connect(localPlayer:GetAttributeChangedSignal("CurrentZone"), function()
+		updateZoneBadge(localPlayer:GetAttribute("CurrentZone"), localPlayer:GetAttribute("InHub"))
 	end)
-	updateZoneBadge(localPlayer:GetAttribute("InHub"))
+	_trove:Connect(localPlayer:GetAttributeChangedSignal("InHub"), function()
+		updateZoneBadge(localPlayer:GetAttribute("CurrentZone"), localPlayer:GetAttribute("InHub"))
+	end)
+	updateZoneBadge(localPlayer:GetAttribute("CurrentZone"), localPlayer:GetAttribute("InHub"))
 
 	task.spawn(function()
 		local initFn = RemoteNames.GetFunction(RemoteNames.Functions.GetInitialState)

@@ -1,0 +1,212 @@
+--!strict
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local Signal = require(ReplicatedStorage.Packages.Signal)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local ReviveService = {}
+
+ReviveService.AllPlayersDowned = Signal.new()
+
+local IMMUNITY_AFTER_REVIVE_SECONDS = 4
+local DEFAULT_WALK_SPEED = 16
+local DEFAULT_JUMP_POWER = 50
+
+local _trove = Trove.new()
+local _initialized = false
+local _downed: { [Player]: boolean } = {}
+local _immuneUntil: { [Player]: number } = {}
+local _prompts: { [Player]: ProximityPrompt } = {}
+local _resetPending = false
+
+local function broadcastDowned(player: Player, isDowned: boolean)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.PlayerDownedChanged)
+	if evt ~= nil then
+		evt:FireAllClients({
+			UserId = player.UserId,
+			DisplayName = player.DisplayName,
+			IsDowned = isDowned,
+		})
+	end
+end
+
+local function clearPrompt(player: Player)
+	local prompt = _prompts[player]
+	if prompt ~= nil then
+		prompt:Destroy()
+		_prompts[player] = nil
+	end
+end
+
+local function applyMovementState(player: Player, isDowned: boolean)
+	local char = player.Character
+	if char == nil then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum ~= nil then
+		if isDowned then
+			hum.WalkSpeed = 0
+			hum.JumpPower = 0
+		else
+			hum.WalkSpeed = DEFAULT_WALK_SPEED
+			hum.JumpPower = DEFAULT_JUMP_POWER
+		end
+	end
+end
+
+local function checkAllDowned()
+	if _resetPending then
+		return
+	end
+	local allPlayers = Players:GetPlayers()
+	if #allPlayers == 0 then
+		return
+	end
+	for _, player in ipairs(allPlayers) do
+		if not _downed[player] then
+			return
+		end
+	end
+
+	_resetPending = true
+	task.delay(2.0, function()
+		ReviveService.AllPlayersDowned:Fire()
+		ReviveService.ResetAllToHub()
+		_resetPending = false
+	end)
+end
+
+function ReviveService.IsDowned(player: Player): boolean
+	return _downed[player] == true
+end
+
+function ReviveService.IsImmune(player: Player): boolean
+	return os.clock() < (_immuneUntil[player] or 0)
+end
+
+function ReviveService.GetAlivePlayers(): { Player }
+	local alive: { Player } = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if not _downed[player] and player.Character ~= nil then
+			table.insert(alive, player)
+		end
+	end
+	return alive
+end
+
+function ReviveService.RevivePlayer(player: Player)
+	if not _downed[player] then
+		return
+	end
+	_downed[player] = false
+	_immuneUntil[player] = os.clock() + IMMUNITY_AFTER_REVIVE_SECONDS
+	player:SetAttribute("IsDowned", false)
+	clearPrompt(player)
+	applyMovementState(player, false)
+	broadcastDowned(player, false)
+end
+
+function ReviveService.DownPlayer(player: Player)
+	if _downed[player] or ReviveService.IsImmune(player) then
+		return
+	end
+	local char = player.Character
+	if char == nil then
+		return
+	end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+
+	_downed[player] = true
+	player:SetAttribute("IsDowned", true)
+	applyMovementState(player, true)
+	broadcastDowned(player, true)
+
+	clearPrompt(player)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "RevivePrompt"
+	prompt.ActionText = "Поднять"
+	prompt.ObjectText = player.DisplayName
+	prompt.HoldDuration = GameConfig.REVIVE_HOLD_DURATION
+	prompt.MaxActivationDistance = 8
+	prompt.ClickablePrompt = true
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = root
+	_prompts[player] = prompt
+
+	prompt.Triggered:Connect(function(rescuer: Player)
+		if rescuer ~= player and not _downed[rescuer] then
+			ReviveService.RevivePlayer(player)
+		end
+	end)
+
+	checkAllDowned()
+end
+
+function ReviveService.ResetAllToHub()
+	local spawnsFolder = Workspace:FindFirstChild("Spawns")
+	local spawnPoints: { BasePart } = {}
+	if spawnsFolder ~= nil then
+		for _, child in ipairs(spawnsFolder:GetChildren()) do
+			if child:IsA("SpawnLocation") and child.Enabled then
+				table.insert(spawnPoints, child)
+			end
+		end
+	end
+
+	for index, player in ipairs(Players:GetPlayers()) do
+		ReviveService.RevivePlayer(player)
+		local char = player.Character
+		if char ~= nil and char.PrimaryPart ~= nil and #spawnPoints > 0 then
+			local targetSpawn = spawnPoints[((index - 1) % #spawnPoints) + 1]
+			char:PivotTo(targetSpawn.CFrame + Vector3.new(0, 3, 0))
+		end
+	end
+end
+
+function ReviveService.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+end
+
+function ReviveService.Start()
+	_trove:Add(ReviveService.AllPlayersDowned)
+
+	local function onPlayerAdded(player: Player)
+		_downed[player] = false
+		player:SetAttribute("IsDowned", false)
+		_trove:Connect(player.CharacterAdded, function()
+			_downed[player] = false
+			player:SetAttribute("IsDowned", false)
+			clearPrompt(player)
+		end)
+	end
+
+	_trove:Connect(Players.PlayerAdded, onPlayerAdded)
+	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		_downed[player] = nil
+		_immuneUntil[player] = nil
+		clearPrompt(player)
+		checkAllDowned()
+	end)
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		onPlayerAdded(player)
+	end
+end
+
+function ReviveService.Destroy()
+	_trove:Clean()
+end
+
+return ReviveService

@@ -31,3 +31,10 @@
 - [x] Привязать включение фонарика (`LightingController` + `InputController`) через `ContextActionService` и собрать мобильный `HUD_Mobile` (`TopbarPlus` + `Lucide`) и `ShopUI`.
 - [x] Проверить хаб, HUD и `ShopUI` в `Device Simulator` (`iPhone 17 Pro`) с `screen_capture` и нулём ошибок в `get_console_output`.
 - [ ] До 30 ноября сгенерировать в Tripo AI первую партию моделей (Монстр, Киоск, Шкатулка, Снегоход), чтобы не потерять ноябрьские 300 кредитов.
+
+## 3. Чек-лист Спринта 2 — Карта, 3D и монстр (Дни 8–15)
+- [x] Собраны крылья `Wing1_Sorting`, `Wing2_Boiler`, `Wing3_Archive`, `Garage_Exit` и `Finale_NewYearRoom` с очисткой террейна, зонами `ZonePlus` и вейпоинтами `MonsterWaypoints`.
+- [x] Создан базовый `Humanoid`-риг монстра `ServerStorage.Assets.MonsterRig.StationWatcher` (с красным фонарём и читаемым силуэтом; позже заменяется моделью из Tripo AI + Mixamo).
+- [x] Реализованы `NoiseService`, `ReviveService` (обморожение 25с, подъём за 3с, мягкий сброс при падении команды) и серверный FSM монстра в `MonsterService` (`Patrol`, `Investigate`, `Chase`, `Stunned`).
+- [x] `ZoneService` и `HudController` обновлены под все 6 зон станции.
+- [ ] Подключить Rojo в Studio после перезапуска и протестировать живой FSM монстра + `ReviveService` в плейтесте.
