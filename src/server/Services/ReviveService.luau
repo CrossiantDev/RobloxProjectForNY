@@ -69,7 +69,7 @@ local function checkAllDowned()
 		return
 	end
 	for _, player in ipairs(allPlayers) do
-		if not _downed[player] then
+		if player:GetAttribute("IsSpectatorHost") ~= true and not _downed[player] then
 			return
 		end
 	end
@@ -93,7 +93,11 @@ end
 function ReviveService.GetAlivePlayers(): { Player }
 	local alive: { Player } = {}
 	for _, player in ipairs(Players:GetPlayers()) do
-		if not _downed[player] and player.Character ~= nil then
+		if
+			player:GetAttribute("IsSpectatorHost") ~= true
+			and not _downed[player]
+			and player.Character ~= nil
+		then
 			table.insert(alive, player)
 		end
 	end

@@ -22,13 +22,17 @@ local MonsterService = {}
 local PATROL_SPEED = 10.5
 local INVESTIGATE_SPEED = 13.0
 local CHASE_SPEED = 15.5
-local VISION_RANGE = 46
-local ATTACK_RANGE = 5.2
+local VISION_RANGE = 52
+local ATTACK_RANGE = 6.2
 local STUCK_TIME_LIMIT = 2.6
+local GATE_BREACH_RANGE = 14
+local GATE_BREACH_SECONDS = 3.5
 
 local _trove = Trove.new()
 local _initialized = false
 local _state: MonsterState = "Patrol"
+local _warehouseMode = false
+local _breachingGate = false
 local _monsterModel: Model? = nil
 local _monsterHumanoid: Humanoid? = nil
 local _monsterRoot: BasePart? = nil
@@ -48,15 +52,17 @@ local function collectWaypoints(): { BasePart }
 	for _, child in ipairs(folder:GetChildren()) do
 		if child:IsA("BasePart") then
 			local name = child.Name
-			local include = string.sub(name, 1, 9) == "Wing1_WP_"
-				or (act >= 2 and string.sub(name, 1, 9) == "Wing2_WP_")
-				or (
-					act >= 3
-					and (
-						string.sub(name, 1, 9) == "Wing3_WP_"
-						or string.sub(name, 1, 7) == "Hub_WP_"
-					)
-				)
+			local include = if _warehouseMode
+				then string.sub(name, 1, 13) == "Warehouse_WP_"
+				else string.sub(name, 1, 9) == "Wing1_WP_" or (act >= 2 and string.sub(
+					name,
+					1,
+					9
+				) == "Wing2_WP_") or (act >= 3 and (string.sub(name, 1, 9) == "Wing3_WP_" or string.sub(
+					name,
+					1,
+					7
+				) == "Hub_WP_"))
 			if include then
 				table.insert(list, child)
 			end
@@ -76,10 +82,19 @@ local function setState(nextState: MonsterState)
 end
 
 local function isPlayerTargetable(player: Player): boolean
-	if ReviveService.IsDowned(player) or ReviveService.IsImmune(player) then
+	if
+		player:GetAttribute("IsSpectatorHost") == true
+		or player:GetAttribute("IsHiding") == true
+		or ReviveService.IsDowned(player)
+		or ReviveService.IsImmune(player)
+	then
 		return false
 	end
-	if GameStateService.GetCurrentAct() < 3 and ZoneService.IsPlayerInHub(player) then
+	if
+		not _warehouseMode
+		and GameStateService.GetCurrentAct() < 3
+		and ZoneService.IsPlayerInHub(player)
+	then
 		return false
 	end
 	local char = player.Character
@@ -88,6 +103,43 @@ local function isPlayerTargetable(player: Player): boolean
 	end
 	local root = char:FindFirstChild("HumanoidRootPart")
 	return root ~= nil and root:IsA("BasePart")
+end
+
+local function tryBreachClosedWarehouseGate()
+	if not _warehouseMode or _breachingGate or _state == "Stunned" then
+		return
+	end
+	local mRoot = _monsterRoot
+	local hum = _monsterHumanoid
+	if mRoot == nil or hum == nil then
+		return
+	end
+	local map = Workspace:FindFirstChild("Map")
+	local wh = if map ~= nil then map:FindFirstChild("Warehouse") else nil
+	local gates = if wh ~= nil then wh:FindFirstChild("Gates") else nil
+	if gates == nil then
+		return
+	end
+
+	for _, gate in ipairs(gates:GetChildren()) do
+		if gate:IsA("BasePart") and gate:GetAttribute("IsOpen") == false then
+			if (gate.Position - mRoot.Position).Magnitude <= GATE_BREACH_RANGE then
+				_breachingGate = true
+				local origColor = gate.Color
+				hum.WalkSpeed = 0
+				gate.Color = Color3.fromRGB(220, 45, 45)
+				task.wait(GATE_BREACH_SECONDS)
+				if _state ~= "Stunned" then
+					gate:SetAttribute("IsOpen", true)
+					gate.CanCollide = false
+					gate.Transparency = 0.75
+				end
+				gate.Color = origColor
+				_breachingGate = false
+				return
+			end
+		end
+	end
 end
 
 local function canSeeTarget(origin: Vector3, targetChar: Model, targetPos: Vector3): boolean
@@ -351,6 +403,7 @@ function MonsterService.Start()
 				hum.WalkSpeed = 0
 				task.wait(0.3)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
+				tryBreachClosedWarehouseGate()
 				hum.WalkSpeed = CHASE_SPEED
 				local char = _chaseTarget.Character
 				local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
@@ -359,6 +412,7 @@ function MonsterService.Start()
 				end
 				task.wait(0.25)
 			elseif _state == "Investigate" and _investigateTarget ~= nil then
+				tryBreachClosedWarehouseGate()
 				hum.WalkSpeed = INVESTIGATE_SPEED
 				local targetPos = _investigateTarget
 				_investigateTarget = nil
@@ -367,6 +421,7 @@ function MonsterService.Start()
 					setState("Patrol")
 				end
 			else
+				tryBreachClosedWarehouseGate()
 				hum.WalkSpeed = PATROL_SPEED
 				_waypoints = collectWaypoints()
 				if #_waypoints > 0 then
@@ -380,6 +435,15 @@ function MonsterService.Start()
 			end
 		end
 	end))
+end
+
+function MonsterService.SetWarehouseMode(enabled: boolean)
+	if _warehouseMode == enabled then
+		return
+	end
+	_warehouseMode = enabled
+	_waypoints = collectWaypoints()
+	MonsterService.ResetToFarWaypoint()
 end
 
 function MonsterService.Destroy()
