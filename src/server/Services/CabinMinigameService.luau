@@ -39,7 +39,7 @@ local _carryProps: { [Player]: BasePart } = {}
 local _windows: { WindowState } = {}
 local _yardWaypoints: { BasePart } = {}
 local _indoorWaypoints: { BasePart } = {}
-local _indoorZone: BasePart? = nil
+local _indoorZones: { BasePart } = {}
 
 local _remainingSeconds = 0
 local _elapsedSeconds = 0
@@ -81,7 +81,7 @@ local function isPointInsidePart(part: BasePart, worldPos: Vector3): boolean
 end
 
 local function isPlayerInsideCabin(player: Player): boolean
-	if _indoorZone == nil then
+	if #_indoorZones == 0 then
 		return true
 	end
 	local char = player.Character
@@ -89,7 +89,12 @@ local function isPlayerInsideCabin(player: Player): boolean
 	if root == nil or not root:IsA("BasePart") then
 		return true
 	end
-	return isPointInsidePart(_indoorZone, root.Position)
+	for _, zone in ipairs(_indoorZones) do
+		if isPointInsidePart(zone, root.Position) then
+			return true
+		end
+	end
+	return false
 end
 
 local function isParticipant(player: Player): boolean
@@ -222,6 +227,13 @@ end
 
 local function buildWindowPlanks(win: WindowState, propsFolder: Folder)
 	table.clear(win.BoardParts)
+	local fSize = win.Frame.Size
+	local alongZ = fSize.Z > fSize.X
+	local baseCf = if alongZ
+		then win.Frame.CFrame * CFrame.Angles(0, math.rad(90), 0)
+		else win.Frame.CFrame
+	local spanWidth = math.max(if alongZ then fSize.Z else fSize.X, 4.8)
+
 	if not win.Active then
 		local shutter = Instance.new("Part")
 		shutter.Name = "CabinShutter_" .. win.Index
@@ -229,10 +241,8 @@ local function buildWindowPlanks(win: WindowState, propsFolder: Folder)
 		shutter.CanCollide = true
 		shutter.Material = Enum.Material.WoodPlanks
 		shutter.Color = Color3.fromRGB(74, 54, 40)
-		local fSize = win.Frame.Size
-		shutter.Size =
-			Vector3.new(math.max(fSize.X, 4.5), math.max(fSize.Y, 5.5), math.max(fSize.Z, 0.8))
-		shutter.CFrame = win.Frame.CFrame
+		shutter.Size = Vector3.new(spanWidth, math.max(fSize.Y, 5.5), 0.8)
+		shutter.CFrame = baseCf
 		shutter.Parent = propsFolder
 		if _roundTrove ~= nil then
 			_roundTrove:Add(shutter)
@@ -241,7 +251,6 @@ local function buildWindowPlanks(win: WindowState, propsFolder: Folder)
 	end
 
 	local offsets = { -1.4, 0, 1.4 }
-	local width = math.max(win.Frame.Size.X, win.Frame.Size.Z, 4.8)
 	for i, yOffset in ipairs(offsets) do
 		local board = Instance.new("Part")
 		board.Name = string.format("CabinBoard_%d_%d", win.Index, i)
@@ -251,8 +260,8 @@ local function buildWindowPlanks(win: WindowState, propsFolder: Folder)
 		board.Color = if i % 2 == 0
 			then Color3.fromRGB(132, 92, 54)
 			else Color3.fromRGB(116, 78, 44)
-		board.Size = Vector3.new(width, 0.85, 0.45)
-		board.CFrame = win.Frame.CFrame
+		board.Size = Vector3.new(spanWidth, 0.85, 0.45)
+		board.CFrame = baseCf
 			* CFrame.new(0, yOffset, 0)
 			* CFrame.Angles(0, 0, math.rad((i - 2) * 3.5))
 		board.Parent = propsFolder
@@ -417,7 +426,22 @@ local function collectArenaGeometry(): (boolean, string?, { BasePart }, Instance
 		_indoorWaypoints = table.clone(_yardWaypoints)
 	end
 
-	_indoorZone = if indoorZone ~= nil and indoorZone:IsA("BasePart") then indoorZone else nil
+	table.clear(_indoorZones)
+	local function addIndoorZonesFrom(root: Instance?)
+		if root == nil then
+			return
+		end
+		if root:IsA("BasePart") then
+			table.insert(_indoorZones, root)
+		end
+		for _, desc in ipairs(root:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				table.insert(_indoorZones, desc)
+			end
+		end
+	end
+	addIndoorZonesFrom(indoorZone)
+	addIndoorZonesFrom(arena:FindFirstChild("IndoorZones"))
 
 	local spawns: { BasePart } = {}
 	for _, child in ipairs(spawnsFolder:GetChildren()) do

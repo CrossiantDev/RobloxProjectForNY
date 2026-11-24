@@ -408,7 +408,8 @@ local function pickSmartPatrolWaypoint(fromPos: Vector3, lastVisited: BasePart?)
 	local candidates: { BasePart } = {}
 	for _, wp in ipairs(wps) do
 		local d = distXZ(wp.Position, fromPos)
-		if wp ~= lastVisited and d > 14 then
+		local dy = math.abs(wp.Position.Y - fromPos.Y)
+		if wp ~= lastVisited and (d > 14 or dy > 6) then
 			table.insert(candidates, wp)
 		end
 	end
@@ -692,8 +693,8 @@ local function moveAlongPath(
 		hum:MoveTo(pt)
 		local lastPos = mRoot.Position
 		local lastMoveTime = os.clock()
-		-- ВАЖНО: проверяем плоскую XZ-дистанцию, т.к. центр HRP монстра на ~4.9 стада выше пола!
-		while distXZ(mRoot.Position, pt) > 3.2 do
+		-- ВАЖНО: проверяем плоскую XZ-дистанцию и порог по Y для многоэтажных лестниц
+		while distXZ(mRoot.Position, pt) > 3.2 or math.abs(mRoot.Position.Y - pt.Y) > 7.5 do
 			if _state == "Stunned" or _combatLock or os.clock() - startTime > maxStepSeconds then
 				return false
 			end
@@ -708,9 +709,13 @@ local function moveAlongPath(
 						then char:FindFirstChild("HumanoidRootPart")
 						else nil
 					if tRoot ~= nil and tRoot:IsA("BasePart") then
+						local dy = math.abs(tRoot.Position.Y - mRoot.Position.Y)
 						if
-							distXZ(tRoot.Position, mRoot.Position)
-								<= GameConfig.MONSTER_ATTACK_RANGE
+							(
+								distXZ(tRoot.Position, mRoot.Position)
+									<= GameConfig.MONSTER_ATTACK_RANGE
+								and dy <= 7.0
+							)
 							or canSeeTarget(mRoot.Position, char :: Model, tRoot.Position)
 						then
 							return false
@@ -1073,7 +1078,10 @@ function MonsterService.Start()
 			else
 				tryBreachClosedWarehouseGate()
 				if _cabinArenaActive and _cabinMoveGoal ~= nil then
-					if distXZ(mRoot.Position, _cabinMoveGoal) <= 4.5 then
+					if
+						distXZ(mRoot.Position, _cabinMoveGoal) <= 4.5
+						and math.abs(mRoot.Position.Y - _cabinMoveGoal.Y) <= 8.0
+					then
 						hum.WalkSpeed = 0
 						hum:MoveTo(mRoot.Position)
 						setLocomotionTrack(nil)
