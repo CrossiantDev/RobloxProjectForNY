@@ -45,8 +45,8 @@ local GameConfig = {
 	STARTING_TOKENS = 20,
 
 	-- Загруженные Decal ID картонных масок (assets/mask_variant1_drawn.png и assets/mask_variant2_pixel.png)
-	FRIEND_MASK_TEXTURE_ID = "",
-	FRIEND_MASK_ALT_TEXTURE_ID = "",
+	FRIEND_MASK_TEXTURE_ID = "rbxassetid://95039548387378",
+	FRIEND_MASK_ALT_TEXTURE_ID = "rbxassetid://70423259115856",
 }
 
 table.freeze(GameConfig)
