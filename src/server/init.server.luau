@@ -9,6 +9,7 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local EconomyService = require(script.Services.EconomyService)
 local GameStateService = require(script.Services.GameStateService)
 local InventoryService = require(script.Services.InventoryService)
+local ItemService = require(script.Services.ItemService)
 local MonsterService = require(script.Services.MonsterService)
 local NoiseService = require(script.Services.NoiseService)
 local RagdollService = require(script.Services.RagdollService)
@@ -64,6 +65,7 @@ local services = {
 	ReviveService,
 	MonsterService,
 	WarehouseMinigameService,
+	ItemService,
 }
 
 for _, service in ipairs(services) do

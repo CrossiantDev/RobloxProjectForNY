@@ -4,6 +4,7 @@ local BootController = require(script.Controllers.BootController)
 local CombatFeedbackController = require(script.Controllers.CombatFeedbackController)
 local HudController = require(script.Controllers.HudController)
 local InputController = require(script.Controllers.InputController)
+local ItemController = require(script.Controllers.ItemController)
 local LightingController = require(script.Controllers.LightingController)
 local ShopController = require(script.Controllers.ShopController)
 local WarehouseMinigameController = require(script.Controllers.WarehouseMinigameController)
@@ -13,6 +14,7 @@ local controllers = {
 	LightingController,
 	InputController,
 	HudController,
+	ItemController,
 	ShopController,
 	CombatFeedbackController,
 	WarehouseMinigameController,

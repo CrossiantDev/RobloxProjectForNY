@@ -20,10 +20,14 @@ RemoteNames.Events = {
 	PlayerDownedChanged = "PlayerDownedChanged",
 	ShopFeedback = "ShopFeedback",
 	MonsterCombatEvent = "MonsterCombatEvent",
+	FlashlightState = "FlashlightState",
+	ItemEffect = "ItemEffect",
+	MonsterRadarUpdate = "MonsterRadarUpdate",
 }
 
 RemoteNames.Functions = {
 	PurchaseItem = "PurchaseItem",
+	UseItem = "UseItem",
 	RequestMinigameStart = "RequestMinigameStart",
 	GetInitialState = "GetInitialState",
 }

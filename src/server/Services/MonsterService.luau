@@ -609,7 +609,9 @@ local function performFinisher(target: Player)
 	else
 		-- Прервано петардой: жертва спасена из захвата
 		if tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
-			tHum.WalkSpeed = 16
+			local speedMult = target:GetAttribute("SpeedMultiplier")
+			local mult = if typeof(speedMult) == "number" then speedMult else 1
+			tHum.WalkSpeed = 16 * mult
 			tHum.JumpPower = 50
 		end
 	end
@@ -748,6 +750,13 @@ function MonsterService.LureTo(position: Vector3): boolean
 	_investigateTarget = position
 	setState("Investigate")
 	return true
+end
+
+function MonsterService.GetPosition(): Vector3?
+	if _monsterRoot ~= nil and _monsterRoot.Parent ~= nil then
+		return _monsterRoot.Position
+	end
+	return nil
 end
 
 function MonsterService.TeleportTo(targetCFrame: CFrame)

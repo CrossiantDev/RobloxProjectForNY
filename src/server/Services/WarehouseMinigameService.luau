@@ -111,6 +111,11 @@ local function ensureActivePropsFolder(): Folder
 	return folder
 end
 
+local function getSpeedMultiplier(player: Player): number
+	local mult = player:GetAttribute("SpeedMultiplier")
+	return if typeof(mult) == "number" then mult else 1
+end
+
 local function getRoleHolder(role: WarehouseRole): Player?
 	for player, assigned in pairs(_roles) do
 		if assigned == role and player.Parent ~= nil then
@@ -163,9 +168,10 @@ local function unhidePlayer(player: Player)
 		char:PivotTo(state.ExitCFrame)
 	end
 	if hum ~= nil and not ReviveService.IsDowned(player) then
-		hum.WalkSpeed = if _carryingPlayer == player
+		local baseSpeed = if _carryingPlayer == player
 			then WH_CFG.CarryWalkSpeed
 			else WH_CFG.DefaultWalkSpeed
+		hum.WalkSpeed = baseSpeed * getSpeedMultiplier(player)
 		hum.JumpPower = 50
 	end
 
@@ -608,10 +614,11 @@ local function finishRound(success: boolean, reason: string)
 	clearCarryProp()
 
 	if _carryingPlayer ~= nil then
+		_carryingPlayer:SetAttribute("IsCarryingCargo", false)
 		local char = _carryingPlayer.Character
 		local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 		if hum ~= nil and not ReviveService.IsDowned(_carryingPlayer) then
-			hum.WalkSpeed = WH_CFG.DefaultWalkSpeed
+			hum.WalkSpeed = WH_CFG.DefaultWalkSpeed * getSpeedMultiplier(_carryingPlayer)
 		end
 		_carryingPlayer = nil
 	end
@@ -666,12 +673,13 @@ local function completeCurrentCrate(player: Player)
 	destroyActiveCrate()
 	_lockpickOpenFor = nil
 	_carryingPlayer = player
+	player:SetAttribute("IsCarryingCargo", true)
 	attachCarryProp(player)
 
 	local char = player.Character
 	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 	if hum ~= nil then
-		hum.WalkSpeed = WH_CFG.CarryWalkSpeed
+		hum.WalkSpeed = WH_CFG.CarryWalkSpeed * getSpeedMultiplier(player)
 	end
 
 	broadcastState({
@@ -841,12 +849,13 @@ local function handleDropoff(player: Player)
 		return
 	end
 	_carryingPlayer = nil
+	player:SetAttribute("IsCarryingCargo", false)
 	clearCarryProp()
 
 	local char = player.Character
 	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 	if hum ~= nil and not ReviveService.IsDowned(player) then
-		hum.WalkSpeed = WH_CFG.DefaultWalkSpeed
+		hum.WalkSpeed = WH_CFG.DefaultWalkSpeed * getSpeedMultiplier(player)
 	end
 
 	_deliveredCount += 1

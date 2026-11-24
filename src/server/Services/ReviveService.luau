@@ -76,7 +76,9 @@ local function applyMovementState(player: Player, isDowned: boolean)
 			hum.WalkSpeed = 0
 			hum.JumpPower = 0
 		else
-			hum.WalkSpeed = DEFAULT_WALK_SPEED
+			local rawMult = player:GetAttribute("SpeedMultiplier")
+			local mult = if typeof(rawMult) == "number" then rawMult else 1
+			hum.WalkSpeed = DEFAULT_WALK_SPEED * mult
 			hum.JumpPower = DEFAULT_JUMP_POWER
 			hum.Health = hum.MaxHealth
 		end

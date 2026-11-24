@@ -14,6 +14,7 @@ local Trove = require(ReplicatedStorage.Packages.Trove)
 local LightingController = {}
 
 LightingController.FlashlightChanged = Signal.new()
+LightingController.BatteryEmpty = Signal.new()
 
 local _trove = Trove.new()
 local _initialized = false
@@ -30,6 +31,13 @@ local _baseLighting = {
 	Ambient = Lighting.Ambient,
 	OutdoorAmbient = Lighting.OutdoorAmbient,
 }
+
+local function notifyServerFlashlight(enabled: boolean)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.FlashlightState)
+	if evt ~= nil then
+		evt:FireServer(enabled)
+	end
+end
 
 local _baseAtmo: {
 	Density: number,
@@ -169,6 +177,15 @@ function LightingController.IsInDarkWarehouse(): boolean
 end
 
 function LightingController.SetFlashlightEnabled(enabled: boolean)
+	local localPlayer = Players.LocalPlayer
+	if enabled then
+		local bat = localPlayer:GetAttribute("FlashlightBattery")
+		if typeof(bat) == "number" and bat <= 0 then
+			LightingController.BatteryEmpty:Fire()
+			enabled = false
+		end
+	end
+
 	if _isOn == enabled then
 		return
 	end
@@ -181,6 +198,7 @@ function LightingController.SetFlashlightEnabled(enabled: boolean)
 	if _bodySpotLight ~= nil then
 		_bodySpotLight.Enabled = _isOn
 	end
+	notifyServerFlashlight(_isOn)
 	LightingController.FlashlightChanged:Fire(_isOn)
 end
 
@@ -226,6 +244,7 @@ end
 
 function LightingController.Start()
 	_trove:Add(LightingController.FlashlightChanged)
+	_trove:Add(LightingController.BatteryEmpty)
 	ensureViewFlashlight()
 
 	local localPlayer = Players.LocalPlayer
@@ -247,6 +266,30 @@ function LightingController.Start()
 				end
 				_viewLampPart.CFrame = cam.CFrame
 			end
+			if _viewSpotLight ~= nil then
+				local bat = localPlayer:GetAttribute("FlashlightBattery")
+				if typeof(bat) == "number" and bat <= 12 and bat > 0 then
+					local flicker = 0.72 + 0.28 * math.sin(os.clock() * 24)
+					local baseBr = if _isUpgraded then 3.8 else 2.8
+					_viewSpotLight.Brightness = baseBr * flicker
+				elseif _viewSpotLight.Brightness < (if _isUpgraded then 3.7 else 2.7) then
+					applyBeamSpecs(_viewSpotLight, true)
+				end
+			end
+		end
+	end)
+
+	_trove:Connect(localPlayer:GetAttributeChangedSignal("FlashlightOn"), function()
+		local serverOn = localPlayer:GetAttribute("FlashlightOn")
+		if serverOn == false and _isOn then
+			_isOn = false
+			if _viewSpotLight ~= nil then
+				_viewSpotLight.Enabled = false
+			end
+			if _bodySpotLight ~= nil then
+				_bodySpotLight.Enabled = false
+			end
+			LightingController.FlashlightChanged:Fire(false)
 		end
 	end)
 

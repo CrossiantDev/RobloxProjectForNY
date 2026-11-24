@@ -10,11 +10,13 @@ local ShopCatalog = require(ReplicatedStorage.Shared.Config.ShopCatalog)
 local StoryConfig = require(ReplicatedStorage.Shared.Config.StoryConfig)
 local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local GameStateService = require(script.Parent.GameStateService)
 
 local InventoryService = {}
+InventoryService.ItemGranted = Signal.new()
 
 local _trove = Trove.new()
 local _initialized = false
@@ -229,6 +231,7 @@ function InventoryService.GrantItem(player: Player, item: ShopCatalog.ShopItem):
 		equipFriendHat(player, nil)
 	end
 
+	InventoryService.ItemGranted:Fire(player, item.Id)
 	return true
 end
 
@@ -261,6 +264,8 @@ function InventoryService.Init()
 end
 
 function InventoryService.Start()
+	_trove:Add(InventoryService.ItemGranted)
+
 	local function onPlayerAdded(player: Player)
 		if _inventories[player] == nil then
 			_inventories[player] = {}

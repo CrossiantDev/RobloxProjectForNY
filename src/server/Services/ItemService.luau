@@ -1,0 +1,504 @@
+--!strict
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
+local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local InventoryService = require(script.Parent.InventoryService)
+local MonsterService = require(script.Parent.MonsterService)
+local ReviveService = require(script.Parent.ReviveService)
+local ZoneService = require(script.Parent.ZoneService)
+
+local ItemService = {}
+
+local USE_COOLDOWN_SECONDS = 0.4
+local TICK_INTERVAL = 0.25
+local RADAR_INTERVAL = 0.25
+
+local _trove = Trove.new()
+local _initialized = false
+
+local _battery: { [Player]: number } = {}
+local _flashlightOn: { [Player]: boolean } = {}
+local _coldLevel: { [Player]: number } = {}
+local _thermosUntil: { [Player]: number } = {}
+local _lastSpeedMultiplier: { [Player]: number } = {}
+local _lastUseTime: { [Player]: number } = {}
+
+local function getShopPropTemplate(name: string): Instance?
+	local assets = ServerStorage:FindFirstChild("Assets")
+	local shopProps = if assets ~= nil then assets:FindFirstChild("ShopProps") else nil
+	if shopProps == nil then
+		return nil
+	end
+	return shopProps:FindFirstChild(name)
+end
+
+local function syncFlashlightAccessory(player: Player)
+	local char = player.Character
+	if char == nil then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum == nil then
+		return
+	end
+
+	local existing = char:FindFirstChild("ProFlashlight")
+	local shouldEquip = InventoryService.HasItem(player, "ProFlashlight")
+		and _flashlightOn[player] == true
+
+	if shouldEquip then
+		if existing == nil then
+			local template = getShopPropTemplate("ProFlashlight")
+			if template ~= nil and template:IsA("Accessory") then
+				hum:AddAccessory(template:Clone())
+			end
+		end
+	elseif existing ~= nil then
+		existing:Destroy()
+	end
+end
+
+local function computeSpeedMultiplier(player: Player): number
+	local now = os.clock()
+	if now < (_thermosUntil[player] or 0) then
+		return GameConfig.THERMOS_SPEED_MULTIPLIER
+	end
+	if (_coldLevel[player] or 0) >= GameConfig.BOILER_COLD_SLOW_THRESHOLD then
+		return GameConfig.BOILER_COLD_SLOW_MULTIPLIER
+	end
+	return 1
+end
+
+local function applyPlayerWalkSpeed(player: Player)
+	local mult = computeSpeedMultiplier(player)
+	local prev = _lastSpeedMultiplier[player]
+	_lastSpeedMultiplier[player] = mult
+	player:SetAttribute("SpeedMultiplier", mult)
+
+	if
+		ReviveService.IsDowned(player)
+		or player:GetAttribute("IsRagdolled") == true
+		or player:GetAttribute("IsHiding") == true
+	then
+		return
+	end
+
+	local char = player.Character
+	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if hum == nil then
+		return
+	end
+
+	local baseSpeed = if player:GetAttribute("IsCarryingCargo") == true
+		then MinigameConfig.Warehouse.CarryWalkSpeed
+		else MinigameConfig.Warehouse.DefaultWalkSpeed
+
+	if prev ~= mult or math.abs(hum.WalkSpeed - baseSpeed * mult) > 0.25 then
+		hum.WalkSpeed = baseSpeed * mult
+	end
+end
+
+local function setBattery(player: Player, value: number)
+	local clamped = math.clamp(value, 0, GameConfig.FLASHLIGHT_MAX_BATTERY)
+	_battery[player] = clamped
+	local rounded = math.floor(clamped + 0.5)
+	if player:GetAttribute("FlashlightBattery") ~= rounded then
+		player:SetAttribute("FlashlightBattery", rounded)
+	end
+end
+
+local function setColdLevel(player: Player, value: number)
+	local clamped = math.clamp(value, 0, 100)
+	_coldLevel[player] = clamped
+	local rounded = math.floor(clamped + 0.5)
+	if player:GetAttribute("ColdLevel") ~= rounded then
+		player:SetAttribute("ColdLevel", rounded)
+	end
+end
+
+local function setFlashlightState(player: Player, enabled: boolean)
+	if enabled and (_battery[player] or 0) <= 0 then
+		enabled = false
+	end
+	if _flashlightOn[player] == enabled then
+		return
+	end
+	_flashlightOn[player] = enabled
+	player:SetAttribute("FlashlightOn", enabled)
+	syncFlashlightAccessory(player)
+end
+
+local function broadcastItemEffect(payload: { [string]: any })
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.ItemEffect)
+	if evt ~= nil then
+		evt:FireAllClients(payload)
+	end
+end
+
+local function getThrowTarget(origin: Vector3, lookVec: Vector3): Vector3
+	local flat = Vector3.new(lookVec.X, 0, lookVec.Z)
+	local dir = if flat.Magnitude > 0.05 then flat.Unit else Vector3.new(0, 0, -1)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local hit = Workspace:Raycast(origin + Vector3.new(0, 0.5, 0), dir * 9, params)
+	if hit ~= nil then
+		return hit.Position - dir * 1.2
+	end
+	return origin + dir * 8.5
+end
+
+local function spawnFirecrackerProp(originPos: Vector3, targetPos: Vector3, fuseSeconds: number)
+	local template = getShopPropTemplate("Firecracker")
+	if template == nil or not template:IsA("Model") then
+		return
+	end
+	local clone = template:Clone()
+	local primary = clone.PrimaryPart
+	if primary == nil then
+		clone:Destroy()
+		return
+	end
+
+	primary.Anchored = true
+	for _, desc in ipairs(clone:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			desc.CanCollide = false
+			desc.Anchored = desc == primary
+		end
+	end
+
+	local startCf = CFrame.new(originPos + Vector3.new(0, 1.2, 0))
+	local endCf = CFrame.new(targetPos + Vector3.new(0, 0.35, 0))
+		* CFrame.Angles(math.rad(75), math.rad(math.random(0, 360)), 0)
+	clone:PivotTo(startCf)
+	clone.Parent = Workspace
+
+	local sparkTip = clone:FindFirstChild("SparkTip")
+	if sparkTip ~= nil and sparkTip:IsA("BasePart") then
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Name = "FuseSparks"
+		emitter.Rate = 45
+		emitter.Lifetime = NumberRange.new(0.2, 0.4)
+		emitter.Speed = NumberRange.new(3, 7)
+		emitter.Size = NumberSequence.new(0.18, 0.02)
+		emitter.Color =
+			ColorSequence.new(Color3.fromRGB(255, 225, 110), Color3.fromRGB(255, 95, 35))
+		emitter.LightEmission = 1
+		emitter.Parent = sparkTip
+
+		local glow = Instance.new("PointLight")
+		glow.Color = Color3.fromRGB(255, 165, 70)
+		glow.Range = 10
+		glow.Brightness = 2
+		glow.Shadows = false
+		glow.Parent = sparkTip
+	end
+
+	TweenService:Create(
+		primary,
+		TweenInfo.new(fuseSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ CFrame = endCf }
+	):Play()
+
+	task.delay(fuseSeconds, function()
+		if clone.Parent ~= nil then
+			clone:Destroy()
+		end
+	end)
+end
+
+local function useFirecracker(player: Player): (boolean, string)
+	if not InventoryService.HasItem(player, "Firecracker") then
+		return false, "Нет петард в инвентаре"
+	end
+	local char = player.Character
+	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return false, "Персонаж не готов"
+	end
+
+	if not InventoryService.ConsumeItem(player, "Firecracker") then
+		return false, "Не удалось использовать петарду"
+	end
+
+	local fuse = GameConfig.FIRECRACKER_FUSE_SECONDS
+	local targetPos = getThrowTarget(root.Position, root.CFrame.LookVector)
+	spawnFirecrackerProp(root.Position, targetPos, fuse)
+	broadcastItemEffect({
+		Kind = "FirecrackerThrow",
+		UserId = player.UserId,
+		Position = targetPos,
+		FuseSeconds = fuse,
+	})
+
+	task.delay(fuse, function()
+		local monsterPos = MonsterService.GetPosition()
+		local stunned = false
+		if
+			monsterPos ~= nil
+			and (monsterPos - targetPos).Magnitude <= GameConfig.FIRECRACKER_STUN_RANGE
+		then
+			MonsterService.Stun(GameConfig.PETARD_STUN_DURATION)
+			stunned = true
+		end
+		broadcastItemEffect({
+			Kind = "FirecrackerBlast",
+			Position = targetPos,
+			Stunned = stunned,
+		})
+	end)
+
+	local currentDist = nil
+	local mPos = MonsterService.GetPosition()
+	if mPos ~= nil then
+		currentDist = (mPos - targetPos).Magnitude
+	end
+	if currentDist ~= nil and currentDist <= GameConfig.FIRECRACKER_STUN_RANGE then
+		return true,
+			string.format(
+				"Петарда! Дежурный оглушён на %dс",
+				GameConfig.PETARD_STUN_DURATION
+			)
+	end
+	return true, "Новогодняя петарда запущена!"
+end
+
+local function useHotThermos(player: Player): (boolean, string)
+	if not InventoryService.HasItem(player, "HotThermos") then
+		return false, "Нет термоса с чаем"
+	end
+	if not InventoryService.ConsumeItem(player, "HotThermos") then
+		return false, "Не удалось использовать термос"
+	end
+
+	_thermosUntil[player] = os.clock() + GameConfig.THERMOS_DURATION_SECONDS
+	player:SetAttribute(
+		"ThermosUntil",
+		Workspace:GetServerTimeNow() + GameConfig.THERMOS_DURATION_SECONDS
+	)
+	setColdLevel(player, 0)
+	applyPlayerWalkSpeed(player)
+
+	broadcastItemEffect({
+		Kind = "HotThermos",
+		UserId = player.UserId,
+		Duration = GameConfig.THERMOS_DURATION_SECONDS,
+	})
+	return true,
+		string.format(
+			"Горячий чай! +25%% скорости на %dс",
+			GameConfig.THERMOS_DURATION_SECONDS
+		)
+end
+
+local function useBatteryPack(player: Player): (boolean, string)
+	if not InventoryService.HasItem(player, "BatteryPack") then
+		return false, "Нет запасных батареек"
+	end
+	if (_battery[player] or 0) >= GameConfig.FLASHLIGHT_MAX_BATTERY - 0.5 then
+		return false, "Фонарик уже полностью заряжен"
+	end
+	if not InventoryService.ConsumeItem(player, "BatteryPack") then
+		return false, "Не удалось заменить батарейки"
+	end
+
+	setBattery(player, GameConfig.FLASHLIGHT_MAX_BATTERY)
+	broadcastItemEffect({
+		Kind = "BatteryPack",
+		UserId = player.UserId,
+	})
+	return true, "Заряд фонарика восстановлен до 100%"
+end
+
+function ItemService.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+end
+
+function ItemService.Start()
+	local function onPlayerAdded(player: Player)
+		_battery[player] = GameConfig.FLASHLIGHT_MAX_BATTERY
+		_flashlightOn[player] = false
+		_coldLevel[player] = 0
+		_thermosUntil[player] = 0
+		_lastSpeedMultiplier[player] = 1
+
+		player:SetAttribute("FlashlightBattery", GameConfig.FLASHLIGHT_MAX_BATTERY)
+		player:SetAttribute("FlashlightOn", false)
+		player:SetAttribute("ColdLevel", 0)
+		player:SetAttribute("ThermosUntil", 0)
+		player:SetAttribute("SpeedMultiplier", 1)
+
+		_trove:Connect(player.CharacterAdded, function()
+			task.wait(0.25)
+			syncFlashlightAccessory(player)
+			applyPlayerWalkSpeed(player)
+		end)
+	end
+
+	_trove:Connect(Players.PlayerAdded, onPlayerAdded)
+	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		_battery[player] = nil
+		_flashlightOn[player] = nil
+		_coldLevel[player] = nil
+		_thermosUntil[player] = nil
+		_lastSpeedMultiplier[player] = nil
+		_lastUseTime[player] = nil
+	end)
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		onPlayerAdded(player)
+	end
+
+	_trove:Connect(InventoryService.ItemGranted, function(player: Player, itemId: string)
+		if itemId == "ProFlashlight" then
+			setBattery(player, GameConfig.FLASHLIGHT_MAX_BATTERY)
+			syncFlashlightAccessory(player)
+		end
+	end)
+
+	local flashEvt = RemoteNames.GetEvent(RemoteNames.Events.FlashlightState)
+	if flashEvt ~= nil then
+		_trove:Connect(flashEvt.OnServerEvent, function(player: Player, desiredOn: unknown)
+			if typeof(desiredOn) ~= "boolean" then
+				return
+			end
+			if ReviveService.IsDowned(player) then
+				setFlashlightState(player, false)
+				return
+			end
+			setFlashlightState(player, desiredOn)
+		end)
+	end
+
+	local useFn = RemoteNames.GetFunction(RemoteNames.Functions.UseItem)
+	if useFn ~= nil then
+		useFn.OnServerInvoke = function(player: Player, rawItemId: unknown)
+			local now = os.clock()
+			if now - (_lastUseTime[player] or 0) < USE_COOLDOWN_SECONDS then
+				return {
+					Success = false,
+					Message = "Подожди немного",
+				}
+			end
+			_lastUseTime[player] = now
+
+			if typeof(rawItemId) ~= "string" then
+				return {
+					Success = false,
+					Message = "Некорректный предмет",
+				}
+			end
+			if player:GetAttribute("IsSpectatorHost") == true or ReviveService.IsDowned(player) then
+				return {
+					Success = false,
+					Message = "Сейчас нельзя использовать предметы",
+				}
+			end
+
+			local ok = false
+			local msg = "Предмет нельзя использовать"
+			if rawItemId == "Firecracker" then
+				ok, msg = useFirecracker(player)
+			elseif rawItemId == "HotThermos" then
+				ok, msg = useHotThermos(player)
+			elseif rawItemId == "BatteryPack" then
+				ok, msg = useBatteryPack(player)
+			end
+
+			return {
+				Success = ok,
+				Message = msg,
+			}
+		end
+	end
+
+	local radarEvt = RemoteNames.GetEvent(RemoteNames.Events.MonsterRadarUpdate)
+	local radarAcc = 0
+
+	_trove:Add(task.spawn(function()
+		while true do
+			task.wait(TICK_INTERVAL)
+			local now = os.clock()
+			local monsterPos = MonsterService.GetPosition()
+			radarAcc += TICK_INTERVAL
+			local sendRadar = radarAcc >= RADAR_INTERVAL
+			if sendRadar then
+				radarAcc = 0
+			end
+
+			for _, player in ipairs(Players:GetPlayers()) do
+				if _flashlightOn[player] == true then
+					if ReviveService.IsDowned(player) then
+						setFlashlightState(player, false)
+					elseif not ZoneService.IsPlayerInHub(player) then
+						local drainRate = if InventoryService.HasItem(player, "ProFlashlight")
+							then GameConfig.PRO_FLASHLIGHT_DRAIN_PER_SEC
+							else GameConfig.FLASHLIGHT_DRAIN_PER_SEC
+						local nextBat = (_battery[player] or 0) - drainRate * TICK_INTERVAL
+						setBattery(player, nextBat)
+						if nextBat <= 0 then
+							setFlashlightState(player, false)
+						end
+					end
+				end
+
+				local inBoiler = ZoneService.GetPlayerZone(player) == "Zone_Wing2_Boiler"
+				if inBoiler and now >= (_thermosUntil[player] or 0) then
+					setColdLevel(
+						player,
+						(_coldLevel[player] or 0)
+							+ GameConfig.BOILER_COLD_RATE_PER_SEC * TICK_INTERVAL
+					)
+				else
+					setColdLevel(
+						player,
+						(_coldLevel[player] or 0)
+							- GameConfig.BOILER_WARM_DECAY_PER_SEC * TICK_INTERVAL
+					)
+				end
+
+				if (_thermosUntil[player] or 0) > 0 and now >= (_thermosUntil[player] or 0) then
+					_thermosUntil[player] = 0
+					player:SetAttribute("ThermosUntil", 0)
+				end
+
+				applyPlayerWalkSpeed(player)
+
+				if
+					sendRadar
+					and radarEvt ~= nil
+					and InventoryService.HasItem(player, "DetectorRadio")
+				then
+					local char = player.Character
+					local root = if char ~= nil
+						then char:FindFirstChild("HumanoidRootPart")
+						else nil
+					if root ~= nil and root:IsA("BasePart") and monsterPos ~= nil then
+						local dist = math.floor((monsterPos - root.Position).Magnitude + 0.5)
+						radarEvt:FireClient(player, dist)
+					else
+						radarEvt:FireClient(player, -1)
+					end
+				end
+			end
+		end
+	end))
+end
+
+function ItemService.Destroy()
+	_trove:Clean()
+end
+
+return ItemService
