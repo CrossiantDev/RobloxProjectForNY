@@ -112,6 +112,8 @@ local function advanceStoryForProgressItem(itemId: string)
 	end
 end
 
+local MASK_VARIANTS = { "FriendHat", "FriendHat_Alt" }
+
 local function equipFriendHat(player: Player, hatId: string?)
 	local char = player.Character
 	if char == nil then
@@ -122,22 +124,33 @@ local function equipFriendHat(player: Player, hatId: string?)
 		return
 	end
 
-	local chosenId = hatId or _equippedMask[player] or "FriendHat"
+	local chosenId = hatId
+	if chosenId == nil then
+		local prev = _equippedMask[player]
+		if prev == "FriendHat" then
+			chosenId = "FriendHat_Alt"
+		elseif prev == "FriendHat_Alt" then
+			chosenId = "FriendHat"
+		else
+			chosenId = MASK_VARIANTS[math.random(1, #MASK_VARIANTS)]
+		end
+	end
+
 	local assets = ServerStorage:FindFirstChild("Assets")
 	local shopProps = if assets ~= nil then assets:FindFirstChild("ShopProps") else nil
-	local template = if shopProps ~= nil then shopProps:FindFirstChild(chosenId) else nil
+	local template = if shopProps ~= nil then shopProps:FindFirstChild(chosenId :: string) else nil
 	if template == nil or not template:IsA("Accessory") then
 		return
 	end
 
-	for _, oldName in ipairs({ "FriendHat", "FriendHat_Alt" }) do
+	for _, oldName in ipairs(MASK_VARIANTS) do
 		local existing = char:FindFirstChild(oldName)
 		if existing ~= nil then
 			existing:Destroy()
 		end
 	end
 
-	_equippedMask[player] = chosenId
+	_equippedMask[player] = chosenId :: string
 	local clone = template:Clone()
 	local texId = if chosenId == "FriendHat_Alt"
 		then GameConfig.FRIEND_MASK_ALT_TEXTURE_ID
@@ -201,8 +214,8 @@ function InventoryService.GrantItem(player: Player, item: ShopCatalog.ShopItem):
 	if item.Category == "Progress" then
 		unlockDoorsForItem(item.Id)
 		advanceStoryForProgressItem(item.Id)
-	elseif item.Id == "FriendHat" or item.Id == "FriendHat_Alt" then
-		equipFriendHat(player, item.Id)
+	elseif item.Id == "FriendHat" then
+		equipFriendHat(player, nil)
 	end
 
 	return true
@@ -249,16 +262,14 @@ function InventoryService.Start()
 		_trove:Connect(player.CharacterAdded, function()
 			task.wait(0.25)
 			local maskId = _equippedMask[player]
-			if maskId ~= nil and InventoryService.HasItem(player, maskId) then
+			if maskId ~= nil then
 				equipFriendHat(player, maskId)
-			elseif InventoryService.HasItem(player, "FriendHat_Alt") then
-				equipFriendHat(player, "FriendHat_Alt")
 			elseif InventoryService.HasItem(player, "FriendHat") then
-				equipFriendHat(player, "FriendHat")
+				equipFriendHat(player, nil)
 			end
 		end)
 		if player.Character ~= nil and InventoryService.HasItem(player, "FriendHat") then
-			task.spawn(equipFriendHat, player, "FriendHat")
+			task.spawn(equipFriendHat, player, _equippedMask[player])
 		end
 	end
 

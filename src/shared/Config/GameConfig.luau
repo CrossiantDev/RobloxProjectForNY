@@ -38,10 +38,10 @@ local GameConfig = {
 		Finisher = "",
 	},
 
-	-- Мобильные настройки интеракции и камеры (вид от 1 лица)
+	-- Настройки интеракции и камеры (разблокированы 1-е и 3-е лицо)
 	PROMPT_MAX_DISTANCE = 9,
 	CAMERA_MIN_ZOOM = 0.5,
-	CAMERA_MAX_ZOOM = 0.5,
+	CAMERA_MAX_ZOOM = 12,
 	STARTING_TOKENS = 20,
 
 	-- Загруженные Decal ID картонных масок (assets/mask_variant1_drawn.png и assets/mask_variant2_pixel.png)
