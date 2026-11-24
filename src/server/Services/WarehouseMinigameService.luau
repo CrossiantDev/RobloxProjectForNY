@@ -2,6 +2,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
@@ -300,6 +301,7 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		DecoyCooldowns = decoyCooldowns,
 		HasCoordinator = hasCoordinator,
 		LockpickOpen = _lockpickOpenFor == player,
+		CanDebugSwitchRoles = RunService:IsStudio(),
 	}
 end
 
@@ -767,6 +769,40 @@ local function handleClientAction(player: Player, payload: unknown)
 		if decoyIdx ~= nil then
 			triggerDecoyAlarm(player, math.floor(decoyIdx))
 		end
+		return
+	end
+
+	if action == "DebugSwitchRole" then
+		if not RunService:IsStudio() then
+			return
+		end
+		local targetRole = data.Role
+		if
+			targetRole ~= "Runner"
+			and targetRole ~= "Dispatcher"
+			and targetRole ~= "Coordinator"
+		then
+			return
+		end
+		if _hidingState[player] ~= nil then
+			unhidePlayer(player)
+		end
+		if _lockpickOpenFor == player and targetRole ~= "Runner" then
+			_lockpickOpenFor = nil
+		end
+		_roles[player] = targetRole :: WarehouseRole
+		player:SetAttribute("WarehouseRole", targetRole)
+
+		local spawnName = "Warehouse_Spawn_" .. targetRole
+		local spawns = Workspace:FindFirstChild("Spawns")
+		local targetSpawn = if spawns ~= nil then spawns:FindFirstChild(spawnName) else nil
+		if targetSpawn ~= nil and targetSpawn:IsA("BasePart") and player.Character ~= nil then
+			player.Character:PivotTo(targetSpawn.CFrame + Vector3.new(0, 3, 0))
+		end
+
+		broadcastState({
+			Notice = string.format("Тест-режим: роль → %s", targetRole),
+		})
 		return
 	end
 end

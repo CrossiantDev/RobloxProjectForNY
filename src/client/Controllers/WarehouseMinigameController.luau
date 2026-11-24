@@ -36,6 +36,7 @@ local _rolePanel: Frame? = nil
 local _roleHeader: TextLabel? = nil
 local _roleBody: TextLabel? = nil
 local _controlsRow: Frame? = nil
+local _debugRolesRow: Frame? = nil
 local _noticeLabel: TextLabel? = nil
 
 local _lockpickOverlay: Frame? = nil
@@ -256,6 +257,41 @@ local function buildUi()
 	controlsRow.BackgroundTransparency = 1
 	controlsRow.Parent = rolePanel
 	_controlsRow = controlsRow
+
+	-- Кнопки быстрого переключения ролей для соло-теста в Studio
+	local debugRow = Instance.new("Frame")
+	debugRow.Name = "DebugRolesRow"
+	debugRow.Visible = false
+	debugRow.Size = UDim2.fromScale(1, 0.20)
+	debugRow.Position = UDim2.fromScale(0, 1.04)
+	debugRow.BackgroundTransparency = 1
+	debugRow.Parent = rolePanel
+	_debugRolesRow = debugRow
+
+	local roleSpecs = {
+		{ Id = "Runner", Title = "Бегун" },
+		{ Id = "Dispatcher", Title = "Дисп." },
+		{ Id = "Coordinator", Title = "Коорд." },
+	}
+	for idx, spec in ipairs(roleSpecs) do
+		local rBtn = Instance.new("TextButton")
+		rBtn.Name = "Switch_" .. spec.Id
+		rBtn.Size = UDim2.fromScale(0.32, 1)
+		rBtn.Position = UDim2.fromScale((idx - 1) * 0.34, 0)
+		rBtn.BackgroundColor3 = PALETTE.DarkWood
+		rBtn.TextColor3 = PALETTE.CreamText
+		rBtn.Font = Enum.Font.GothamBold
+		rBtn.TextScaled = true
+		rBtn.Modal = true
+		rBtn.Text = spec.Title
+		rBtn.Parent = debugRow
+		addCorner(rBtn, 6)
+		addStroke(rBtn, PALETTE.Amber, 1)
+		addTextConstraint(rBtn, 10, 15)
+		rBtn.Activated:Connect(function()
+			sendAction({ Action = "DebugSwitchRole", Role = spec.Id })
+		end)
+	end
 
 	-- 2. Баннер уведомлений
 	local notice = Instance.new("TextLabel")
@@ -557,6 +593,21 @@ local function applyState(data: { [string]: any })
 	end
 
 	rebuildQuickControls(role, data)
+
+	if _debugRolesRow ~= nil then
+		local showDebug = data.CanDebugSwitchRoles == true
+		_debugRolesRow.Visible = showDebug
+		if showDebug then
+			for _, specId in ipairs({ "Runner", "Dispatcher", "Coordinator" }) do
+				local btn = _debugRolesRow:FindFirstChild("Switch_" .. specId)
+				if btn ~= nil and btn:IsA("TextButton") then
+					btn.BackgroundColor3 = if role == specId
+						then PALETTE.PineGreen
+						else PALETTE.DarkWood
+				end
+			end
+		end
+	end
 
 	-- Состояние окна взлома пломбы
 	local shouldOpen = data.LockpickOpen == true and role == "Runner"
