@@ -587,11 +587,11 @@ local function finishRound(success: boolean, reason: string)
 		_carryingPlayer = nil
 	end
 
-	-- Возвращаем все ворота в открытое состояние и переводим монстра обратно в крыло
+	-- Возвращаем все ворота в открытое состояние, монстра оставляем на складе
 	for i = 1, 4 do
 		setGateOpen(i, true)
 	end
-	MonsterService.SetWarehouseMode(false)
+	MonsterService.ResetToFarWaypoint()
 
 	-- Возвращаем участников к лифту в Wing1_Sorting (или в вестибюль)
 	local returnPos = Vector3.new(-10, 9.5, 10)

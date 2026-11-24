@@ -29,7 +29,7 @@ local GATE_BREACH_SECONDS = 3.5
 local _trove = Trove.new()
 local _initialized = false
 local _state: MonsterState = "Patrol"
-local _warehouseMode = false
+local _warehouseMode = true
 local _breachingGate = false
 local _combatLock = false
 local _monsterModel: Model? = nil
@@ -176,17 +176,16 @@ local function collectWaypoints(): { BasePart }
 	for _, child in ipairs(folder:GetChildren()) do
 		if child:IsA("BasePart") then
 			local name = child.Name
-			local include = if _warehouseMode
+			local include = if _warehouseMode or act == 1
 				then string.sub(name, 1, 13) == "Warehouse_WP_"
-				else string.sub(name, 1, 9) == "Wing1_WP_" or (act >= 2 and string.sub(
-					name,
-					1,
-					9
-				) == "Wing2_WP_") or (act >= 3 and (string.sub(name, 1, 9) == "Wing3_WP_" or string.sub(
-					name,
-					1,
-					7
-				) == "Hub_WP_"))
+				else (act >= 2 and string.sub(name, 1, 9) == "Wing2_WP_")
+					or (
+						act >= 3
+						and (
+							string.sub(name, 1, 9) == "Wing3_WP_"
+							or string.sub(name, 1, 7) == "Hub_WP_"
+						)
+					)
 			if include then
 				table.insert(list, child)
 			end
@@ -220,7 +219,13 @@ local function isPlayerTargetable(player: Player): boolean
 	end
 	local root = char:FindFirstChild("HumanoidRootPart")
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	return root ~= nil and root:IsA("BasePart") and hum ~= nil and hum.Health > 0
+	if root == nil or not root:IsA("BasePart") or hum == nil or hum.Health <= 0 then
+		return false
+	end
+	if _warehouseMode and root.Position.Z > -280 then
+		return false
+	end
+	return true
 end
 
 local function tryBreachClosedWarehouseGate()
