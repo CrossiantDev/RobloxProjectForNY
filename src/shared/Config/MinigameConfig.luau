@@ -66,6 +66,38 @@ MinigameConfig.Warehouse = {
 	CarryWalkSpeed = 14.5,
 	DefaultWalkSpeed = 16,
 	RewardTokens = 50,
+	LossBaseTokens = 5,
+	LossTokensPerDelivery = 8,
+	MaxInteractDistance = 14,
+}
+
+MinigameConfig.Cabin = {
+	DurationSeconds = 95,
+	MaxWindowBoards = 3,
+	StartingHeat = 75,
+	BaseHeatDecayPerSec = 1.35,
+	ExtraHeatDecayPerPlayer = 0.25,
+	WoodHeatGain = 28,
+	ColdHeatThreshold = 15,
+	BaseMonsterStrikeInterval = 3.6,
+	PanicMonsterStrikeInterval = 2.5,
+	PanicRemainingSeconds = 30,
+	BreachDelaySeconds = 1.5,
+	GatherWoodHoldSeconds = 0.9,
+	RepairBoardHoldSeconds = 1.0,
+	FurnaceFeedHoldSeconds = 0.6,
+	BaseIndoorWood = 4,
+	WindowsByPlayerCount = {
+		[1] = 2,
+		[2] = 3,
+		[3] = 4,
+		[4] = 6,
+	},
+	RewardTokens = 65,
+	LossBaseTokens = 8,
+	LossSecondsPerToken = 5,
+	LossTokensPerAction = 3,
+	LossActionBonusCap = 35,
 	MaxInteractDistance = 14,
 }
 

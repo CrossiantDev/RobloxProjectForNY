@@ -455,6 +455,7 @@ function ItemService.Start()
 				end
 
 				local inBoiler = ZoneService.GetPlayerZone(player) == "Zone_Wing2_Boiler"
+					or player:GetAttribute("CabinColdActive") == true
 				if inBoiler and now >= (_thermosUntil[player] or 0) then
 					setColdLevel(
 						player,

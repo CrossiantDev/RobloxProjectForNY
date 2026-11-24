@@ -14,6 +14,7 @@ local MonsterService = require(script.Services.MonsterService)
 local NoiseService = require(script.Services.NoiseService)
 local RagdollService = require(script.Services.RagdollService)
 local ReviveService = require(script.Services.ReviveService)
+local CabinMinigameService = require(script.Services.CabinMinigameService)
 local WarehouseMinigameService = require(script.Services.WarehouseMinigameService)
 local ZoneService = require(script.Services.ZoneService)
 
@@ -65,6 +66,7 @@ local services = {
 	ReviveService,
 	MonsterService,
 	WarehouseMinigameService,
+	CabinMinigameService,
 	ItemService,
 }
 
@@ -74,6 +76,20 @@ end
 
 for _, service in ipairs(services) do
 	service.Start()
+end
+
+local startFn = RemoteNames.GetFunction(RemoteNames.Functions.RequestMinigameStart)
+if startFn ~= nil then
+	startFn.OnServerInvoke = function(player: Player, minigameId: unknown)
+		if minigameId == "Sorting" or minigameId == "Warehouse" then
+			local started = WarehouseMinigameService.StartRound(player)
+			return { Success = started }
+		elseif minigameId == "Boiler" or minigameId == "Cabin" then
+			local started, msg = CabinMinigameService.StartRound(player)
+			return { Success = started, Message = msg }
+		end
+		return { Success = false, Message = "Миниигра пока недоступна" }
+	end
 end
 
 print("[Station66 Server] Ready")

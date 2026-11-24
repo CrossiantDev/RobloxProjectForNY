@@ -15,6 +15,7 @@ RemoteNames.Events = {
 	NoiseChanged = "NoiseChanged",
 	MinigameStateChanged = "MinigameStateChanged",
 	MinigameAction = "MinigameAction",
+	CabinStateChanged = "CabinStateChanged",
 	DialogueTrigger = "DialogueTrigger",
 	NoteCollected = "NoteCollected",
 	PlayerDownedChanged = "PlayerDownedChanged",

@@ -639,10 +639,13 @@ local function finishRound(success: boolean, reason: string)
 		returnPos = lift:GetPivot().Position + Vector3.new(0, 3.5, 6)
 	end
 
+	local lossBonus = WH_CFG.LossBaseTokens + _deliveredCount * WH_CFG.LossTokensPerDelivery
 	for index, player in ipairs(_participants) do
 		if player.Parent ~= nil then
 			if success then
 				EconomyService.AddTokens(player, WH_CFG.RewardTokens)
+			elseif lossBonus > 0 then
+				EconomyService.AddTokens(player, lossBonus)
 			end
 			player:SetAttribute("WarehouseRole", "")
 			local char = player.Character
@@ -1040,17 +1043,6 @@ function WarehouseMinigameService.Start()
 		_serviceTrove:Connect(actionEvt.OnServerEvent, handleClientAction)
 	end
 
-	local startFn = RemoteNames.GetFunction(RemoteNames.Functions.RequestMinigameStart)
-	if startFn ~= nil then
-		startFn.OnServerInvoke = function(player: Player, minigameId: unknown)
-			if minigameId == "Sorting" or minigameId == "Warehouse" then
-				local started = WarehouseMinigameService.StartRound(player)
-				return { Success = started }
-			end
-			return { Success = false, Message = "Миниигра пока недоступна" }
-		end
-	end
-
 	-- Подключаем точку входа у грузового лифта (Start_Sorting)
 	local interactables = Workspace:FindFirstChild("Interactables")
 	local startPart = if interactables ~= nil
@@ -1176,9 +1168,13 @@ function WarehouseMinigameService.Start()
 
 	_serviceTrove:Connect(ReviveService.AllPlayersDowned, function()
 		if _active then
+			local lossBonus = WH_CFG.LossBaseTokens + _deliveredCount * WH_CFG.LossTokensPerDelivery
 			finishRound(
 				false,
-				"Вся команда обморожена — возврат в вестибюль"
+				string.format(
+					"Команда обморожена — утешительные +%d тал.",
+					lossBonus
+				)
 			)
 		end
 	end)
