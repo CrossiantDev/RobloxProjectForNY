@@ -19,6 +19,7 @@ local InventoryService = {}
 local _trove = Trove.new()
 local _initialized = false
 local _inventories: { [Player]: { [string]: number } } = {}
+local _equippedMask: { [Player]: string } = {}
 
 local function copyInventory(inv: { [string]: number }): { [string]: number }
 	return table.clone(inv)
@@ -111,7 +112,7 @@ local function advanceStoryForProgressItem(itemId: string)
 	end
 end
 
-local function equipFriendHat(player: Player)
+local function equipFriendHat(player: Player, hatId: string?)
 	local char = player.Character
 	if char == nil then
 		return
@@ -120,23 +121,31 @@ local function equipFriendHat(player: Player)
 	if hum == nil then
 		return
 	end
+
+	local chosenId = hatId or _equippedMask[player] or "FriendHat"
 	local assets = ServerStorage:FindFirstChild("Assets")
 	local shopProps = if assets ~= nil then assets:FindFirstChild("ShopProps") else nil
-	local template = if shopProps ~= nil then shopProps:FindFirstChild("FriendHat") else nil
+	local template = if shopProps ~= nil then shopProps:FindFirstChild(chosenId) else nil
 	if template == nil or not template:IsA("Accessory") then
 		return
 	end
 
-	local existing = char:FindFirstChild("FriendHat")
-	if existing ~= nil then
-		existing:Destroy()
+	for _, oldName in ipairs({ "FriendHat", "FriendHat_Alt" }) do
+		local existing = char:FindFirstChild(oldName)
+		if existing ~= nil then
+			existing:Destroy()
+		end
 	end
 
+	_equippedMask[player] = chosenId
 	local clone = template:Clone()
-	if GameConfig.FRIEND_MASK_TEXTURE_ID ~= "" then
+	local texId = if chosenId == "FriendHat_Alt"
+		then GameConfig.FRIEND_MASK_ALT_TEXTURE_ID
+		else GameConfig.FRIEND_MASK_TEXTURE_ID
+	if texId ~= "" then
 		local decal = clone:FindFirstChild("MaskDecal", true)
 		if decal ~= nil and decal:IsA("Decal") then
-			decal.Texture = GameConfig.FRIEND_MASK_TEXTURE_ID
+			decal.Texture = texId
 		end
 	end
 	hum:AddAccessory(clone)
@@ -192,8 +201,8 @@ function InventoryService.GrantItem(player: Player, item: ShopCatalog.ShopItem):
 	if item.Category == "Progress" then
 		unlockDoorsForItem(item.Id)
 		advanceStoryForProgressItem(item.Id)
-	elseif item.Id == "FriendHat" then
-		equipFriendHat(player)
+	elseif item.Id == "FriendHat" or item.Id == "FriendHat_Alt" then
+		equipFriendHat(player, item.Id)
 	end
 
 	return true
@@ -239,18 +248,24 @@ function InventoryService.Start()
 
 		_trove:Connect(player.CharacterAdded, function()
 			task.wait(0.25)
-			if InventoryService.HasItem(player, "FriendHat") then
-				equipFriendHat(player)
+			local maskId = _equippedMask[player]
+			if maskId ~= nil and InventoryService.HasItem(player, maskId) then
+				equipFriendHat(player, maskId)
+			elseif InventoryService.HasItem(player, "FriendHat_Alt") then
+				equipFriendHat(player, "FriendHat_Alt")
+			elseif InventoryService.HasItem(player, "FriendHat") then
+				equipFriendHat(player, "FriendHat")
 			end
 		end)
 		if player.Character ~= nil and InventoryService.HasItem(player, "FriendHat") then
-			task.spawn(equipFriendHat, player)
+			task.spawn(equipFriendHat, player, "FriendHat")
 		end
 	end
 
 	_trove:Connect(Players.PlayerAdded, onPlayerAdded)
 	_trove:Connect(Players.PlayerRemoving, function(player: Player)
 		_inventories[player] = nil
+		_equippedMask[player] = nil
 	end)
 
 	for _, player in ipairs(Players:GetPlayers()) do
