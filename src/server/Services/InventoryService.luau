@@ -2,8 +2,10 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local ShopCatalog = require(ReplicatedStorage.Shared.Config.ShopCatalog)
 local StoryConfig = require(ReplicatedStorage.Shared.Config.StoryConfig)
 local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
@@ -109,6 +111,37 @@ local function advanceStoryForProgressItem(itemId: string)
 	end
 end
 
+local function equipFriendHat(player: Player)
+	local char = player.Character
+	if char == nil then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum == nil then
+		return
+	end
+	local assets = ServerStorage:FindFirstChild("Assets")
+	local shopProps = if assets ~= nil then assets:FindFirstChild("ShopProps") else nil
+	local template = if shopProps ~= nil then shopProps:FindFirstChild("FriendHat") else nil
+	if template == nil or not template:IsA("Accessory") then
+		return
+	end
+
+	local existing = char:FindFirstChild("FriendHat")
+	if existing ~= nil then
+		existing:Destroy()
+	end
+
+	local clone = template:Clone()
+	if GameConfig.FRIEND_MASK_TEXTURE_ID ~= "" then
+		local decal = clone:FindFirstChild("MaskDecal", true)
+		if decal ~= nil and decal:IsA("Decal") then
+			decal.Texture = GameConfig.FRIEND_MASK_TEXTURE_ID
+		end
+	end
+	hum:AddAccessory(clone)
+end
+
 function InventoryService.GetInventory(player: Player): { [string]: number }
 	local inv = _inventories[player]
 	if inv == nil then
@@ -159,6 +192,8 @@ function InventoryService.GrantItem(player: Player, item: ShopCatalog.ShopItem):
 	if item.Category == "Progress" then
 		unlockDoorsForItem(item.Id)
 		advanceStoryForProgressItem(item.Id)
+	elseif item.Id == "FriendHat" then
+		equipFriendHat(player)
 	end
 
 	return true
@@ -200,6 +235,16 @@ function InventoryService.Start()
 		local invEvent = RemoteNames.GetEvent(RemoteNames.Events.InventoryChanged)
 		if invEvent ~= nil then
 			invEvent:FireClient(player, copyInventory(_inventories[player]))
+		end
+
+		_trove:Connect(player.CharacterAdded, function()
+			task.wait(0.25)
+			if InventoryService.HasItem(player, "FriendHat") then
+				equipFriendHat(player)
+			end
+		end)
+		if player.Character ~= nil and InventoryService.HasItem(player, "FriendHat") then
+			task.spawn(equipFriendHat, player)
 		end
 	end
 

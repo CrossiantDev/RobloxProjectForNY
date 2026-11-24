@@ -43,6 +43,9 @@ local GameConfig = {
 	CAMERA_MIN_ZOOM = 0.5,
 	CAMERA_MAX_ZOOM = 0.5,
 	STARTING_TOKENS = 20,
+
+	-- Загруженный Decal ID картонной маски друга (assets/friend_mask_stylized.png)
+	FRIEND_MASK_TEXTURE_ID = "",
 }
 
 table.freeze(GameConfig)
