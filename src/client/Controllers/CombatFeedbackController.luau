@@ -84,12 +84,50 @@ local function applyLocalKnockback(knockbackVelocity: Vector3)
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if hum ~= nil then
+		hum.PlatformStand = true
+		hum.AutoRotate = false
+		hum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
 		hum:ChangeState(Enum.HumanoidStateType.Physics)
 	end
 	if root ~= nil and root:IsA("BasePart") then
 		root.AssemblyLinearVelocity = knockbackVelocity
 		root.AssemblyAngularVelocity =
-			Vector3.new(math.random(-7, 7), math.random(-5, 5), math.random(-7, 7))
+			Vector3.new(math.random(-2, 2), math.random(-2, 2), math.random(-2, 2))
+	end
+end
+
+local function recoverLocalFromRagdoll()
+	local localPlayer = Players.LocalPlayer
+	if localPlayer:GetAttribute("IsDowned") == true then
+		return
+	end
+	local char = localPlayer.Character
+	if char == nil then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if root ~= nil and root:IsA("BasePart") then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		local look = root.CFrame.LookVector
+		local flatLook = Vector3.new(look.X, 0, look.Z)
+		if flatLook.Magnitude < 0.05 then
+			flatLook = Vector3.new(0, 0, -1)
+		end
+		local uprightPos = root.Position + Vector3.new(0, 1.8, 0)
+		char:PivotTo(CFrame.lookAt(uprightPos, uprightPos + flatLook.Unit))
+	end
+	if hum ~= nil then
+		hum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
+		hum.PlatformStand = false
+		hum.AutoRotate = true
+		hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		task.defer(function()
+			if hum.Parent ~= nil and localPlayer:GetAttribute("IsRagdolled") ~= true then
+				hum:ChangeState(Enum.HumanoidStateType.Running)
+			end
+		end)
 	end
 end
 
@@ -143,12 +181,21 @@ end
 function CombatFeedbackController.Start()
 	ensureFeedbackGui()
 
+	local localPlayer = Players.LocalPlayer
+	local localUserId = localPlayer.UserId
+
+	-- Гарантированный выход из Physics-состояния при снятии рэгдолла сервером
+	_trove:Connect(localPlayer:GetAttributeChangedSignal("IsRagdolled"), function()
+		if localPlayer:GetAttribute("IsRagdolled") == false then
+			recoverLocalFromRagdoll()
+		end
+	end)
+
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
 	if evt == nil then
 		return
 	end
 
-	local localUserId = Players.LocalPlayer.UserId
 	_trove:Connect(evt.OnClientEvent, function(payload: { [string]: any })
 		if type(payload) ~= "table" then
 			return
@@ -165,6 +212,8 @@ function CombatFeedbackController.Start()
 			end
 			triggerFlash(Color3.fromRGB(190, 28, 28), 0.42, 0.55)
 			shakeCamera(0.4, 0.7)
+		elseif kind == "RagdollEnd" then
+			recoverLocalFromRagdoll()
 		elseif kind == "FinisherStart" then
 			local mRoot = payload.MonsterRoot
 			local impactDelay = if type(payload.ImpactDelay) == "number"

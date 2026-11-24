@@ -3,6 +3,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local RagdollService = {}
@@ -16,10 +17,62 @@ type RagdollRecord = {
 	Persistent: boolean,
 }
 
+local COLLIDING_LIMBS: { [string]: boolean } = {
+	Head = true,
+	UpperTorso = true,
+	LowerTorso = true,
+	Torso = true,
+	LeftLowerArm = true,
+	RightLowerArm = true,
+	LeftLowerLeg = true,
+	RightLowerLeg = true,
+	["Left Arm"] = true,
+	["Right Arm"] = true,
+	["Left Leg"] = true,
+	["Right Leg"] = true,
+}
+
+local NO_COLLIDE_PAIRS: { { string } } = {
+	{ "Head", "UpperTorso" },
+	{ "UpperTorso", "LowerTorso" },
+	{ "UpperTorso", "LeftUpperArm" },
+	{ "UpperTorso", "RightUpperArm" },
+	{ "UpperTorso", "LeftLowerArm" },
+	{ "UpperTorso", "RightLowerArm" },
+	{ "LowerTorso", "LeftUpperLeg" },
+	{ "LowerTorso", "RightUpperLeg" },
+	{ "LowerTorso", "LeftLowerLeg" },
+	{ "LowerTorso", "RightLowerLeg" },
+	{ "Head", "Torso" },
+	{ "Torso", "Left Arm" },
+	{ "Torso", "Right Arm" },
+	{ "Torso", "Left Leg" },
+	{ "Torso", "Right Leg" },
+}
+
 local _trove = Trove.new()
 local _initialized = false
 local _records: { [Player]: RagdollRecord } = {}
 local _tokenCounter = 0
+
+local function fireRagdollEnd(player: Player)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+	if evt ~= nil then
+		evt:FireClient(player, {
+			Kind = "RagdollEnd",
+			TargetUserId = player.UserId,
+		})
+	end
+end
+
+local function createNoCollide(p0: BasePart, p1: BasePart, parent: Instance): NoCollisionConstraint
+	local nc = Instance.new("NoCollisionConstraint")
+	nc.Name = "RagdollNoCollide"
+	nc.Part0 = p0
+	nc.Part1 = p1
+	nc.Parent = parent
+	return nc
+end
 
 local function cleanupRecord(player: Player, restoreCharacter: boolean)
 	local record = _records[player]
@@ -56,10 +109,20 @@ local function cleanupRecord(player: Player, restoreCharacter: boolean)
 		local char = player.Character
 		if char ~= nil then
 			local root = char:FindFirstChild("HumanoidRootPart")
+			local hum = char:FindFirstChildOfClass("Humanoid")
 			if root ~= nil and root:IsA("BasePart") then
 				root.CanCollide = true
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				-- Поднимаем и ставим вертикально, чтобы не застревал в полу после падения
+				local uprightPos = root.Position + Vector3.new(0, 2.0, 0)
+				local look = root.CFrame.LookVector
+				local flatLook = Vector3.new(look.X, 0, look.Z)
+				if flatLook.Magnitude < 0.05 then
+					flatLook = Vector3.new(0, 0, -1)
+				end
+				char:PivotTo(CFrame.lookAt(uprightPos, uprightPos + flatLook.Unit))
 			end
-			local hum = char:FindFirstChildOfClass("Humanoid")
 			if hum ~= nil then
 				hum.PlatformStand = false
 				hum.AutoRotate = true
@@ -69,6 +132,9 @@ local function cleanupRecord(player: Player, restoreCharacter: boolean)
 	end
 
 	player:SetAttribute("IsRagdolled", false)
+	if restoreCharacter then
+		fireRagdollEnd(player)
+	end
 end
 
 function RagdollService.IsRagdolled(player: Player): boolean
@@ -112,10 +178,24 @@ function RagdollService.ApplyKnockbackRagdoll(
 	hum.PlatformStand = true
 	hum:ChangeState(Enum.HumanoidStateType.Physics)
 
+	-- Отключаем коллизию у HumanoidRootPart, чтобы его коробка не толкалась с торсом и полом
+	table.insert(modifiedParts, {
+		Part = root,
+		OriginalCanCollide = root.CanCollide,
+	})
+	root.CanCollide = false
+
+	-- Анти-самопересечение смежных частей (из проверенного подхода Arsenal Ragdoll)
+	for _, pair in ipairs(NO_COLLIDE_PAIRS) do
+		local p0 = char:FindFirstChild(pair[1])
+		local p1 = char:FindFirstChild(pair[2])
+		if p0 ~= nil and p0:IsA("BasePart") and p1 ~= nil and p1:IsA("BasePart") then
+			table.insert(createdInstances, createNoCollide(p0, p1, p0))
+		end
+	end
+
 	for _, desc in ipairs(char:GetDescendants()) do
 		if desc:IsA("AnimationConstraint") then
-			-- Новый R15 AvatarJointUpgrade: выключаем все не-корневые AnimationConstraint,
-			-- чтобы 14 встроенных BallSocketConstraint свободно заработали как рэгдолл
 			local isRoot = desc.Name == "Root" or desc.Name == "RootJoint"
 			if not isRoot and (desc :: any).Enabled then
 				(desc :: any).Enabled = false
@@ -141,7 +221,7 @@ function RagdollService.ApplyKnockbackRagdoll(
 				socket.Attachment0 = att0
 				socket.Attachment1 = att1
 				socket.LimitsEnabled = true
-				socket.UpperAngle = 55
+				socket.UpperAngle = 45
 				socket.TwistLimitsEnabled = true
 				socket.TwistLowerAngle = -35
 				socket.TwistUpperAngle = 35
@@ -153,21 +233,20 @@ function RagdollService.ApplyKnockbackRagdoll(
 				table.insert(createdInstances, att1)
 				table.insert(createdInstances, socket)
 			end
-		elseif desc:IsA("BasePart") and desc ~= root then
-			if desc.Parent == char then
-				table.insert(modifiedParts, {
-					Part = desc,
-					OriginalCanCollide = desc.CanCollide,
-				})
-				desc.CanCollide = true
-			end
+		elseif desc:IsA("BasePart") and desc ~= root and desc.Parent == char then
+			table.insert(modifiedParts, {
+				Part = desc,
+				OriginalCanCollide = desc.CanCollide,
+			})
+			desc.CanCollide = COLLIDING_LIMBS[desc.Name] == true
 		end
 	end
 
-	root.CanCollide = true
+	-- Мягко отрываем от пола вверх на 0.4 стада перед импульсом, чтобы не зацепиться за пол
+	root.CFrame = root.CFrame + Vector3.new(0, 0.4, 0)
 	root.AssemblyLinearVelocity = knockbackVelocity
 	root.AssemblyAngularVelocity =
-		Vector3.new(math.random(-6, 6), math.random(-4, 4), math.random(-6, 6))
+		Vector3.new(math.random(-2, 2), math.random(-2, 2), math.random(-2, 2))
 
 	local isPersistent = persistent == true
 	_records[player] = {
