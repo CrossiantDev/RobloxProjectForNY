@@ -174,8 +174,8 @@ local function buildTacticalPanel(gui: ScreenGui)
 	local panel = Instance.new("Frame")
 	panel.Name = "TacticalPanel"
 	panel.Visible = false
-	panel.Size = UDim2.fromScale(0.60, 0.72)
-	panel.Position = UDim2.fromScale(0.37, 0.16)
+	panel.Size = UDim2.fromScale(0.60, 0.69)
+	panel.Position = UDim2.fromScale(0.37, 0.22)
 	panel.BackgroundColor3 = PALETTE.PanelBg
 	panel.BackgroundTransparency = 0.04
 	panel.Parent = gui
@@ -258,37 +258,37 @@ local function buildTacticalPanel(gui: ScreenGui)
 	divH.BorderSizePixel = 0
 	divH.Parent = mapFrame
 
-	-- Подписи секторов
+	-- Подписи секторов (отступ от угловых комнат, чтобы не наезжали на РАДИО/ДИСП)
 	makeMapLabel(
 		mapFrame,
 		"SecV",
 		"СЕКТОР В",
-		UDim2.fromScale(0.06, 0.04),
-		UDim2.fromScale(0.38, 0.07),
+		UDim2.fromScale(0.06, 0.11),
+		UDim2.fromScale(0.38, 0.065),
 		Color3.fromRGB(110, 165, 140)
 	)
 	makeMapLabel(
 		mapFrame,
 		"SecG",
 		"СЕКТОР Г",
-		UDim2.fromScale(0.56, 0.04),
-		UDim2.fromScale(0.38, 0.07),
+		UDim2.fromScale(0.56, 0.11),
+		UDim2.fromScale(0.38, 0.065),
 		Color3.fromRGB(110, 165, 140)
 	)
 	makeMapLabel(
 		mapFrame,
 		"SecA",
 		"СЕКТОР А",
-		UDim2.fromScale(0.06, 0.54),
-		UDim2.fromScale(0.38, 0.07),
+		UDim2.fromScale(0.06, 0.56),
+		UDim2.fromScale(0.38, 0.065),
 		Color3.fromRGB(110, 165, 140)
 	)
 	makeMapLabel(
 		mapFrame,
 		"SecB",
 		"СЕКТОР Б",
-		UDim2.fromScale(0.56, 0.54),
-		UDim2.fromScale(0.38, 0.07),
+		UDim2.fromScale(0.56, 0.56),
+		UDim2.fromScale(0.38, 0.065),
 		Color3.fromRGB(110, 165, 140)
 	)
 
@@ -433,7 +433,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	infoBox.Position = UDim2.fromScale(0, 0.20)
 	infoBox.BackgroundColor3 = PALETTE.Paper
 	infoBox.TextColor3 = PALETTE.Ink
-	infoBox.Font = Enum.Font.Code
+	infoBox.Font = Enum.Font.GothamMedium
 	infoBox.TextXAlignment = Enum.TextXAlignment.Left
 	infoBox.TextYAlignment = Enum.TextYAlignment.Top
 	infoBox.TextWrapped = true
@@ -442,7 +442,13 @@ local function buildTacticalPanel(gui: ScreenGui)
 	infoBox.Parent = rightCol
 	addCorner(infoBox, 8)
 	addStroke(infoBox, PALETTE.DarkWood, 2)
-	addTextConstraint(infoBox, 12, 18)
+	addTextConstraint(infoBox, 11, 15)
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0.03, 0)
+	pad.PaddingRight = UDim.new(0.03, 0)
+	pad.PaddingTop = UDim.new(0.05, 0)
+	pad.PaddingBottom = UDim.new(0.05, 0)
+	pad.Parent = infoBox
 	_tacticalInfoLabel = infoBox
 
 	local btnBox = Instance.new("Frame")
