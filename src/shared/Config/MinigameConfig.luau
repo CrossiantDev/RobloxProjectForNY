@@ -54,6 +54,21 @@ MinigameConfig.Definitions = {
 	},
 } :: { [MinigameId]: MinigameDefinition }
 
+MinigameConfig.Warehouse = {
+	TargetDeliveries = 4,
+	CodeLength = 3,
+	ClampsRequired = 3,
+	DecoyCooldownSeconds = 14,
+	GateToggleCooldownSeconds = 0.5,
+	WrongCodeNoise = 45,
+	ClampMissNoise = 55,
+	ClampHitNoise = 12,
+	CarryWalkSpeed = 14.5,
+	DefaultWalkSpeed = 16,
+	RewardTokens = 50,
+	MaxInteractDistance = 14,
+}
+
 function MinigameConfig.Get(id: MinigameId): MinigameDefinition?
 	return MinigameConfig.Definitions[id]
 end

@@ -597,6 +597,39 @@ function MonsterService.GetModel(): Model?
 	return _monsterModel
 end
 
+function MonsterService.GetPosition(): Vector3?
+	if _monsterRoot ~= nil then
+		return _monsterRoot.Position
+	end
+	return nil
+end
+
+function MonsterService.LureTo(position: Vector3): boolean
+	if _state == "Stunned" or _combatLock then
+		return false
+	end
+	-- Если монстр прямо сейчас видит цель в упор, не прерываем прямой контакт,
+	-- но если цель скрылась или монстр в патруле/поиске — приманка уводит его в сектор сирены
+	if _state == "Chase" and _chaseTarget ~= nil then
+		local char = _chaseTarget.Character
+		local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+		if
+			_monsterRoot ~= nil
+			and char ~= nil
+			and tRoot ~= nil
+			and tRoot:IsA("BasePart")
+			and canSeeTarget(_monsterRoot.Position, char, tRoot.Position)
+		then
+			return false
+		end
+	end
+	_chaseTarget = nil
+	_lastKnownTargetPos = nil
+	_investigateTarget = position
+	setState("Investigate")
+	return true
+end
+
 function MonsterService.TeleportTo(targetCFrame: CFrame)
 	if _monsterModel ~= nil then
 		_monsterModel:PivotTo(targetCFrame)
@@ -841,7 +874,8 @@ function MonsterService.Start()
 				setLocomotionTrack("Walk", 1.25)
 				local targetPos = _investigateTarget
 				_investigateTarget = nil
-				moveAlongPath(targetPos, 8, true)
+				local investigateMaxSeconds = if _warehouseMode then 18 else 8
+				moveAlongPath(targetPos, investigateMaxSeconds, true)
 				if _state == "Investigate" then
 					setState("Patrol")
 				end

@@ -1,0 +1,1128 @@
+--!strict
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local EconomyService = require(script.Parent.EconomyService)
+local MonsterService = require(script.Parent.MonsterService)
+local NoiseService = require(script.Parent.NoiseService)
+local ReviveService = require(script.Parent.ReviveService)
+
+export type WarehouseRole = "Runner" | "Dispatcher" | "Coordinator"
+
+type CargoPointInfo = {
+	Index: number,
+	Part: BasePart,
+	Sector: string,
+}
+
+local WarehouseMinigameService = {}
+
+local WH_CFG = MinigameConfig.Warehouse
+
+local DECOY_TARGETS: { [number]: { Sector: string, Position: Vector3 } } = {
+	[1] = { Sector = "Б", Position = Vector3.new(48, 10, -476) },
+	[2] = { Sector = "В", Position = Vector3.new(-180, 10, -855) },
+	[3] = { Sector = "Г", Position = Vector3.new(48, 10, -855) },
+}
+
+local _serviceTrove = Trove.new()
+local _roundTrove: any = nil
+local _initialized = false
+
+local _active = false
+local _roles: { [Player]: WarehouseRole } = {}
+local _participants: { Player } = {}
+local _deliveredCount = 0
+
+local _activeCrateIndex = 0
+local _activeCrateSector = "А"
+local _activeCrateCode = "123"
+local _activeCrateCodeSolved = false
+local _activeCrateClampsDone = 0
+local _activeCrateModel: Model? = nil
+local _activeCrateAnchor: BasePart? = nil
+local _carryingPlayer: Player? = nil
+local _carryProp: BasePart? = nil
+local _usedCrateIndices: { [number]: boolean } = {}
+local _lastCrateSector = ""
+
+local _decoyReadyAt: { [number]: number } = { [1] = 0, [2] = 0, [3] = 0 }
+local _gateStates: { [number]: boolean } = { [1] = true, [2] = true, [3] = true, [4] = true }
+local _lastGateToggle: { [Player]: number } = {}
+local _lastActionTime: { [Player]: number } = {}
+local _hidingState: { [Player]: { Locker: BasePart, ExitCFrame: CFrame } } = {}
+local _lockpickOpenFor: Player? = nil
+
+local function getSectorFromPos(pos: Vector3): string
+	local east = pos.X > -66
+	local north = pos.Z < -666
+	if not east and not north then
+		return "А"
+	elseif east and not north then
+		return "Б"
+	elseif not east and north then
+		return "В"
+	else
+		return "Г"
+	end
+end
+
+local function getWarehouseFolder(): Instance?
+	local map = Workspace:FindFirstChild("Map")
+	if map == nil then
+		return nil
+	end
+	return map:FindFirstChild("Warehouse")
+end
+
+local function getInteractablesFolder(): Instance?
+	local wh = getWarehouseFolder()
+	if wh == nil then
+		return nil
+	end
+	return wh:FindFirstChild("WarehouseInteractables")
+end
+
+local function ensureActivePropsFolder(): Folder
+	local existing = Workspace:FindFirstChild("ActiveMinigameProps")
+	if existing ~= nil and existing:IsA("Folder") then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "ActiveMinigameProps"
+	folder.Parent = Workspace
+	return folder
+end
+
+local function getRoleHolder(role: WarehouseRole): Player?
+	for player, assigned in pairs(_roles) do
+		if assigned == role and player.Parent ~= nil then
+			return player
+		end
+	end
+	return nil
+end
+
+local function setGateOpen(gateIndex: number, isOpen: boolean)
+	_gateStates[gateIndex] = isOpen
+	local wh = getWarehouseFolder()
+	local gates = if wh ~= nil then wh:FindFirstChild("Gates") else nil
+	local gate = if gates ~= nil then gates:FindFirstChild("WarehouseGate_" .. gateIndex) else nil
+	if gate ~= nil and gate:IsA("BasePart") then
+		gate:SetAttribute("IsOpen", isOpen)
+		gate.CanCollide = not isOpen
+		gate.Transparency = if isOpen then 0.78 else 0.0
+	end
+
+	local whInt = getInteractablesFolder()
+	local ctrl = if whInt ~= nil then whInt:FindFirstChild("GateControl_" .. gateIndex) else nil
+	if ctrl ~= nil and ctrl:IsA("BasePart") then
+		ctrl.Color = if isOpen then Color3.fromRGB(58, 170, 92) else Color3.fromRGB(190, 52, 46)
+		local prompt = ctrl:FindFirstChildOfClass("ProximityPrompt")
+		if prompt ~= nil then
+			prompt.ActionText = if isOpen
+				then string.format("Закрыть ворота №%d", gateIndex)
+				else string.format("Открыть ворота №%d", gateIndex)
+		end
+	end
+end
+
+local function unhidePlayer(player: Player)
+	local state = _hidingState[player]
+	if state == nil then
+		return
+	end
+	_hidingState[player] = nil
+	player:SetAttribute("IsHiding", false)
+
+	local char = player.Character
+	if char == nil then
+		return
+	end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if root ~= nil and root:IsA("BasePart") then
+		root.Anchored = false
+		char:PivotTo(state.ExitCFrame)
+	end
+	if hum ~= nil and not ReviveService.IsDowned(player) then
+		hum.WalkSpeed = if _carryingPlayer == player
+			then WH_CFG.CarryWalkSpeed
+			else WH_CFG.DefaultWalkSpeed
+		hum.JumpPower = 50
+	end
+
+	local prompt = state.Locker:FindFirstChildOfClass("ProximityPrompt")
+	if prompt ~= nil then
+		prompt.ActionText = "Спрятаться"
+	end
+end
+
+local function toggleHideLocker(player: Player, locker: BasePart)
+	if not _active or ReviveService.IsDowned(player) then
+		return
+	end
+	if _hidingState[player] ~= nil then
+		unhidePlayer(player)
+		return
+	end
+
+	-- Проверяем, не занят ли шкафчик кем-то другим
+	for other, st in pairs(_hidingState) do
+		if other ~= player and st.Locker == locker then
+			return
+		end
+	end
+
+	local char = player.Character
+	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if char == nil or root == nil or not root:IsA("BasePart") or hum == nil then
+		return
+	end
+
+	local exitCf = root.CFrame
+	_hidingState[player] = {
+		Locker = locker,
+		ExitCFrame = exitCf,
+	}
+	player:SetAttribute("IsHiding", true)
+	hum.WalkSpeed = 0
+	hum.JumpPower = 0
+	root.Anchored = true
+	char:PivotTo(CFrame.new(locker.Position.X, locker.Position.Y - 1.5, locker.Position.Z))
+
+	local prompt = locker:FindFirstChildOfClass("ProximityPrompt")
+	if prompt ~= nil then
+		prompt.ActionText = "Выйти из шкафа"
+	end
+end
+
+local function clearCarryProp()
+	if _carryProp ~= nil then
+		_carryProp:Destroy()
+		_carryProp = nil
+	end
+end
+
+local function attachCarryProp(player: Player)
+	clearCarryProp()
+	local char = player.Character
+	local torso = if char ~= nil
+		then (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
+		else nil
+	if torso == nil or not torso:IsA("BasePart") then
+		return
+	end
+
+	local box = Instance.new("Part")
+	box.Name = "CarriedCargoBox"
+	box.Size = Vector3.new(1.8, 1.4, 1.4)
+	box.Material = Enum.Material.WoodPlanks
+	box.Color = Color3.fromRGB(165, 118, 72)
+	box.CanCollide = false
+	box.Massless = true
+	box.CastShadow = false
+	box.CFrame = torso.CFrame * CFrame.new(0, 0.1, 1.15)
+	box.Parent = char
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = torso
+	weld.Part1 = box
+	weld.Parent = box
+
+	_carryProp = box
+end
+
+local function buildStatePayloadFor(player: Player): { [string]: any }
+	local role = _roles[player]
+	local hasCoordinator = getRoleHolder("Coordinator") ~= nil
+	local runner = getRoleHolder("Runner")
+	local runnerSector = "А"
+	local runnerStatus = "В пути"
+	if runner ~= nil then
+		local rChar = runner.Character
+		local rRoot = if rChar ~= nil then rChar:FindFirstChild("HumanoidRootPart") else nil
+		if rRoot ~= nil and rRoot:IsA("BasePart") then
+			runnerSector = getSectorFromPos(rRoot.Position)
+		end
+		if ReviveService.IsDowned(runner) then
+			runnerStatus = "ОБМОРОЖЕН"
+		elseif runner:GetAttribute("IsHiding") == true then
+			runnerStatus = "В шкафу"
+		elseif _carryingPlayer == runner then
+			runnerStatus = "Несёт посылку к лифту"
+		elseif _lockpickOpenFor == runner then
+			runnerStatus = "Вскрывает пломбу"
+		else
+			runnerStatus = "Ищет ящик"
+		end
+	end
+
+	local monsterPos = MonsterService.GetPosition()
+	local monsterSector = if monsterPos ~= nil then getSectorFromPos(monsterPos) else "?"
+
+	local now = os.clock()
+	local decoyCooldowns = {
+		math.max(0, math.ceil(_decoyReadyAt[1] - now)),
+		math.max(0, math.ceil(_decoyReadyAt[2] - now)),
+		math.max(0, math.ceil(_decoyReadyAt[3] - now)),
+	}
+
+	local canSeeCode = (role == "Coordinator") or not hasCoordinator
+	local gatesCopy = { _gateStates[1], _gateStates[2], _gateStates[3], _gateStates[4] }
+
+	return {
+		MinigameId = "Warehouse",
+		Active = _active,
+		Role = role or "Spectator",
+		Delivered = _deliveredCount,
+		TargetDeliveries = WH_CFG.TargetDeliveries,
+		CrateIndex = _activeCrateIndex,
+		CrateSector = _activeCrateSector,
+		CrateCode = if canSeeCode then _activeCrateCode else "???",
+		CodeSolved = _activeCrateCodeSolved,
+		ClampsDone = _activeCrateClampsDone,
+		ClampsRequired = WH_CFG.ClampsRequired,
+		Carrying = _carryingPlayer == player,
+		SomeoneCarrying = _carryingPlayer ~= nil,
+		RunnerSector = runnerSector,
+		RunnerStatus = runnerStatus,
+		MonsterSector = monsterSector,
+		MonsterState = MonsterService.GetState(),
+		Gates = gatesCopy,
+		DecoyCooldowns = decoyCooldowns,
+		HasCoordinator = hasCoordinator,
+		LockpickOpen = _lockpickOpenFor == player,
+	}
+end
+
+local function broadcastState(extraEvent: { [string]: any }?)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.MinigameStateChanged)
+	if evt == nil then
+		return
+	end
+	for _, player in ipairs(Players:GetPlayers()) do
+		local payload = buildStatePayloadFor(player)
+		if extraEvent ~= nil then
+			for k, v in pairs(extraEvent) do
+				payload[k] = v
+			end
+		end
+		evt:FireClient(player, payload)
+	end
+end
+
+local function updateManifestSurface()
+	local whInt = getInteractablesFolder()
+	local term = if whInt ~= nil then whInt:FindFirstChild("ManifestTerminal") else nil
+	if term == nil or not term:IsA("BasePart") then
+		return
+	end
+	local gui = term:FindFirstChild("ManifestGui")
+	if gui == nil then
+		local sg = Instance.new("SurfaceGui")
+		sg.Name = "ManifestGui"
+		sg.Face = Enum.NormalId.Left
+		sg.CanvasSize = Vector2.new(400, 260)
+		sg.Parent = term
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "Info"
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundColor3 = Color3.fromRGB(16, 36, 24)
+		lbl.TextColor3 = Color3.fromRGB(130, 255, 165)
+		lbl.Font = Enum.Font.Code
+		lbl.TextWrapped = true
+		lbl.TextScaled = true
+		lbl.Parent = sg
+		gui = sg
+	end
+	local lbl = gui:FindFirstChild("Info")
+	if lbl ~= nil and lbl:IsA("TextLabel") then
+		if not _active then
+			lbl.Text = "НАКЛАДНАЯ #66\nОЖИДАНИЕ СМЕНЫ"
+		else
+			lbl.Text = string.format(
+				"НАКЛАДНАЯ #66 (%d/%d)\nСЕКТОР: %s | ЯЩИК №%d\nКОД ПЛОМБЫ: %s\nЗАЖИМЫ: %d/%d",
+				_deliveredCount,
+				WH_CFG.TargetDeliveries,
+				_activeCrateSector,
+				_activeCrateIndex,
+				_activeCrateCode,
+				_activeCrateClampsDone,
+				WH_CFG.ClampsRequired
+			)
+		end
+	end
+end
+
+local function collectCargoSpawns(): { CargoPointInfo }
+	local list: { CargoPointInfo } = {}
+	local whInt = getInteractablesFolder()
+	if whInt == nil then
+		return list
+	end
+	for i = 1, 8 do
+		local part = whInt:FindFirstChild("CargoSpawn_" .. i)
+		if part ~= nil and part:IsA("BasePart") then
+			table.insert(list, {
+				Index = i,
+				Part = part,
+				Sector = getSectorFromPos(part.Position),
+			})
+		end
+	end
+	return list
+end
+
+local function generateCode(): string
+	local digits = {}
+	for _ = 1, WH_CFG.CodeLength do
+		table.insert(digits, tostring(math.random(1, 9)))
+	end
+	return table.concat(digits, "")
+end
+
+local function destroyActiveCrate()
+	if _activeCrateModel ~= nil then
+		_activeCrateModel:Destroy()
+		_activeCrateModel = nil
+	end
+	_activeCrateAnchor = nil
+end
+
+local function spawnNextCargoCrate()
+	destroyActiveCrate()
+	_activeCrateCodeSolved = false
+	_activeCrateClampsDone = 0
+	_lockpickOpenFor = nil
+
+	local spawns = collectCargoSpawns()
+	if #spawns == 0 then
+		return
+	end
+
+	-- Стараемся выбирать новый сектор и неиспользованную точку
+	local candidates: { CargoPointInfo } = {}
+	for _, info in ipairs(spawns) do
+		if not _usedCrateIndices[info.Index] and info.Sector ~= _lastCrateSector then
+			table.insert(candidates, info)
+		end
+	end
+	if #candidates == 0 then
+		for _, info in ipairs(spawns) do
+			if not _usedCrateIndices[info.Index] then
+				table.insert(candidates, info)
+			end
+		end
+	end
+	if #candidates == 0 then
+		table.clear(_usedCrateIndices)
+		candidates = spawns
+	end
+
+	local chosen = candidates[math.random(1, #candidates)]
+	_usedCrateIndices[chosen.Index] = true
+	_lastCrateSector = chosen.Sector
+	_activeCrateIndex = chosen.Index
+	_activeCrateSector = chosen.Sector
+	_activeCrateCode = generateCode()
+
+	local model = Instance.new("Model")
+	model.Name = "ActiveWarehouseCrate_" .. chosen.Index
+
+	local crate = Instance.new("Part")
+	crate.Name = "CrateBody"
+	crate.Size = Vector3.new(4.2, 3.2, 4.2)
+	crate.Material = Enum.Material.WoodPlanks
+	crate.Color = Color3.fromRGB(168, 122, 74)
+	crate.Anchored = true
+	crate.CastShadow = false
+	crate.CFrame = CFrame.new(chosen.Part.Position + Vector3.new(0, 1.8, 0))
+	crate.Parent = model
+
+	local beacon = Instance.new("Part")
+	beacon.Name = "SealBeacon"
+	beacon.Shape = Enum.PartType.Ball
+	beacon.Size = Vector3.new(0.8, 0.8, 0.8)
+	beacon.Material = Enum.Material.Neon
+	beacon.Color = Color3.fromRGB(255, 196, 66)
+	beacon.Anchored = true
+	beacon.CanCollide = false
+	beacon.CastShadow = false
+	beacon.CFrame = crate.CFrame * CFrame.new(0, 2.0, 0)
+	beacon.Parent = model
+
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(255, 196, 66)
+	light.Brightness = 1.6
+	light.Range = 20
+	light.Shadows = false
+	light.Parent = beacon
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "SealPrompt"
+	prompt.ActionText = "Вскрыть пломбу"
+	prompt.ObjectText =
+		string.format("Посылка №%d (Сектор %s)", chosen.Index, chosen.Sector)
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 10
+	prompt.ClickablePrompt = true
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = crate
+
+	model.PrimaryPart = crate
+	model.Parent = ensureActivePropsFolder()
+	_activeCrateModel = model
+	_activeCrateAnchor = crate
+
+	if _roundTrove ~= nil then
+		_roundTrove:Add(model)
+		_roundTrove:Connect(prompt.Triggered, function(player: Player)
+			if not _active or _carryingPlayer ~= nil or ReviveService.IsDowned(player) then
+				return
+			end
+			if player:GetAttribute("IsHiding") == true then
+				return
+			end
+			if _roles[player] ~= "Runner" then
+				return
+			end
+			_lockpickOpenFor = player
+			broadcastState({ Notice = "Снимай пломбу — следи за шумом!" })
+		end)
+	end
+
+	updateManifestSurface()
+	broadcastState({
+		Notice = string.format(
+			"Новый груз: Сектор %s, Ящик №%d",
+			_activeCrateSector,
+			_activeCrateIndex
+		),
+	})
+end
+
+local function triggerDecoyAlarm(player: Player, decoyIndex: number)
+	if not _active or _roles[player] ~= "Coordinator" then
+		return
+	end
+	local target = DECOY_TARGETS[decoyIndex]
+	if target == nil then
+		return
+	end
+	local now = os.clock()
+	if now < (_decoyReadyAt[decoyIndex] or 0) then
+		return
+	end
+	_decoyReadyAt[decoyIndex] = now + WH_CFG.DecoyCooldownSeconds
+
+	-- Создаём мигающую лампу-сирену в целевом секторе
+	local beacon = Instance.new("Part")
+	beacon.Name = "DecoyBeacon_" .. decoyIndex
+	beacon.Shape = Enum.PartType.Ball
+	beacon.Size = Vector3.new(1.8, 1.8, 1.8)
+	beacon.Material = Enum.Material.Neon
+	beacon.Color = Color3.fromRGB(255, 48, 48)
+	beacon.Anchored = true
+	beacon.CanCollide = false
+	beacon.CastShadow = false
+	beacon.Position = target.Position + Vector3.new(0, 6, 0)
+	beacon.Parent = ensureActivePropsFolder()
+
+	local pl = Instance.new("PointLight")
+	pl.Color = Color3.fromRGB(255, 48, 48)
+	pl.Brightness = 3.2
+	pl.Range = 36
+	pl.Shadows = false
+	pl.Parent = beacon
+
+	if _roundTrove ~= nil then
+		_roundTrove:Add(beacon)
+	end
+	task.delay(6.0, function()
+		if beacon.Parent ~= nil then
+			beacon:Destroy()
+		end
+	end)
+
+	NoiseService.AddNoise(100, target.Position)
+	MonsterService.LureTo(target.Position)
+
+	broadcastState({
+		Notice = string.format(
+			"Сирена-приманка в Секторе %s!",
+			target.Sector
+		),
+	})
+end
+
+local function finishRound(success: boolean, reason: string)
+	if not _active then
+		return
+	end
+	_active = false
+	_lockpickOpenFor = nil
+
+	for player in pairs(_hidingState) do
+		unhidePlayer(player)
+	end
+	clearCarryProp()
+
+	if _carryingPlayer ~= nil then
+		local char = _carryingPlayer.Character
+		local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+		if hum ~= nil and not ReviveService.IsDowned(_carryingPlayer) then
+			hum.WalkSpeed = WH_CFG.DefaultWalkSpeed
+		end
+		_carryingPlayer = nil
+	end
+
+	-- Возвращаем все ворота в открытое состояние и переводим монстра обратно в крыло
+	for i = 1, 4 do
+		setGateOpen(i, true)
+	end
+	MonsterService.SetWarehouseMode(false)
+
+	-- Возвращаем участников к лифту в Wing1_Sorting (или в вестибюль)
+	local returnPos = Vector3.new(-10, 9.5, 10)
+	local lift = Workspace.Map:FindFirstChild("Wing1_Sorting")
+		and Workspace.Map.Wing1_Sorting:FindFirstChild("FreightLift", true)
+	if lift ~= nil and lift:IsA("BasePart") then
+		returnPos = lift.Position + Vector3.new(0, 3.5, 6)
+	elseif lift ~= nil and lift:IsA("Model") then
+		returnPos = lift:GetPivot().Position + Vector3.new(0, 3.5, 6)
+	end
+
+	for index, player in ipairs(_participants) do
+		if player.Parent ~= nil then
+			if success then
+				EconomyService.AddTokens(player, WH_CFG.RewardTokens)
+			end
+			player:SetAttribute("WarehouseRole", "")
+			local char = player.Character
+			if char ~= nil then
+				char:PivotTo(CFrame.new(returnPos + Vector3.new((index - 2) * 3.5, 0, 0)))
+			end
+		end
+	end
+
+	table.clear(_roles)
+	table.clear(_participants)
+	table.clear(_usedCrateIndices)
+	destroyActiveCrate()
+	if _roundTrove ~= nil then
+		_roundTrove:Clean()
+		_roundTrove = nil
+	end
+
+	updateManifestSurface()
+	broadcastState({
+		Active = false,
+		Result = if success then "Victory" else "Aborted",
+		Notice = reason,
+	})
+end
+
+local function completeCurrentCrate(player: Player)
+	destroyActiveCrate()
+	_lockpickOpenFor = nil
+	_carryingPlayer = player
+	attachCarryProp(player)
+
+	local char = player.Character
+	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if hum ~= nil then
+		hum.WalkSpeed = WH_CFG.CarryWalkSpeed
+	end
+
+	broadcastState({
+		Notice = "Пломба снята! Неси посылку к грузовому лифту!",
+	})
+end
+
+local function isNearActiveCrate(player: Player): boolean
+	if _activeCrateAnchor == nil then
+		return false
+	end
+	local char = player.Character
+	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return false
+	end
+	return (root.Position - _activeCrateAnchor.Position).Magnitude <= WH_CFG.MaxInteractDistance
+end
+
+local function handleClientAction(player: Player, payload: unknown)
+	if not _active or typeof(payload) ~= "table" then
+		return
+	end
+	local now = os.clock()
+	if now - (_lastActionTime[player] or 0) < 0.12 then
+		return
+	end
+	_lastActionTime[player] = now
+
+	local data = payload :: { [string]: any }
+	local action = data.Action
+
+	if action == "CloseLockpick" then
+		if _lockpickOpenFor == player then
+			_lockpickOpenFor = nil
+			broadcastState(nil)
+		end
+		return
+	end
+
+	if action == "SubmitCode" then
+		if _roles[player] ~= "Runner" or _carryingPlayer ~= nil or _activeCrateCodeSolved then
+			return
+		end
+		if not isNearActiveCrate(player) then
+			_lockpickOpenFor = nil
+			broadcastState(nil)
+			return
+		end
+		local submitted = tostring(data.Code or "")
+		if submitted == _activeCrateCode then
+			_activeCrateCodeSolved = true
+			updateManifestSurface()
+			broadcastState({
+				Feedback = "CodeOk",
+				Notice = "Код принят! Сними 3 силовых зажима!",
+			})
+		else
+			local pos = if _activeCrateAnchor ~= nil
+				then _activeCrateAnchor.Position
+				else Vector3.zero
+			NoiseService.AddNoise(WH_CFG.WrongCodeNoise, pos)
+			if NoiseService.GetLevel() >= 80 then
+				MonsterService.Investigate(pos)
+			end
+			broadcastState({
+				Feedback = "CodeFail",
+				Notice = "Ошибка кода! Зуммер привлёк Дежурного!",
+			})
+		end
+		return
+	end
+
+	if action == "ClampAttempt" then
+		if
+			_roles[player] ~= "Runner"
+			or _carryingPlayer ~= nil
+			or not _activeCrateCodeSolved
+			or not isNearActiveCrate(player)
+		then
+			return
+		end
+		local pos = if _activeCrateAnchor ~= nil then _activeCrateAnchor.Position else Vector3.zero
+		local hit = data.Hit == true
+		if hit then
+			_activeCrateClampsDone += 1
+			NoiseService.AddNoise(WH_CFG.ClampHitNoise, pos)
+			updateManifestSurface()
+			if _activeCrateClampsDone >= WH_CFG.ClampsRequired then
+				completeCurrentCrate(player)
+			else
+				broadcastState({
+					Feedback = "ClampOk",
+				})
+			end
+		else
+			NoiseService.AddNoise(WH_CFG.ClampMissNoise, pos)
+			MonsterService.Investigate(pos)
+			broadcastState({
+				Feedback = "ClampFail",
+				Notice = "Срыв зажима! Монстр идёт на шум!",
+			})
+		end
+		return
+	end
+
+	if action == "ToggleGate" then
+		local gateIdx = tonumber(data.GateIndex)
+		if _roles[player] ~= "Dispatcher" or gateIdx == nil or gateIdx < 1 or gateIdx > 4 then
+			return
+		end
+		local g = math.floor(gateIdx)
+		if now - (_lastGateToggle[player] or 0) < WH_CFG.GateToggleCooldownSeconds then
+			return
+		end
+		_lastGateToggle[player] = now
+		setGateOpen(g, not _gateStates[g])
+		broadcastState(nil)
+		return
+	end
+
+	if action == "TriggerDecoy" then
+		local decoyIdx = tonumber(data.DecoyIndex)
+		if decoyIdx ~= nil then
+			triggerDecoyAlarm(player, math.floor(decoyIdx))
+		end
+		return
+	end
+end
+
+local function handleDropoff(player: Player)
+	if not _active or _carryingPlayer ~= player then
+		return
+	end
+	_carryingPlayer = nil
+	clearCarryProp()
+
+	local char = player.Character
+	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if hum ~= nil and not ReviveService.IsDowned(player) then
+		hum.WalkSpeed = WH_CFG.DefaultWalkSpeed
+	end
+
+	_deliveredCount += 1
+	updateManifestSurface()
+
+	if _deliveredCount >= WH_CFG.TargetDeliveries then
+		finishRound(
+			true,
+			string.format(
+				"Склад разгружен! +%d талонов каждому",
+				WH_CFG.RewardTokens
+			)
+		)
+	else
+		spawnNextCargoCrate()
+	end
+end
+
+local function handleParticipantRemoved(leavingPlayer: Player)
+	if not _active or _roles[leavingPlayer] == nil then
+		return
+	end
+	local lostRole = _roles[leavingPlayer]
+	_roles[leavingPlayer] = nil
+	_hidingState[leavingPlayer] = nil
+
+	if _carryingPlayer == leavingPlayer then
+		_carryingPlayer = nil
+		clearCarryProp()
+	end
+	if _lockpickOpenFor == leavingPlayer then
+		_lockpickOpenFor = nil
+	end
+
+	local remaining: { Player } = {}
+	for _, p in ipairs(_participants) do
+		if p ~= leavingPlayer and p.Parent ~= nil then
+			table.insert(remaining, p)
+		end
+	end
+	_participants = remaining
+
+	if #remaining == 0 then
+		finishRound(false, "Смена на складе прервана")
+		return
+	end
+
+	if lostRole == "Dispatcher" then
+		for i = 1, 4 do
+			setGateOpen(i, true)
+		end
+	elseif lostRole == "Runner" then
+		-- Передаём роль Бегуна оставшемуся игроку, чтобы не было софтлока
+		local newRunner = remaining[1]
+		_roles[newRunner] = "Runner"
+		newRunner:SetAttribute("WarehouseRole", "Runner")
+		local spawnRunner = Workspace:FindFirstChild("Spawns")
+			and Workspace.Spawns:FindFirstChild("Warehouse_Spawn_Runner")
+		if spawnRunner ~= nil and spawnRunner:IsA("BasePart") and newRunner.Character ~= nil then
+			newRunner.Character:PivotTo(spawnRunner.CFrame + Vector3.new(0, 3, 0))
+		end
+		if _activeCrateModel == nil then
+			spawnNextCargoCrate()
+		end
+	end
+
+	broadcastState({
+		Notice = "Роли перераспределены после выхода игрока",
+	})
+end
+
+function WarehouseMinigameService.IsActive(): boolean
+	return _active
+end
+
+function WarehouseMinigameService.GetActiveCode(): string
+	return _activeCrateCode
+end
+
+function WarehouseMinigameService.StartRound(initiator: Player?): boolean
+	if _active then
+		return false
+	end
+
+	local playersList: { Player } = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player:GetAttribute("IsSpectatorHost") ~= true and player.Character ~= nil then
+			table.insert(playersList, player)
+		end
+	end
+	if #playersList == 0 then
+		return false
+	end
+
+	-- Инициатор или первый игрок становится Бегуном, затем Диспетчер и Координатор
+	if initiator ~= nil then
+		for i, p in ipairs(playersList) do
+			if p == initiator and i ~= 1 then
+				playersList[1], playersList[i] = playersList[i], playersList[1]
+				break
+			end
+		end
+	end
+
+	_active = true
+	_deliveredCount = 0
+	_carryingPlayer = nil
+	_lockpickOpenFor = nil
+	_lastCrateSector = ""
+	table.clear(_roles)
+	table.clear(_usedCrateIndices)
+	table.clear(_hidingState)
+	_participants = playersList
+	_decoyReadyAt = { [1] = 0, [2] = 0, [3] = 0 }
+
+	if _roundTrove ~= nil then
+		_roundTrove:Clean()
+	end
+	_roundTrove = Trove.new()
+
+	local spawns = Workspace:FindFirstChild("Spawns")
+	local spawnByRole: { [WarehouseRole]: BasePart? } = {
+		Runner = if spawns ~= nil
+			then spawns:FindFirstChild("Warehouse_Spawn_Runner") :: BasePart?
+			else nil,
+		Dispatcher = if spawns ~= nil
+			then spawns:FindFirstChild("Warehouse_Spawn_Dispatcher") :: BasePart?
+			else nil,
+		Coordinator = if spawns ~= nil
+			then spawns:FindFirstChild("Warehouse_Spawn_Coordinator") :: BasePart?
+			else nil,
+	}
+
+	local roleOrder: { WarehouseRole } = { "Runner", "Dispatcher", "Coordinator" }
+	for idx, player in ipairs(playersList) do
+		local role = roleOrder[math.min(idx, #roleOrder)]
+		_roles[player] = role
+		player:SetAttribute("WarehouseRole", role)
+		player:SetAttribute("IsHiding", false)
+
+		local targetSpawn = spawnByRole[role]
+		if targetSpawn ~= nil and player.Character ~= nil then
+			player.Character:PivotTo(targetSpawn.CFrame + Vector3.new(0, 3, 0))
+		end
+	end
+
+	-- Изначально все ворота открыты (если нет Диспетчера — остаются открытыми)
+	for i = 1, 4 do
+		setGateOpen(i, true)
+	end
+
+	MonsterService.SetWarehouseMode(true)
+	spawnNextCargoCrate()
+
+	-- Обновляем радар секторов и таймеры раз в 1с
+	_roundTrove:Add(task.spawn(function()
+		while _active do
+			task.wait(1.0)
+			if _active then
+				broadcastState(nil)
+			end
+		end
+	end))
+
+	return true
+end
+
+function WarehouseMinigameService.Abort()
+	finishRound(false, "Смена на складе отменена")
+end
+
+function WarehouseMinigameService.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+end
+
+function WarehouseMinigameService.Start()
+	local actionEvt = RemoteNames.GetEvent(RemoteNames.Events.MinigameAction)
+	if actionEvt ~= nil then
+		_serviceTrove:Connect(actionEvt.OnServerEvent, handleClientAction)
+	end
+
+	local startFn = RemoteNames.GetFunction(RemoteNames.Functions.RequestMinigameStart)
+	if startFn ~= nil then
+		startFn.OnServerInvoke = function(player: Player, minigameId: unknown)
+			if minigameId == "Sorting" or minigameId == "Warehouse" then
+				local started = WarehouseMinigameService.StartRound(player)
+				return { Success = started }
+			end
+			return { Success = false, Message = "Миниигра пока недоступна" }
+		end
+	end
+
+	-- Подключаем точку входа у грузового лифта (Start_Sorting)
+	local interactables = Workspace:FindFirstChild("Interactables")
+	local startPart = if interactables ~= nil
+		then interactables:FindFirstChild("Start_Sorting")
+		else nil
+	if startPart ~= nil then
+		local prompt = startPart:FindFirstChildOfClass("ProximityPrompt")
+		if prompt == nil then
+			local p = Instance.new("ProximityPrompt")
+			p.ActionText = "Спуститься на Склад #66"
+			p.ObjectText = "Грузовой лифт"
+			p.HoldDuration = 0
+			p.MaxActivationDistance = 10
+			p.ClickablePrompt = true
+			p.Parent = startPart
+			prompt = p
+		else
+			prompt.ActionText = "Спуститься на Склад #66"
+			prompt.ObjectText = "Грузовой лифт"
+			prompt.ClickablePrompt = true
+		end
+		if prompt ~= nil then
+			_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+				if not _active and not ReviveService.IsDowned(player) then
+					WarehouseMinigameService.StartRound(player)
+				end
+			end)
+		end
+	end
+
+	-- Подключаем интерактивные объекты склада
+	local whInt = getInteractablesFolder()
+	if whInt ~= nil then
+		-- 4 пульта ворот в комнате Диспетчера
+		for i = 1, 4 do
+			local ctrl = whInt:FindFirstChild("GateControl_" .. i)
+			local prompt = if ctrl ~= nil
+				then ctrl:FindFirstChildOfClass("ProximityPrompt")
+				else nil
+			if prompt ~= nil then
+				prompt.ClickablePrompt = true
+				_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+					if not _active or _roles[player] ~= "Dispatcher" then
+						return
+					end
+					local now = os.clock()
+					if now - (_lastGateToggle[player] or 0) < WH_CFG.GateToggleCooldownSeconds then
+						return
+					end
+					_lastGateToggle[player] = now
+					setGateOpen(i, not _gateStates[i])
+					broadcastState(nil)
+				end)
+			end
+		end
+
+		-- 3 сирены-приманки в комнате Координатора
+		for i = 1, 3 do
+			local decoy = whInt:FindFirstChild("DecoyAlarm_" .. i)
+			local prompt = if decoy ~= nil
+				then decoy:FindFirstChildOfClass("ProximityPrompt")
+				else nil
+			if prompt ~= nil then
+				prompt.ActionText =
+					string.format("Приманка → Сектор %s", DECOY_TARGETS[i].Sector)
+				prompt.ClickablePrompt = true
+				_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+					triggerDecoyAlarm(player, i)
+				end)
+			end
+		end
+
+		-- Терминал накладных Координатора
+		local term = whInt:FindFirstChild("ManifestTerminal")
+		local termPrompt = if term ~= nil
+			then term:FindFirstChildOfClass("ProximityPrompt")
+			else nil
+		if termPrompt ~= nil then
+			termPrompt.ActionText = "Проверить накладную"
+			termPrompt.ClickablePrompt = true
+			_serviceTrove:Connect(termPrompt.Triggered, function(player: Player)
+				if _active and _roles[player] == "Coordinator" then
+					broadcastState({
+						Notice = string.format(
+							"Сектор %s | Ящик №%d | Код: %s",
+							_activeCrateSector,
+							_activeCrateIndex,
+							_activeCrateCode
+						),
+					})
+				end
+			end)
+		end
+
+		-- 8 шкафчиков для пряток
+		for i = 1, 8 do
+			local locker = whInt:FindFirstChild("HideLocker_" .. i)
+			local prompt = if locker ~= nil
+				then locker:FindFirstChildOfClass("ProximityPrompt")
+				else nil
+			if locker ~= nil and locker:IsA("BasePart") and prompt ~= nil then
+				prompt.ActionText = "Спрятаться"
+				prompt.ClickablePrompt = true
+				_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+					toggleHideLocker(player, locker)
+				end)
+			end
+		end
+
+		-- Зона сдачи груза у лифта
+		local dropoff = whInt:FindFirstChild("CargoDropoff")
+		local dropPrompt = if dropoff ~= nil
+			then dropoff:FindFirstChildOfClass("ProximityPrompt")
+			else nil
+		if dropPrompt ~= nil then
+			dropPrompt.ActionText = "Сдать посылку"
+			dropPrompt.ObjectText = "Грузовой лифт"
+			dropPrompt.ClickablePrompt = true
+			_serviceTrove:Connect(dropPrompt.Triggered, handleDropoff)
+		end
+	end
+
+	_serviceTrove:Connect(ReviveService.AllPlayersDowned, function()
+		if _active then
+			finishRound(
+				false,
+				"Вся команда обморожена — возврат в вестибюль"
+			)
+		end
+	end)
+
+	_serviceTrove:Connect(Players.PlayerRemoving, function(player: Player)
+		_lastGateToggle[player] = nil
+		_lastActionTime[player] = nil
+		handleParticipantRemoved(player)
+	end)
+
+	updateManifestSurface()
+end
+
+function WarehouseMinigameService.Destroy()
+	if _roundTrove ~= nil then
+		_roundTrove:Clean()
+		_roundTrove = nil
+	end
+	_serviceTrove:Clean()
+end
+
+return WarehouseMinigameService

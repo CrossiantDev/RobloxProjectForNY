@@ -13,6 +13,7 @@ local MonsterService = require(script.Services.MonsterService)
 local NoiseService = require(script.Services.NoiseService)
 local RagdollService = require(script.Services.RagdollService)
 local ReviveService = require(script.Services.ReviveService)
+local WarehouseMinigameService = require(script.Services.WarehouseMinigameService)
 local ZoneService = require(script.Services.ZoneService)
 
 local function verifyModule(label: string, moduleInstance: Instance?)
@@ -62,6 +63,7 @@ local services = {
 	RagdollService,
 	ReviveService,
 	MonsterService,
+	WarehouseMinigameService,
 }
 
 for _, service in ipairs(services) do
