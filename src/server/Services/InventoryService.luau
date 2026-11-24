@@ -160,6 +160,17 @@ local function equipFriendHat(player: Player, hatId: string?)
 		if decal ~= nil and decal:IsA("Decal") then
 			decal.Texture = texId
 		end
+		local fallbackGui = clone:FindFirstChild("FallbackFaceGui", true)
+		if fallbackGui ~= nil and fallbackGui:IsA("SurfaceGui") then
+			fallbackGui.Enabled = false
+		end
+	else
+		local decal = clone:FindFirstChild("MaskDecal", true)
+		local hasManualDecal = decal ~= nil and decal:IsA("Decal") and decal.Texture ~= ""
+		local fallbackGui = clone:FindFirstChild("FallbackFaceGui", true)
+		if fallbackGui ~= nil and fallbackGui:IsA("SurfaceGui") then
+			fallbackGui.Enabled = not hasManualDecal
+		end
 	end
 	hum:AddAccessory(clone)
 end
