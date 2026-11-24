@@ -22,9 +22,11 @@ export type MonsterState = "Patrol" | "Investigate" | "Chase" | "Attacking" | "F
 
 local MonsterService = {}
 
-local STUCK_TIME_LIMIT = 2.4
-local GATE_BREACH_RANGE = 14
+local STUCK_TIME_LIMIT = 2.6
+local GATE_BREACH_RANGE = 15
 local GATE_BREACH_SECONDS = 3.5
+local HEARING_RANGE = 24
+local HEARING_MIN_SPEED = 11.5
 
 local _trove = Trove.new()
 local _initialized = false
@@ -192,9 +194,20 @@ local function collectWaypoints(): { BasePart }
 		end
 	end
 	table.sort(list, function(a: BasePart, b: BasePart): boolean
+		local na = tonumber(string.match(a.Name, "%d+$"))
+		local nb = tonumber(string.match(b.Name, "%d+$"))
+		if na ~= nil and nb ~= nil and na ~= nb then
+			return na < nb
+		end
 		return a.Name < b.Name
 	end)
 	return list
+end
+
+local function distXZ(a: Vector3, b: Vector3): number
+	local dx = a.X - b.X
+	local dz = a.Z - b.Z
+	return math.sqrt(dx * dx + dz * dz)
 end
 
 local function isPlayerTargetable(player: Player): boolean
@@ -246,10 +259,13 @@ local function tryBreachClosedWarehouseGate()
 
 	for _, gate in ipairs(gates:GetChildren()) do
 		if gate:IsA("BasePart") and gate:GetAttribute("IsOpen") == false then
-			if (gate.Position - mRoot.Position).Magnitude <= GATE_BREACH_RANGE then
+			if distXZ(gate.Position, mRoot.Position) <= GATE_BREACH_RANGE then
 				_breachingGate = true
+				local prevSpeed = hum.WalkSpeed
+				local prevTrack = _activeLocomotion
 				local origColor = gate.Color
 				hum.WalkSpeed = 0
+				hum:MoveTo(mRoot.Position)
 				setLocomotionTrack(nil)
 				playActionTrack("Attack", 0.85)
 				gate.Color = Color3.fromRGB(220, 45, 45)
@@ -257,10 +273,16 @@ local function tryBreachClosedWarehouseGate()
 				if _state ~= "Stunned" then
 					gate:SetAttribute("IsOpen", true)
 					gate.CanCollide = false
-					gate.Transparency = 0.75
+					gate.Transparency = 0.78
 				end
 				gate.Color = origColor
 				_breachingGate = false
+				if _state ~= "Stunned" and not _combatLock then
+					hum.WalkSpeed = prevSpeed
+					if prevTrack ~= nil then
+						setLocomotionTrack(prevTrack)
+					end
+				end
 				return
 			end
 		end
@@ -313,6 +335,87 @@ local function findNearestVisibleTarget(): Player?
 		end
 	end
 	return bestPlayer
+end
+
+local function findAudibleRunningPos(): Vector3?
+	local mRoot = _monsterRoot
+	if mRoot == nil then
+		return nil
+	end
+	local bestPos: Vector3? = nil
+	local bestDist = HEARING_RANGE
+	for _, player in ipairs(Players:GetPlayers()) do
+		if isPlayerTargetable(player) then
+			local char = player.Character :: Model
+			local pRoot = char:FindFirstChild("HumanoidRootPart") :: BasePart
+			local d = distXZ(pRoot.Position, mRoot.Position)
+			local flatVel = Vector3.new(
+				pRoot.AssemblyLinearVelocity.X,
+				0,
+				pRoot.AssemblyLinearVelocity.Z
+			).Magnitude
+			if d < bestDist and flatVel >= HEARING_MIN_SPEED then
+				bestDist = d
+				bestPos = pRoot.Position
+			end
+		end
+	end
+	return bestPos
+end
+
+local function pickSmartPatrolWaypoint(fromPos: Vector3, lastVisited: BasePart?): BasePart?
+	local wps = collectWaypoints()
+	if #wps == 0 then
+		return nil
+	end
+	if #wps == 1 then
+		return wps[1]
+	end
+
+	-- Иногда смещаем патруль ближе к сектору активного игрока, чтобы на большом складе было напряжение
+	local targetPlayerPos: Vector3? = nil
+	if math.random() < 0.42 then
+		for _, player in ipairs(Players:GetPlayers()) do
+			if isPlayerTargetable(player) and player.Character ~= nil then
+				local pRoot = player.Character:FindFirstChild("HumanoidRootPart")
+				if pRoot ~= nil and pRoot:IsA("BasePart") then
+					targetPlayerPos = pRoot.Position
+					break
+				end
+			end
+		end
+	end
+
+	local candidates: { BasePart } = {}
+	for _, wp in ipairs(wps) do
+		local d = distXZ(wp.Position, fromPos)
+		if wp ~= lastVisited and d > 14 then
+			table.insert(candidates, wp)
+		end
+	end
+	if #candidates == 0 then
+		return wps[math.random(1, #wps)]
+	end
+
+	if targetPlayerPos ~= nil then
+		table.sort(candidates, function(a: BasePart, b: BasePart): boolean
+			return distXZ(a.Position, targetPlayerPos :: Vector3)
+				< distXZ(b.Position, targetPlayerPos :: Vector3)
+		end)
+		local topCount = math.min(3, #candidates)
+		return candidates[math.random(1, topCount)]
+	end
+
+	-- Предпочитаем соседние/средние точки (60..280 стадов), чтобы патруль шёл связно между секторами
+	local nearby: { BasePart } = {}
+	for _, wp in ipairs(candidates) do
+		local d = distXZ(wp.Position, fromPos)
+		if d <= 280 then
+			table.insert(nearby, wp)
+		end
+	end
+	local pool = if #nearby > 0 then nearby else candidates
+	return pool[math.random(1, #pool)]
 end
 
 local function getFarthestWaypointPos(fromPos: Vector3): Vector3?
@@ -534,7 +637,10 @@ local function moveAlongPath(
 		AgentRadius = 2.0,
 		AgentHeight = 9.5,
 		AgentCanJump = false,
-		WaypointSpacing = 5,
+		WaypointSpacing = 6,
+		Costs = {
+			WarehouseGate = 4.0,
+		},
 	})
 	local ok = pcall(function()
 		path:ComputeAsync(mRoot.Position, destination)
@@ -542,12 +648,18 @@ local function moveAlongPath(
 
 	local points: { Vector3 } = {}
 	if ok and path.Status == Enum.PathStatus.Success then
-		for _, wp in ipairs(path:GetWaypoints()) do
-			table.insert(points, wp.Position)
+		local rawWps = path:GetWaypoints()
+		-- Пропускаем 1-ю точку (она совпадает со стартом mRoot.Position)
+		for idx = 2, #rawWps do
+			table.insert(points, rawWps[idx].Position)
 		end
 	end
 	if #points == 0 then
-		table.insert(points, destination)
+		if distXZ(mRoot.Position, destination) > 3.5 then
+			table.insert(points, destination)
+		else
+			return true
+		end
 	end
 
 	local startTime = os.clock()
@@ -555,13 +667,16 @@ local function moveAlongPath(
 		if _state == "Stunned" or _combatLock or os.clock() - startTime > maxStepSeconds then
 			return false
 		end
+		tryBreachClosedWarehouseGate()
 		hum:MoveTo(pt)
 		local lastPos = mRoot.Position
 		local lastMoveTime = os.clock()
-		while (mRoot.Position - pt).Magnitude > 3.8 do
+		-- ВАЖНО: проверяем плоскую XZ-дистанцию, т.к. центр HRP монстра на ~4.9 стада выше пола!
+		while distXZ(mRoot.Position, pt) > 3.2 do
 			if _state == "Stunned" or _combatLock or os.clock() - startTime > maxStepSeconds then
 				return false
 			end
+			tryBreachClosedWarehouseGate()
 			if breakOnDirectSight then
 				if _state ~= "Chase" and findNearestVisibleTarget() ~= nil then
 					return false
@@ -573,7 +688,7 @@ local function moveAlongPath(
 						else nil
 					if tRoot ~= nil and tRoot:IsA("BasePart") then
 						if
-							(tRoot.Position - mRoot.Position).Magnitude
+							distXZ(tRoot.Position, mRoot.Position)
 								<= GameConfig.MONSTER_ATTACK_RANGE
 							or canSeeTarget(mRoot.Position, char :: Model, tRoot.Position)
 						then
@@ -583,7 +698,7 @@ local function moveAlongPath(
 				end
 			end
 			task.wait(0.18)
-			if (mRoot.Position - lastPos).Magnitude > 1.0 then
+			if distXZ(mRoot.Position, lastPos) > 0.85 then
 				lastPos = mRoot.Position
 				lastMoveTime = os.clock()
 			elseif os.clock() - lastMoveTime > STUCK_TIME_LIMIT then
@@ -727,6 +842,11 @@ function MonsterService.Start()
 	_monsterHumanoid = clone:FindFirstChildOfClass("Humanoid")
 	_monsterRoot = clone.PrimaryPart
 	clone:SetAttribute("State", _state)
+	if _monsterRoot ~= nil then
+		pcall(function()
+			(_monsterRoot :: BasePart):SetNetworkOwner(nil)
+		end)
+	end
 	if _monsterHumanoid ~= nil then
 		local defaultHip = clone:GetAttribute("DefaultHipHeight")
 		if type(defaultHip) == "number" then
@@ -795,6 +915,12 @@ function MonsterService.Start()
 					_lastKnownTargetPos = nil
 					setState("Patrol")
 				end
+			elseif _state == "Patrol" then
+				local heardPos = findAudibleRunningPos()
+				if heardPos ~= nil then
+					_investigateTarget = heardPos
+					setState("Investigate")
+				end
 			end
 
 			if _state == "Chase" and _chaseTarget ~= nil then
@@ -827,7 +953,7 @@ function MonsterService.Start()
 
 	-- Movement & Locomotion FSM loop
 	_trove:Add(task.spawn(function()
-		local wpIndex = 1
+		local lastVisitedWp: BasePart? = nil
 		local lastChasePos = Vector3.zero
 		local chaseStuckSince = os.clock()
 
@@ -888,12 +1014,11 @@ function MonsterService.Start()
 				tryBreachClosedWarehouseGate()
 				hum.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
 				setLocomotionTrack("Walk", 1.0)
-				_waypoints = collectWaypoints()
-				if #_waypoints > 0 then
-					wpIndex = ((wpIndex - 1) % #_waypoints) + 1
-					local targetWp = _waypoints[wpIndex]
-					moveAlongPath(targetWp.Position, 7, true)
-					wpIndex += 1
+				local targetWp = pickSmartPatrolWaypoint(mRoot.Position, lastVisitedWp)
+				if targetWp ~= nil then
+					lastVisitedWp = targetWp
+					local patrolMaxSeconds = if _warehouseMode then 24 else 9
+					moveAlongPath(targetWp.Position, patrolMaxSeconds, true)
 				else
 					setLocomotionTrack(nil)
 					task.wait(1)

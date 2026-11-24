@@ -1,7 +1,11 @@
 --!strict
 
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
 
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
@@ -15,26 +19,87 @@ local _trove = Trove.new()
 local _initialized = false
 local _isOn = false
 local _isUpgraded = false
-local _spotLight: SpotLight? = nil
+local _inDarkWarehouse = false
 
-local function applyBeamSpecs(light: SpotLight)
+local _bodySpotLight: SpotLight? = nil
+local _viewLampPart: Part? = nil
+local _viewSpotLight: SpotLight? = nil
+
+local _baseLighting = {
+	Brightness = Lighting.Brightness,
+	Ambient = Lighting.Ambient,
+	OutdoorAmbient = Lighting.OutdoorAmbient,
+}
+
+local _baseAtmo: {
+	Density: number,
+	Offset: number,
+	Color: Color3,
+	Decay: Color3,
+	Haze: number,
+}? =
+	nil
+
+local WAREHOUSE_LIGHTING = {
+	Brightness = 0.22,
+	Ambient = Color3.fromRGB(14, 18, 26),
+	OutdoorAmbient = Color3.fromRGB(18, 24, 34),
+}
+
+local WAREHOUSE_ATMO = {
+	Density = 0.54,
+	Offset = 0.08,
+	Color = Color3.fromRGB(26, 34, 46),
+	Decay = Color3.fromRGB(10, 14, 22),
+	Haze = 2.6,
+}
+
+local function applyBeamSpecs(light: SpotLight, isLocalViewLight: boolean)
 	if _isUpgraded then
-		light.Range = 46
-		light.Angle = 72
-		light.Brightness = 3.2
+		light.Range = 64
+		light.Angle = 76
+		light.Brightness = if isLocalViewLight then 3.8 else 1.4
 		light.Color = Color3.fromRGB(245, 248, 255)
 	else
-		light.Range = 30
-		light.Angle = 55
-		light.Brightness = 2.2
+		light.Range = 42
+		light.Angle = 62
+		light.Brightness = if isLocalViewLight then 2.8 else 1.0
 		light.Color = Color3.fromRGB(255, 240, 205)
 	end
 end
 
+local function ensureViewFlashlight()
+	if _viewLampPart ~= nil and _viewLampPart.Parent ~= nil then
+		return
+	end
+	local holder = Instance.new("Part")
+	holder.Name = "LocalFlashlightEmitter"
+	holder.Size = Vector3.new(0.2, 0.2, 0.2)
+	holder.Transparency = 1
+	holder.Anchored = true
+	holder.CanCollide = false
+	holder.CanQuery = false
+	holder.CanTouch = false
+	holder.CastShadow = false
+	holder.Parent = Workspace.CurrentCamera or Workspace
+	_trove:Add(holder)
+
+	local spot = Instance.new("SpotLight")
+	spot.Name = "ViewFlashlight"
+	spot.Face = Enum.NormalId.Front
+	spot.Shadows = false
+	spot.Enabled = _isOn
+	applyBeamSpecs(spot, true)
+	spot.Parent = holder
+
+	_viewLampPart = holder
+	_viewSpotLight = spot
+end
+
 local function attachToCharacter(character: Model)
-	if _spotLight ~= nil then
-		_spotLight:Destroy()
-		_spotLight = nil
+	if _bodySpotLight ~= nil then
+		_bodySpotLight:Destroy()
+		_bodySpotLight = nil
 	end
 
 	local root = character:WaitForChild("HumanoidRootPart", 10)
@@ -42,19 +107,65 @@ local function attachToCharacter(character: Model)
 		return
 	end
 
+	-- Мягкий вспомогательный свет на корпусе, а основной луч в 1-м лице идёт от камеры
 	local light = Instance.new("SpotLight")
 	light.Name = "PlayerFlashlight"
 	light.Face = Enum.NormalId.Front
 	light.Shadows = false
 	light.Enabled = _isOn
-	applyBeamSpecs(light)
+	applyBeamSpecs(light, false)
 	light.Parent = root
 
-	_spotLight = light
+	_bodySpotLight = light
+end
+
+local function applyWarehouseDarkness(inWarehouse: boolean)
+	if _inDarkWarehouse == inWarehouse then
+		return
+	end
+	_inDarkWarehouse = inWarehouse
+
+	local tweenInfo = TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local targetLighting = if inWarehouse then WAREHOUSE_LIGHTING else _baseLighting
+	TweenService:Create(Lighting, tweenInfo, {
+		Brightness = targetLighting.Brightness,
+		Ambient = targetLighting.Ambient,
+		OutdoorAmbient = targetLighting.OutdoorAmbient,
+	}):Play()
+
+	local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+	if atmo ~= nil and _baseAtmo ~= nil then
+		local targetAtmo = if inWarehouse then WAREHOUSE_ATMO else _baseAtmo
+		TweenService:Create(atmo, tweenInfo, {
+			Density = targetAtmo.Density,
+			Offset = targetAtmo.Offset,
+			Color = targetAtmo.Color,
+			Decay = targetAtmo.Decay,
+			Haze = targetAtmo.Haze,
+		}):Play()
+	end
+end
+
+local function evaluateZoneDarkness()
+	local localPlayer = Players.LocalPlayer
+	local zoneAttr = localPlayer:GetAttribute("CurrentZone")
+	local inWarehouse = zoneAttr == "Zone_Warehouse"
+	if not inWarehouse then
+		local char = localPlayer.Character
+		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") and root.Position.Z < -280 then
+			inWarehouse = true
+		end
+	end
+	applyWarehouseDarkness(inWarehouse)
 end
 
 function LightingController.IsFlashlightOn(): boolean
 	return _isOn
+end
+
+function LightingController.IsInDarkWarehouse(): boolean
+	return _inDarkWarehouse
 end
 
 function LightingController.SetFlashlightEnabled(enabled: boolean)
@@ -63,9 +174,12 @@ function LightingController.SetFlashlightEnabled(enabled: boolean)
 	end
 	_isOn = enabled
 
-	local light = _spotLight
-	if light ~= nil then
-		light.Enabled = _isOn
+	ensureViewFlashlight()
+	if _viewSpotLight ~= nil then
+		_viewSpotLight.Enabled = _isOn
+	end
+	if _bodySpotLight ~= nil then
+		_bodySpotLight.Enabled = _isOn
 	end
 	LightingController.FlashlightChanged:Fire(_isOn)
 end
@@ -79,8 +193,11 @@ function LightingController.SetUpgraded(upgraded: boolean)
 		return
 	end
 	_isUpgraded = upgraded
-	if _spotLight ~= nil then
-		applyBeamSpecs(_spotLight)
+	if _viewSpotLight ~= nil then
+		applyBeamSpecs(_viewSpotLight, true)
+	end
+	if _bodySpotLight ~= nil then
+		applyBeamSpecs(_bodySpotLight, false)
 	end
 end
 
@@ -89,10 +206,27 @@ function LightingController.Init()
 		return
 	end
 	_initialized = true
+
+	_baseLighting = {
+		Brightness = Lighting.Brightness,
+		Ambient = Lighting.Ambient,
+		OutdoorAmbient = Lighting.OutdoorAmbient,
+	}
+	local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+	if atmo ~= nil then
+		_baseAtmo = {
+			Density = atmo.Density,
+			Offset = atmo.Offset,
+			Color = atmo.Color,
+			Decay = atmo.Decay,
+			Haze = atmo.Haze,
+		}
+	end
 end
 
 function LightingController.Start()
 	_trove:Add(LightingController.FlashlightChanged)
+	ensureViewFlashlight()
 
 	local localPlayer = Players.LocalPlayer
 	_trove:Connect(localPlayer.CharacterAdded, function(character: Model)
@@ -102,6 +236,28 @@ function LightingController.Start()
 	if localPlayer.Character ~= nil then
 		task.spawn(attachToCharacter, localPlayer.Character)
 	end
+
+	-- Направляем луч фонарика точно по взгляду игрока от 1-го лица
+	_trove:Connect(RunService.RenderStepped, function()
+		if _isOn and _viewLampPart ~= nil then
+			local cam = Workspace.CurrentCamera
+			if cam ~= nil then
+				if _viewLampPart.Parent ~= cam then
+					_viewLampPart.Parent = cam
+				end
+				_viewLampPart.CFrame = cam.CFrame
+			end
+		end
+	end)
+
+	_trove:Connect(localPlayer:GetAttributeChangedSignal("CurrentZone"), evaluateZoneDarkness)
+	_trove:Add(task.spawn(function()
+		while true do
+			task.wait(0.4)
+			evaluateZoneDarkness()
+		end
+	end))
+	evaluateZoneDarkness()
 
 	local invEvent = RemoteNames.GetEvent(RemoteNames.Events.InventoryChanged)
 	if invEvent ~= nil then
@@ -115,6 +271,7 @@ function LightingController.Start()
 end
 
 function LightingController.Destroy()
+	applyWarehouseDarkness(false)
 	_trove:Clean()
 end
 
