@@ -13,10 +13,13 @@ local WarehouseMinigameController = {}
 local PALETTE = {
 	Paper = Color3.fromRGB(237, 228, 205),
 	DarkWood = Color3.fromRGB(46, 34, 26),
-	PanelBg = Color3.fromRGB(32, 26, 22),
+	PanelBg = Color3.fromRGB(28, 24, 21),
 	SovietRed = Color3.fromRGB(179, 38, 30),
 	PineGreen = Color3.fromRGB(46, 125, 70),
 	Amber = Color3.fromRGB(214, 152, 42),
+	RadarBg = Color3.fromRGB(14, 26, 22),
+	RadarGrid = Color3.fromRGB(36, 74, 58),
+	RunnerCyan = Color3.fromRGB(72, 232, 210),
 	Ink = Color3.fromRGB(28, 22, 18),
 	CreamText = Color3.fromRGB(244, 236, 214),
 }
@@ -28,6 +31,13 @@ local ROLE_TITLES: { [string]: string } = {
 	Spectator = "НАБЛЮДАТЕЛЬ",
 }
 
+local GATE_POS_ON_MAP: { { X: number, Y: number, Label: string, Desc: string } } = {
+	[1] = { X = 0.501, Y = 0.750, Label = "В1", Desc = "Ворота 1 (А ↔ Б)" },
+	[2] = { X = 0.254, Y = 0.500, Label = "В2", Desc = "Ворота 2 (А ↔ В)" },
+	[3] = { X = 0.748, Y = 0.500, Label = "В3", Desc = "Ворота 3 (Б ↔ Г)" },
+	[4] = { X = 0.501, Y = 0.251, Label = "В4", Desc = "Ворота 4 (В ↔ Г)" },
+}
+
 local _trove = Trove.new()
 local _initialized = false
 
@@ -35,10 +45,22 @@ local _gui: ScreenGui? = nil
 local _rolePanel: Frame? = nil
 local _roleHeader: TextLabel? = nil
 local _roleBody: TextLabel? = nil
-local _controlsRow: Frame? = nil
+local _toggleTabletBtn: TextButton? = nil
 local _debugRolesRow: Frame? = nil
 local _noticeLabel: TextLabel? = nil
 
+-- Тактический планшет (карта Координатора / пульт Диспетчера)
+local _tacticalPanel: Frame? = nil
+local _tacticalTitle: TextLabel? = nil
+local _mapGates: { Frame } = {}
+local _runnerMarker: Frame? = nil
+local _crateMarker: Frame? = nil
+local _crateMarkerLabel: TextLabel? = nil
+local _tacticalInfoLabel: TextLabel? = nil
+local _tacticalCodeLabel: TextLabel? = nil
+local _tacticalButtonsBox: Frame? = nil
+
+-- Окно вскрытия пломбы Бегуна
 local _lockpickOverlay: Frame? = nil
 local _lockpickTitle: TextLabel? = nil
 local _codeSection: Frame? = nil
@@ -57,6 +79,8 @@ local _zoneWidth = 0.24
 local _lockpickVisible = false
 local _codeSolved = false
 local _noticeSeq = 0
+local _tacticalExpanded = true
+local _lastRole = ""
 local _lastState: { [string]: any }? = nil
 
 local function sendAction(payload: { [string]: any })
@@ -123,66 +147,378 @@ local function refreshCodeDisplay()
 	_codeDisplay.Text = table.concat(chars, "   ")
 end
 
-local function rebuildQuickControls(role: string, data: { [string]: any })
-	if _controlsRow == nil then
+local function makeMapLabel(
+	parent: Instance,
+	name: string,
+	text: string,
+	pos: UDim2,
+	size: UDim2,
+	color: Color3,
+	font: Enum.Font?
+)
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = name
+	lbl.Size = size
+	lbl.Position = pos
+	lbl.BackgroundTransparency = 1
+	lbl.TextColor3 = color
+	lbl.Font = font or Enum.Font.GothamBold
+	lbl.TextScaled = true
+	lbl.Text = text
+	lbl.Parent = parent
+	addTextConstraint(lbl, 9, 18)
+	return lbl
+end
+
+local function buildTacticalPanel(gui: ScreenGui)
+	local panel = Instance.new("Frame")
+	panel.Name = "TacticalPanel"
+	panel.Visible = false
+	panel.Size = UDim2.fromScale(0.60, 0.72)
+	panel.Position = UDim2.fromScale(0.37, 0.16)
+	panel.BackgroundColor3 = PALETTE.PanelBg
+	panel.BackgroundTransparency = 0.04
+	panel.Parent = gui
+	addCorner(panel, 12)
+	addStroke(panel, PALETTE.Amber, 2)
+	_tacticalPanel = panel
+
+	local title = Instance.new("TextLabel")
+	title.Name = "Header"
+	title.Size = UDim2.fromScale(0.84, 0.11)
+	title.Position = UDim2.fromScale(0.015, 0.015)
+	title.BackgroundColor3 = PALETTE.SovietRed
+	title.TextColor3 = PALETTE.CreamText
+	title.Font = Enum.Font.GothamBold
+	title.TextScaled = true
+	title.Text = "ПЛАНШЕТ СМЕНЫ #66"
+	title.Parent = panel
+	addCorner(title, 8)
+	addTextConstraint(title, 12, 22)
+	_tacticalTitle = title
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Name = "CloseTabletBtn"
+	closeBtn.Size = UDim2.fromScale(0.125, 0.11)
+	closeBtn.Position = UDim2.fromScale(0.865, 0.015)
+	closeBtn.BackgroundColor3 = PALETTE.DarkWood
+	closeBtn.TextColor3 = PALETTE.CreamText
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextScaled = true
+	closeBtn.Modal = true
+	closeBtn.Text = "Свернуть"
+	closeBtn.Parent = panel
+	addCorner(closeBtn, 8)
+	addStroke(closeBtn, PALETTE.Paper, 1)
+	addTextConstraint(closeBtn, 10, 16)
+	closeBtn.Activated:Connect(function()
+		_tacticalExpanded = false
+		panel.Visible = false
+	end)
+
+	-- Левая половина: 2D схема склада (пропорции 461:760)
+	local mapContainer = Instance.new("Frame")
+	mapContainer.Name = "MapContainer"
+	mapContainer.Size = UDim2.fromScale(0.46, 0.83)
+	mapContainer.Position = UDim2.fromScale(0.02, 0.145)
+	mapContainer.BackgroundColor3 = PALETTE.RadarBg
+	mapContainer.Parent = panel
+	addCorner(mapContainer, 8)
+	addStroke(mapContainer, PALETTE.PineGreen, 2)
+
+	local mapFrame = Instance.new("Frame")
+	mapFrame.Name = "WarehouseMap"
+	mapFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	mapFrame.Position = UDim2.fromScale(0.5, 0.5)
+	mapFrame.Size = UDim2.fromScale(0.92, 0.94)
+	mapFrame.BackgroundColor3 = Color3.fromRGB(16, 30, 25)
+	mapFrame.ClipsDescendants = true
+	mapFrame.Parent = mapContainer
+	addStroke(mapFrame, PALETTE.RadarGrid, 1.5)
+
+	local mapRatio = Instance.new("UIAspectRatioConstraint")
+	mapRatio.AspectRatio = 461 / 760
+	mapRatio.AspectType = Enum.AspectType.FitWithinMaxSize
+	mapRatio.Parent = mapFrame
+
+	-- Перегородки между 4 секторами
+	local divV = Instance.new("Frame")
+	divV.Name = "DividerNS"
+	divV.Size = UDim2.fromScale(0.015, 1)
+	divV.Position = UDim2.fromScale(0.494, 0)
+	divV.BackgroundColor3 = Color3.fromRGB(115, 145, 130)
+	divV.BorderSizePixel = 0
+	divV.Parent = mapFrame
+
+	local divH = Instance.new("Frame")
+	divH.Name = "DividerEW"
+	divH.Size = UDim2.fromScale(1, 0.01)
+	divH.Position = UDim2.fromScale(0, 0.495)
+	divH.BackgroundColor3 = Color3.fromRGB(115, 145, 130)
+	divH.BorderSizePixel = 0
+	divH.Parent = mapFrame
+
+	-- Подписи секторов
+	makeMapLabel(
+		mapFrame,
+		"SecV",
+		"СЕКТОР В",
+		UDim2.fromScale(0.06, 0.04),
+		UDim2.fromScale(0.38, 0.07),
+		Color3.fromRGB(110, 165, 140)
+	)
+	makeMapLabel(
+		mapFrame,
+		"SecG",
+		"СЕКТОР Г",
+		UDim2.fromScale(0.56, 0.04),
+		UDim2.fromScale(0.38, 0.07),
+		Color3.fromRGB(110, 165, 140)
+	)
+	makeMapLabel(
+		mapFrame,
+		"SecA",
+		"СЕКТОР А",
+		UDim2.fromScale(0.06, 0.54),
+		UDim2.fromScale(0.38, 0.07),
+		Color3.fromRGB(110, 165, 140)
+	)
+	makeMapLabel(
+		mapFrame,
+		"SecB",
+		"СЕКТОР Б",
+		UDim2.fromScale(0.56, 0.54),
+		UDim2.fromScale(0.38, 0.07),
+		Color3.fromRGB(110, 165, 140)
+	)
+
+	-- Постоянные комнаты: Диспетчер (ЮЗ), Координатор (СВ), Лифт (низ А)
+	local dispBox = Instance.new("Frame")
+	dispBox.Name = "RoomDisp"
+	dispBox.Size = UDim2.fromScale(0.14, 0.09)
+	dispBox.Position = UDim2.fromScale(0.01, 0.90)
+	dispBox.BackgroundColor3 = Color3.fromRGB(54, 64, 72)
+	dispBox.BorderSizePixel = 0
+	dispBox.Parent = mapFrame
+	makeMapLabel(
+		dispBox,
+		"Lbl",
+		"ДИСП.",
+		UDim2.fromScale(0, 0),
+		UDim2.fromScale(1, 1),
+		PALETTE.CreamText
+	)
+
+	local coordBox = Instance.new("Frame")
+	coordBox.Name = "RoomCoord"
+	coordBox.Size = UDim2.fromScale(0.14, 0.09)
+	coordBox.Position = UDim2.fromScale(0.85, 0.01)
+	coordBox.BackgroundColor3 = Color3.fromRGB(48, 66, 84)
+	coordBox.BorderSizePixel = 0
+	coordBox.Parent = mapFrame
+	makeMapLabel(
+		coordBox,
+		"Lbl",
+		"РАДИО",
+		UDim2.fromScale(0, 0),
+		UDim2.fromScale(1, 1),
+		PALETTE.CreamText
+	)
+
+	local liftBox = Instance.new("Frame")
+	liftBox.Name = "DropoffLift"
+	liftBox.AnchorPoint = Vector2.new(0.5, 1)
+	liftBox.Size = UDim2.fromScale(0.18, 0.06)
+	liftBox.Position = UDim2.fromScale(0.275, 0.99)
+	liftBox.BackgroundColor3 = PALETTE.PineGreen
+	liftBox.BorderSizePixel = 0
+	liftBox.Parent = mapFrame
+	makeMapLabel(
+		liftBox,
+		"Lbl",
+		"ЛИФТ",
+		UDim2.fromScale(0, 0),
+		UDim2.fromScale(1, 1),
+		PALETTE.CreamText
+	)
+
+	-- 4 индикатора ворот прямо на перегородках
+	table.clear(_mapGates)
+	for i, spec in ipairs(GATE_POS_ON_MAP) do
+		local gFrame = Instance.new("Frame")
+		gFrame.Name = "MapGate_" .. i
+		gFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+		gFrame.Position = UDim2.fromScale(spec.X, spec.Y)
+		gFrame.Size = UDim2.fromScale(0.14, 0.055)
+		gFrame.BackgroundColor3 = PALETTE.PineGreen
+		gFrame.Parent = mapFrame
+		addCorner(gFrame, 4)
+		addStroke(gFrame, PALETTE.CreamText, 1)
+		makeMapLabel(
+			gFrame,
+			"Lbl",
+			spec.Label,
+			UDim2.fromScale(0, 0),
+			UDim2.fromScale(1, 1),
+			PALETTE.CreamText
+		)
+		_mapGates[i] = gFrame
+	end
+
+	-- Маркер активного ящика на карте
+	local crateMark = Instance.new("Frame")
+	crateMark.Name = "CrateMarker"
+	crateMark.Visible = false
+	crateMark.AnchorPoint = Vector2.new(0.5, 0.5)
+	crateMark.Size = UDim2.fromScale(0.10, 0.06)
+	crateMark.BackgroundColor3 = PALETTE.Amber
+	crateMark.Parent = mapFrame
+	addCorner(crateMark, 5)
+	addStroke(crateMark, PALETTE.CreamText, 1.5)
+	_crateMarker = crateMark
+	_crateMarkerLabel = makeMapLabel(
+		crateMark,
+		"Tag",
+		"ЯЩ",
+		UDim2.fromScale(0, 0),
+		UDim2.fromScale(1, 1),
+		PALETTE.Ink
+	)
+
+	-- Маркер Бегуна на карте (только для Координатора, БЕЗ маркера монстра!)
+	local runnerMark = Instance.new("Frame")
+	runnerMark.Name = "RunnerMarker"
+	runnerMark.Visible = false
+	runnerMark.AnchorPoint = Vector2.new(0.5, 0.5)
+	runnerMark.Size = UDim2.fromScale(0.12, 0.075)
+	runnerMark.BackgroundColor3 = PALETTE.RunnerCyan
+	runnerMark.Parent = mapFrame
+	addCorner(runnerMark, 20)
+	addStroke(runnerMark, PALETTE.Ink, 2)
+	makeMapLabel(
+		runnerMark,
+		"Tag",
+		"БЕГ",
+		UDim2.fromScale(0, 0),
+		UDim2.fromScale(1, 1),
+		PALETTE.Ink
+	)
+	_runnerMarker = runnerMark
+
+	-- Правая половина планшета: табло кода/статуса + кнопки управления (сирены / ворота)
+	local rightCol = Instance.new("Frame")
+	rightCol.Name = "RightColumn"
+	rightCol.Size = UDim2.fromScale(0.48, 0.83)
+	rightCol.Position = UDim2.fromScale(0.50, 0.145)
+	rightCol.BackgroundTransparency = 1
+	rightCol.Parent = panel
+
+	local codeBox = Instance.new("TextLabel")
+	codeBox.Name = "CodeBox"
+	codeBox.Size = UDim2.fromScale(1, 0.18)
+	codeBox.BackgroundColor3 = PALETTE.RadarBg
+	codeBox.TextColor3 = Color3.fromRGB(130, 255, 165)
+	codeBox.Font = Enum.Font.Code
+	codeBox.TextScaled = true
+	codeBox.Text = "КОД ПЛОМБЫ: ---"
+	codeBox.Parent = rightCol
+	addCorner(codeBox, 8)
+	addStroke(codeBox, PALETTE.PineGreen, 2)
+	addTextConstraint(codeBox, 16, 28)
+	_tacticalCodeLabel = codeBox
+
+	local infoBox = Instance.new("TextLabel")
+	infoBox.Name = "InfoBox"
+	infoBox.Size = UDim2.fromScale(1, 0.24)
+	infoBox.Position = UDim2.fromScale(0, 0.20)
+	infoBox.BackgroundColor3 = PALETTE.Paper
+	infoBox.TextColor3 = PALETTE.Ink
+	infoBox.Font = Enum.Font.Code
+	infoBox.TextXAlignment = Enum.TextXAlignment.Left
+	infoBox.TextYAlignment = Enum.TextYAlignment.Top
+	infoBox.TextWrapped = true
+	infoBox.TextScaled = true
+	infoBox.Text = ""
+	infoBox.Parent = rightCol
+	addCorner(infoBox, 8)
+	addStroke(infoBox, PALETTE.DarkWood, 2)
+	addTextConstraint(infoBox, 12, 18)
+	_tacticalInfoLabel = infoBox
+
+	local btnBox = Instance.new("Frame")
+	btnBox.Name = "ActionButtons"
+	btnBox.Size = UDim2.fromScale(1, 0.52)
+	btnBox.Position = UDim2.fromScale(0, 0.47)
+	btnBox.BackgroundTransparency = 1
+	btnBox.Parent = rightCol
+	_tacticalButtonsBox = btnBox
+end
+
+local function rebuildTacticalControls(role: string, data: { [string]: any })
+	if _tacticalButtonsBox == nil then
 		return
 	end
-	for _, child in ipairs(_controlsRow:GetChildren()) do
+	for _, child in ipairs(_tacticalButtonsBox:GetChildren()) do
 		if child:IsA("TextButton") then
 			child:Destroy()
 		end
 	end
 
-	if role == "Dispatcher" then
-		_controlsRow.Visible = true
+	if role == "Coordinator" then
+		local cds = data.DecoyCooldowns :: { number }?
+		local sectors = {
+			{ Id = 1, Title = "ВКЛЮЧИТЬ СИРЕНУ В СЕКТОРЕ Б" },
+			{ Id = 2, Title = "ВКЛЮЧИТЬ СИРЕНУ В СЕКТОРЕ В" },
+			{ Id = 3, Title = "ВКЛЮЧИТЬ СИРЕНУ В СЕКТОРЕ Г" },
+		}
+		for idx, spec in ipairs(sectors) do
+			local cd = if cds ~= nil then (cds[spec.Id] or 0) else 0
+			local btn = Instance.new("TextButton")
+			btn.Name = "TacticalDecoy_" .. spec.Id
+			btn.Size = UDim2.fromScale(1, 0.30)
+			btn.Position = UDim2.fromScale(0, (idx - 1) * 0.34)
+			btn.BackgroundColor3 = if cd <= 0 then PALETTE.Amber else Color3.fromRGB(78, 72, 66)
+			btn.TextColor3 = if cd <= 0 then PALETTE.Ink else PALETTE.CreamText
+			btn.Font = Enum.Font.GothamBold
+			btn.TextScaled = true
+			btn.Modal = true
+			btn.Text = if cd <= 0 then spec.Title else string.format("%s (%dс)", spec.Title, cd)
+			btn.Parent = _tacticalButtonsBox
+			addCorner(btn, 8)
+			addStroke(btn, PALETTE.Paper, 1.5)
+			addTextConstraint(btn, 12, 20)
+			btn.Activated:Connect(function()
+				if cd <= 0 then
+					sendAction({ Action = "TriggerDecoy", DecoyIndex = spec.Id })
+				end
+			end)
+		end
+	elseif role == "Dispatcher" then
 		local gates = data.Gates :: { boolean }?
-		local labels = { "В1 А-Б", "В2 А-В", "В3 Б-Г", "В4 В-Г" }
 		for i = 1, 4 do
 			local isOpen = gates == nil or gates[i] ~= false
 			local btn = Instance.new("TextButton")
-			btn.Name = "GateBtn_" .. i
-			btn.Size = UDim2.fromScale(0.235, 1)
-			btn.Position = UDim2.fromScale((i - 1) * 0.255, 0)
+			btn.Name = "TacticalGate_" .. i
+			btn.Size = UDim2.fromScale(1, 0.22)
+			btn.Position = UDim2.fromScale(0, (i - 1) * 0.255)
 			btn.BackgroundColor3 = if isOpen then PALETTE.PineGreen else PALETTE.SovietRed
 			btn.TextColor3 = PALETTE.CreamText
 			btn.Font = Enum.Font.GothamBold
 			btn.TextScaled = true
 			btn.Modal = true
-			btn.Text = string.format("%s\n%s", labels[i], if isOpen then "ОТКР" else "ЗАКР")
-			btn.Parent = _controlsRow
-			addCorner(btn, 6)
-			addTextConstraint(btn, 10, 16)
+			btn.Text = string.format(
+				"%s — %s",
+				GATE_POS_ON_MAP[i].Desc,
+				if isOpen then "ОТКРЫТЫ" else "ЗАКРЫТЫ"
+			)
+			btn.Parent = _tacticalButtonsBox
+			addCorner(btn, 8)
+			addStroke(btn, PALETTE.Paper, 1.5)
+			addTextConstraint(btn, 12, 20)
 			btn.Activated:Connect(function()
 				sendAction({ Action = "ToggleGate", GateIndex = i })
 			end)
 		end
-	elseif role == "Coordinator" then
-		_controlsRow.Visible = true
-		local cds = data.DecoyCooldowns :: { number }?
-		local sectors = { "Сирена Б", "Сирена В", "Сирена Г" }
-		for i = 1, 3 do
-			local cd = if cds ~= nil then (cds[i] or 0) else 0
-			local btn = Instance.new("TextButton")
-			btn.Name = "DecoyBtn_" .. i
-			btn.Size = UDim2.fromScale(0.315, 1)
-			btn.Position = UDim2.fromScale((i - 1) * 0.34, 0)
-			btn.BackgroundColor3 = if cd <= 0 then PALETTE.Amber else Color3.fromRGB(80, 72, 66)
-			btn.TextColor3 = if cd <= 0 then PALETTE.Ink else PALETTE.CreamText
-			btn.Font = Enum.Font.GothamBold
-			btn.TextScaled = true
-			btn.Modal = true
-			btn.Text = if cd <= 0 then sectors[i] else string.format("%s\n%dс", sectors[i], cd)
-			btn.Parent = _controlsRow
-			addCorner(btn, 6)
-			addTextConstraint(btn, 10, 16)
-			btn.Activated:Connect(function()
-				if cd <= 0 then
-					sendAction({ Action = "TriggerDecoy", DecoyIndex = i })
-				end
-			end)
-		end
-	else
-		_controlsRow.Visible = false
 	end
 end
 
@@ -211,7 +547,7 @@ local function buildUi()
 	local rolePanel = Instance.new("Frame")
 	rolePanel.Name = "RolePanel"
 	rolePanel.Visible = false
-	rolePanel.Size = UDim2.fromScale(0.32, 0.24)
+	rolePanel.Size = UDim2.fromScale(0.32, 0.23)
 	rolePanel.Position = UDim2.fromScale(0.02, 0.14)
 	rolePanel.BackgroundColor3 = PALETTE.Paper
 	rolePanel.BackgroundTransparency = 0.05
@@ -249,14 +585,33 @@ local function buildUi()
 	addTextConstraint(roleBody, 11, 18)
 	_roleBody = roleBody
 
-	local controlsRow = Instance.new("Frame")
-	controlsRow.Name = "QuickControls"
-	controlsRow.Visible = false
-	controlsRow.Size = UDim2.fromScale(0.94, 0.25)
-	controlsRow.Position = UDim2.fromScale(0.03, 0.72)
-	controlsRow.BackgroundTransparency = 1
-	controlsRow.Parent = rolePanel
-	_controlsRow = controlsRow
+	-- Кнопка открытия/сворачивания тактического планшета (для Диспетчера и Координатора)
+	local toggleTablet = Instance.new("TextButton")
+	toggleTablet.Name = "ToggleTabletBtn"
+	toggleTablet.Visible = false
+	toggleTablet.Size = UDim2.fromScale(0.94, 0.24)
+	toggleTablet.Position = UDim2.fromScale(0.03, 0.72)
+	toggleTablet.BackgroundColor3 = PALETTE.PineGreen
+	toggleTablet.TextColor3 = PALETTE.CreamText
+	toggleTablet.Font = Enum.Font.GothamBold
+	toggleTablet.TextScaled = true
+	toggleTablet.Modal = true
+	toggleTablet.Text = "ОТКРЫТЬ КАРТУ / ПУЛЬТ"
+	toggleTablet.Parent = rolePanel
+	addCorner(toggleTablet, 6)
+	addStroke(toggleTablet, PALETTE.DarkWood, 1.5)
+	addTextConstraint(toggleTablet, 11, 17)
+	_toggleTabletBtn = toggleTablet
+
+	toggleTablet.Activated:Connect(function()
+		_tacticalExpanded = not _tacticalExpanded
+		if _tacticalPanel ~= nil then
+			_tacticalPanel.Visible = _tacticalExpanded
+		end
+		toggleTablet.Text = if _tacticalExpanded
+			then "СКРЫТЬ ПЛАНШЕТ"
+			else "ОТКРЫТЬ ПЛАНШЕТ"
+	end)
 
 	-- Кнопки быстрого переключения ролей для соло-теста в Studio
 	local debugRow = Instance.new("Frame")
@@ -298,7 +653,7 @@ local function buildUi()
 	notice.Name = "NoticeBanner"
 	notice.Visible = false
 	notice.Size = UDim2.fromScale(0.56, 0.08)
-	notice.Position = UDim2.fromScale(0.22, 0.84)
+	notice.Position = UDim2.fromScale(0.22, 0.89)
 	notice.BackgroundColor3 = PALETTE.DarkWood
 	notice.BackgroundTransparency = 0.1
 	notice.TextColor3 = PALETTE.CreamText
@@ -310,7 +665,10 @@ local function buildUi()
 	addTextConstraint(notice, 13, 22)
 	_noticeLabel = notice
 
-	-- 3. Мобильное окно взлома пломбы посылки (центр экрана)
+	-- 3. Тактический планшет (карта Координатора / пульт Диспетчера)
+	buildTacticalPanel(gui)
+
+	-- 4. Мобильное окно взлома пломбы посылки (центр экрана для Бегуна)
 	local overlay = Instance.new("Frame")
 	overlay.Name = "LockpickPanel"
 	overlay.Visible = false
@@ -516,12 +874,24 @@ local function applyState(data: { [string]: any })
 		if _lockpickOverlay ~= nil then
 			_lockpickOverlay.Visible = false
 		end
+		if _tacticalPanel ~= nil then
+			_tacticalPanel.Visible = false
+		end
 		_lockpickVisible = false
 		_enteredDigits = ""
+		_lastRole = ""
 		return
 	end
 
 	local role = tostring(data.Role or "Spectator")
+	if role ~= _lastRole then
+		_lastRole = role
+		_tacticalExpanded = role == "Coordinator" or role == "Dispatcher"
+	end
+	if data.OpenTactical == true and (role == "Coordinator" or role == "Dispatcher") then
+		_tacticalExpanded = true
+	end
+
 	if _roleHeader ~= nil then
 		_roleHeader.Text = ROLE_TITLES[role] or "СКЛАД #66"
 	end
@@ -558,7 +928,7 @@ local function applyState(data: { [string]: any })
 				string.format("Посылки: %d/%d\n%s", delivered, targetDel, taskLine)
 		elseif role == "Coordinator" then
 			_roleBody.Text = string.format(
-				"Посылки: %d/%d | КОД: %s\nЯщик №%d (Сектор %s) • Зажимы %d/%d\nБегун: Сектор %s (%s) | Монстр: Сектор %s",
+				"Посылки: %d/%d | КОД: %s\nЯщик №%d (Сектор %s) • Зажимы %d/%d\nБегун: Сектор %s (%s)",
 				delivered,
 				targetDel,
 				crateCode,
@@ -567,33 +937,118 @@ local function applyState(data: { [string]: any })
 				clampsDone,
 				clampsReq,
 				runnerSector,
-				runnerStatus,
-				monsterSector
+				runnerStatus
 			)
 		elseif role == "Dispatcher" then
 			_roleBody.Text = string.format(
-				"Посылки: %d/%d | Груз: Сектор %s\nБегун: Сектор %s (%s)\nМОНСТР: Сектор %s (%s)",
+				"Посылки: %d/%d | Груз: Сектор %s\nБегун: Сектор %s (%s)\nМонстр: Сектор %s",
 				delivered,
 				targetDel,
 				crateSector,
 				runnerSector,
 				runnerStatus,
-				monsterSector,
-				tostring(data.MonsterState or "Patrol")
+				monsterSector
 			)
 		else
 			_roleBody.Text = string.format(
-				"Посылки: %d/%d | Бегун: %s | Монстр: %s",
+				"Посылки: %d/%d | Бегун: %s",
 				delivered,
 				targetDel,
-				runnerSector,
-				monsterSector
+				runnerSector
 			)
 		end
 	end
 
-	rebuildQuickControls(role, data)
+	-- Тактический планшет Координатора / Диспетчера
+	local hasTablet = role == "Coordinator" or role == "Dispatcher"
+	if _toggleTabletBtn ~= nil then
+		_toggleTabletBtn.Visible = hasTablet
+		_toggleTabletBtn.Text = if _tacticalExpanded
+			then "СКРЫТЬ ПЛАНШЕТ"
+			else "ОТКРЫТЬ ПЛАНШЕТ"
+	end
+	if _tacticalPanel ~= nil then
+		_tacticalPanel.Visible = hasTablet and _tacticalExpanded
+	end
 
+	if hasTablet then
+		if _tacticalTitle ~= nil then
+			_tacticalTitle.Text = if role == "Coordinator"
+				then "РАДАР КООРДИНАТОРА • КАРТА СКЛАДА #66"
+				else "ПУЛЬТ ДИСПЕТЧЕРА • УПРАВЛЕНИЕ ВОРОТАМИ"
+		end
+
+		local gates = data.Gates :: { boolean }?
+		for i = 1, 4 do
+			local gFrame = _mapGates[i]
+			if gFrame ~= nil then
+				local isOpen = gates == nil or gates[i] ~= false
+				gFrame.BackgroundColor3 = if isOpen then PALETTE.PineGreen else PALETTE.SovietRed
+			end
+		end
+
+		-- Маркер груза на карте (скрывается, когда Бегун уже несёт коробку)
+		if _crateMarker ~= nil then
+			local cx = tonumber(data.CrateNormX)
+			local cy = tonumber(data.CrateNormY)
+			local showCrate = data.SomeoneCarrying ~= true and cx ~= nil and cy ~= nil
+			_crateMarker.Visible = showCrate
+			if showCrate and cx ~= nil and cy ~= nil then
+				_crateMarker.Position = UDim2.fromScale(cx, cy)
+				if _crateMarkerLabel ~= nil then
+					_crateMarkerLabel.Text = "Я" .. tostring(crateIndex)
+				end
+			end
+		end
+
+		-- Маркер Бегуна на карте (ТОЛЬКО для Координатора, монстра на карте НЕТ)
+		if _runnerMarker ~= nil then
+			local rx = tonumber(data.RunnerNormX)
+			local ry = tonumber(data.RunnerNormY)
+			local showRunner = role == "Coordinator" and rx ~= nil and ry ~= nil
+			_runnerMarker.Visible = showRunner
+			if showRunner and rx ~= nil and ry ~= nil then
+				_runnerMarker.Position = UDim2.fromScale(rx, ry)
+			end
+		end
+
+		if _tacticalCodeLabel ~= nil then
+			_tacticalCodeLabel.Visible = role == "Coordinator"
+			if role == "Coordinator" then
+				_tacticalCodeLabel.Text = string.format("КОД ПЛОМБЫ: %s", crateCode)
+			end
+		end
+
+		if _tacticalInfoLabel ~= nil then
+			if role == "Coordinator" then
+				_tacticalInfoLabel.Text = string.format(
+					"Доставлено: %d / %d\nЦель: Ящик №%d (Сектор %s) • Зажимы: %d/%d\nБегун: Сектор %s — %s",
+					delivered,
+					targetDel,
+					crateIndex,
+					crateSector,
+					clampsDone,
+					clampsReq,
+					runnerSector,
+					runnerStatus
+				)
+			else
+				_tacticalInfoLabel.Text = string.format(
+					"Доставлено: %d / %d\nБегун: Сектор %s (%s)\nМонстр: Сектор %s (%s)\nУправляй воротами В1–В4 ниже:",
+					delivered,
+					targetDel,
+					runnerSector,
+					runnerStatus,
+					monsterSector,
+					tostring(data.MonsterState or "Patrol")
+				)
+			end
+		end
+
+		rebuildTacticalControls(role, data)
+	end
+
+	-- Кнопки переключения ролей для соло-теста в Studio
 	if _debugRolesRow ~= nil then
 		local showDebug = data.CanDebugSwitchRoles == true
 		_debugRolesRow.Visible = showDebug
@@ -609,7 +1064,7 @@ local function applyState(data: { [string]: any })
 		end
 	end
 
-	-- Состояние окна взлома пломбы
+	-- Состояние окна взлома пломбы Бегуна
 	local shouldOpen = data.LockpickOpen == true and role == "Runner"
 	local wasOpen = _lockpickVisible
 	_lockpickVisible = shouldOpen

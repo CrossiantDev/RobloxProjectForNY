@@ -25,6 +25,16 @@ type CargoPointInfo = {
 local WarehouseMinigameService = {}
 
 local WH_CFG = MinigameConfig.Warehouse
+local WH_MIN_X = -297
+local WH_WIDTH_X = 461
+local WH_MIN_Z = -1046
+local WH_DEPTH_Z = 760
+
+local function normalizeWarehousePos(pos: Vector3): (number, number)
+	local nx = math.clamp((pos.X - WH_MIN_X) / WH_WIDTH_X, 0.02, 0.98)
+	local ny = math.clamp((pos.Z - WH_MIN_Z) / WH_DEPTH_Z, 0.02, 0.98)
+	return nx, ny
+end
 
 local DECOY_TARGETS: { [number]: { Sector: string, Position: Vector3 } } = {
 	[1] = { Sector = "Б", Position = Vector3.new(48, 10, -476) },
@@ -247,11 +257,14 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 	local runner = getRoleHolder("Runner")
 	local runnerSector = "А"
 	local runnerStatus = "В пути"
+	local runnerNormX = 0.27
+	local runnerNormY = 0.95
 	if runner ~= nil then
 		local rChar = runner.Character
 		local rRoot = if rChar ~= nil then rChar:FindFirstChild("HumanoidRootPart") else nil
 		if rRoot ~= nil and rRoot:IsA("BasePart") then
 			runnerSector = getSectorFromPos(rRoot.Position)
+			runnerNormX, runnerNormY = normalizeWarehousePos(rRoot.Position)
 		end
 		if ReviveService.IsDowned(runner) then
 			runnerStatus = "ОБМОРОЖЕН"
@@ -266,8 +279,20 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		end
 	end
 
-	local monsterPos = MonsterService.GetPosition()
-	local monsterSector = if monsterPos ~= nil then getSectorFromPos(monsterPos) else "?"
+	local crateNormX = 0.27
+	local crateNormY = 0.97
+	if _activeCrateAnchor ~= nil then
+		crateNormX, crateNormY = normalizeWarehousePos(_activeCrateAnchor.Position)
+	end
+
+	local isCoordinator = role == "Coordinator"
+	local monsterSector: string? = nil
+	local monsterState: string? = nil
+	if not isCoordinator then
+		local monsterPos = MonsterService.GetPosition()
+		monsterSector = if monsterPos ~= nil then getSectorFromPos(monsterPos) else "?"
+		monsterState = MonsterService.GetState()
+	end
 
 	local now = os.clock()
 	local decoyCooldowns = {
@@ -276,7 +301,7 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		math.max(0, math.ceil(_decoyReadyAt[3] - now)),
 	}
 
-	local canSeeCode = (role == "Coordinator") or not hasCoordinator
+	local canSeeCode = isCoordinator or not hasCoordinator
 	local gatesCopy = { _gateStates[1], _gateStates[2], _gateStates[3], _gateStates[4] }
 
 	return {
@@ -288,6 +313,8 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		CrateIndex = _activeCrateIndex,
 		CrateSector = _activeCrateSector,
 		CrateCode = if canSeeCode then _activeCrateCode else "???",
+		CrateNormX = crateNormX,
+		CrateNormY = crateNormY,
 		CodeSolved = _activeCrateCodeSolved,
 		ClampsDone = _activeCrateClampsDone,
 		ClampsRequired = WH_CFG.ClampsRequired,
@@ -295,8 +322,10 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		SomeoneCarrying = _carryingPlayer ~= nil,
 		RunnerSector = runnerSector,
 		RunnerStatus = runnerStatus,
+		RunnerNormX = if isCoordinator then runnerNormX else nil,
+		RunnerNormY = if isCoordinator then runnerNormY else nil,
 		MonsterSector = monsterSector,
-		MonsterState = MonsterService.GetState(),
+		MonsterState = monsterState,
 		Gates = gatesCopy,
 		DecoyCooldowns = decoyCooldowns,
 		HasCoordinator = hasCoordinator,
@@ -972,10 +1001,10 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	MonsterService.SetWarehouseMode(true)
 	spawnNextCargoCrate()
 
-	-- Обновляем радар секторов и таймеры раз в 1с
+	-- Обновляем тактическую карту (маркер Бегуна) и таймеры каждые 0.35с
 	_roundTrove:Add(task.spawn(function()
 		while _active do
-			task.wait(1.0)
+			task.wait(0.35)
 			if _active then
 				broadcastState(nil)
 			end
@@ -1091,11 +1120,12 @@ function WarehouseMinigameService.Start()
 			then term:FindFirstChildOfClass("ProximityPrompt")
 			else nil
 		if termPrompt ~= nil then
-			termPrompt.ActionText = "Проверить накладную"
+			termPrompt.ActionText = "Открыть карту и накладную"
 			termPrompt.ClickablePrompt = true
 			_serviceTrove:Connect(termPrompt.Triggered, function(player: Player)
 				if _active and _roles[player] == "Coordinator" then
 					broadcastState({
+						OpenTactical = true,
 						Notice = string.format(
 							"Сектор %s | Ящик №%d | Код: %s",
 							_activeCrateSector,
