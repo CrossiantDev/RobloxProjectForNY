@@ -34,7 +34,8 @@ end
 
 local function setTokens(amount: number)
 	if _tokensLabel ~= nil then
-		_tokensLabel.Text = tostring(amount)
+		local isUnlimited = Players.LocalPlayer:GetAttribute("UnlimitedTokens") == true
+		_tokensLabel.Text = if isUnlimited then "∞" else tostring(amount)
 	end
 end
 
@@ -190,6 +191,11 @@ function HudController.Start()
 	end)
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("InHub"), function()
 		updateZoneBadge(localPlayer:GetAttribute("CurrentZone"), localPlayer:GetAttribute("InHub"))
+	end)
+	_trove:Connect(localPlayer:GetAttributeChangedSignal("UnlimitedTokens"), function()
+		if localPlayer:GetAttribute("UnlimitedTokens") == true then
+			setTokens(0)
+		end
 	end)
 	updateZoneBadge(localPlayer:GetAttribute("CurrentZone"), localPlayer:GetAttribute("InHub"))
 

@@ -8,7 +8,7 @@ local ShopCatalog: { ShopItem } = {
 	{
 		Id = "ProFlashlight",
 		Title = "Улучшенный фонарь",
-		Description = "Широкий и мягкий луч света для тёмных крыльев станции.",
+		Description = "Работает лучше чем обычный.",
 		Category = "Gear",
 		Price = 40,
 		RequiredAct = 1,
@@ -30,7 +30,7 @@ local ShopCatalog: { ShopItem } = {
 	{
 		Id = "Firecracker",
 		Title = "Новогодняя петарда",
-		Description = "Оглушает Дежурного на 6 секунд и отгоняет в дальний коридор.",
+		Description = "Оглушает Пугалку на 6 секунд и отгоняет в дальний коридор.",
 		Category = "Defense",
 		Price = 30,
 		RequiredAct = 1,
@@ -52,7 +52,7 @@ local ShopCatalog: { ShopItem } = {
 	{
 		Id = "DetectorRadio",
 		Title = "Рация-детектор",
-		Description = "Показывает на экране близость монстра без необходимости в наушниках.",
+		Description = "Показывает на экране близость Пугалки.",
 		Category = "Info",
 		Price = 45,
 		RequiredAct = 2,
@@ -74,7 +74,7 @@ local ShopCatalog: { ShopItem } = {
 	{
 		Id = "ArchiveKey",
 		Title = "Ключ от Радиорубки",
-		Description = "Открывает архив, радиовышку и переводит смену в Акт 3.",
+		Description = "Открывает архив, радиовышку и запускает Акт 3.",
 		Category = "Progress",
 		Price = 140,
 		RequiredAct = 2,
@@ -85,7 +85,7 @@ local ShopCatalog: { ShopItem } = {
 	{
 		Id = "GarageCode",
 		Title = "Код ворот гаража",
-		Description = "Снимает блокировку ворот и ведёт команду к финалу 00:00.",
+		Description = "Снимает блокировку ворот. Финал...",
 		Category = "Progress",
 		Price = 200,
 		RequiredAct = 3,

@@ -46,7 +46,10 @@ end
 
 local function refreshCards()
 	if _balanceLabel ~= nil then
-		_balanceLabel.Text = string.format("КАССА: %d", _currentBalance)
+		local isUnlimited = Players.LocalPlayer:GetAttribute("UnlimitedTokens") == true
+		_balanceLabel.Text = if isUnlimited
+			then "КАССА: ∞"
+			else string.format("КАССА: %d", _currentBalance)
 	end
 
 	for itemId, entry in pairs(_cardsById) do
@@ -265,6 +268,10 @@ function ShopController.Start()
 			end
 		end)
 	end
+
+	_trove:Connect(localPlayer:GetAttributeChangedSignal("UnlimitedTokens"), function()
+		refreshCards()
+	end)
 
 	local invEvent = RemoteNames.GetEvent(RemoteNames.Events.InventoryChanged)
 	if invEvent ~= nil then

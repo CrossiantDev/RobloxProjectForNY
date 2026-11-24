@@ -29,6 +29,16 @@ local function syncBalance(player: Player)
 	end
 end
 
+local function hasUnlimitedTokens(player: Player): boolean
+	local lowerName = string.lower(player.Name)
+	for _, allowed in ipairs(GameConfig.TESTER_UNLIMITED_TOKEN_USERS) do
+		if lowerName == string.lower(allowed) then
+			return true
+		end
+	end
+	return false
+end
+
 local function isNearKiosk(player: Player): boolean
 	local character = player.Character
 	if character == nil then
@@ -61,10 +71,18 @@ local function sendShopFeedback(player: Player, success: boolean, itemId: string
 end
 
 function EconomyService.GetBalance(player: Player): number
+	if hasUnlimitedTokens(player) then
+		return GameConfig.TESTER_UNLIMITED_TOKENS_BALANCE
+	end
 	return _balances[player] or 0
 end
 
 function EconomyService.AddTokens(player: Player, amount: number)
+	if hasUnlimitedTokens(player) then
+		_balances[player] = GameConfig.TESTER_UNLIMITED_TOKENS_BALANCE
+		syncBalance(player)
+		return
+	end
 	if amount <= 0 then
 		return
 	end
@@ -73,6 +91,11 @@ function EconomyService.AddTokens(player: Player, amount: number)
 end
 
 function EconomyService.SpendTokens(player: Player, amount: number): boolean
+	if hasUnlimitedTokens(player) then
+		_balances[player] = GameConfig.TESTER_UNLIMITED_TOKENS_BALANCE
+		syncBalance(player)
+		return true
+	end
 	if amount <= 0 then
 		return false
 	end
@@ -94,7 +117,10 @@ end
 
 function EconomyService.Start()
 	local function onPlayerAdded(player: Player)
-		if _balances[player] == nil then
+		if hasUnlimitedTokens(player) then
+			_balances[player] = GameConfig.TESTER_UNLIMITED_TOKENS_BALANCE
+			player:SetAttribute("UnlimitedTokens", true)
+		elseif _balances[player] == nil then
 			_balances[player] = GameConfig.STARTING_TOKENS
 		end
 		syncBalance(player)

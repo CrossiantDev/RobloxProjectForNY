@@ -43,6 +43,8 @@ local GameConfig = {
 	CAMERA_MIN_ZOOM = 0.5,
 	CAMERA_MAX_ZOOM = 12,
 	STARTING_TOKENS = 20,
+	TESTER_UNLIMITED_TOKEN_USERS = { "pushing_forward" },
+	TESTER_UNLIMITED_TOKENS_BALANCE = 999999,
 
 	-- Баланс предметов магазина
 	FLASHLIGHT_MAX_BATTERY = 100,
