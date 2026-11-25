@@ -1,5 +1,6 @@
 --!strict
 
+local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -21,6 +22,8 @@ local CabinMonsterService = {}
 CabinMonsterService.Stunned = Signal.new()
 
 local STUCK_TIME_LIMIT = 2.6
+local HEARING_RANGE = 26
+local HEARING_MIN_SPEED = 11.5
 local RIG_CANDIDATES = { "CabinMonster", "FrostStalker", "StationWatcher" }
 
 local _serviceTrove = Trove.new()
@@ -41,6 +44,96 @@ local _lastKnownTargetPos: Vector3? = nil
 local _lastSeenTime = 0
 local _stunUntil = 0
 local _lastAttackTime = 0
+local _tracks: { [string]: AnimationTrack } = {}
+local _activeLocomotion: string? = nil
+
+local function loadCabinAnimations(hum: Humanoid)
+	table.clear(_tracks)
+	_activeLocomotion = nil
+
+	local animator = hum:FindFirstChildOfClass("Animator")
+	if animator == nil then
+		animator = Instance.new("Animator")
+		animator.Parent = hum
+	end
+
+	local animFolder = ReplicatedStorage:FindFirstChild("CabinMonsterAnimations")
+	if animFolder == nil then
+		return
+	end
+
+	local specs = {
+		{ Name = "Idle", Loop = true, Priority = Enum.AnimationPriority.Idle },
+		{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
+		{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
+		{ Name = "Attack", Loop = false, Priority = Enum.AnimationPriority.Action2 },
+		{ Name = "Stun", Loop = true, Priority = Enum.AnimationPriority.Action3 },
+	}
+
+	for _, spec in ipairs(specs) do
+		local kfs = animFolder:FindFirstChild(spec.Name)
+		if kfs ~= nil and kfs:IsA("KeyframeSequence") then
+			local okHash, hashId = pcall(function()
+				return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs :: KeyframeSequence)
+			end)
+			if okHash and type(hashId) == "string" and hashId ~= "" then
+				local anim = Instance.new("Animation")
+				anim.Name = "CabinAnim_" .. spec.Name
+				anim.AnimationId = hashId
+				local okLoad, track = pcall(function()
+					return (animator :: Animator):LoadAnimation(anim)
+				end)
+				if okLoad and track ~= nil then
+					track.Looped = spec.Loop
+					track.Priority = spec.Priority
+					_tracks[spec.Name] = track
+				end
+				anim:Destroy()
+			end
+		end
+	end
+end
+
+local function setLocomotionTrack(trackName: string?, speed: number?)
+	if _activeLocomotion == trackName then
+		if trackName ~= nil and speed ~= nil and _tracks[trackName] ~= nil then
+			_tracks[trackName]:AdjustSpeed(speed)
+		end
+		return
+	end
+
+	if _activeLocomotion ~= nil and _tracks[_activeLocomotion] ~= nil then
+		_tracks[_activeLocomotion]:Stop(0.2)
+	end
+	_activeLocomotion = trackName
+
+	if trackName ~= nil and _tracks[trackName] ~= nil then
+		local track = _tracks[trackName]
+		track:Play(0.2)
+		if speed ~= nil then
+			track:AdjustSpeed(speed)
+		end
+	end
+end
+
+local function playActionTrack(trackName: string, speed: number?): AnimationTrack?
+	local track = _tracks[trackName]
+	if track == nil then
+		return nil
+	end
+	track:Play(0.1)
+	if speed ~= nil then
+		track:AdjustSpeed(speed)
+	end
+	return track
+end
+
+local function stopActionTrack(trackName: string)
+	local track = _tracks[trackName]
+	if track ~= nil and track.IsPlaying then
+		track:Stop(0.15)
+	end
+end
 
 local function broadcastCombat(payload: { [string]: any })
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
@@ -128,6 +221,32 @@ local function findNearestVisibleTarget(): Player?
 	return bestPlayer
 end
 
+local function findAudibleRunningTarget(): Player?
+	local mRoot = _monsterRoot
+	if mRoot == nil then
+		return nil
+	end
+	local bestPlayer: Player? = nil
+	local bestDist = HEARING_RANGE
+	for _, player in ipairs(Players:GetPlayers()) do
+		if isPlayerTargetable(player) then
+			local char = player.Character :: Model
+			local pRoot = char:FindFirstChild("HumanoidRootPart") :: BasePart
+			local d = distXZ(pRoot.Position, mRoot.Position)
+			local flatVel = Vector3.new(
+				pRoot.AssemblyLinearVelocity.X,
+				0,
+				pRoot.AssemblyLinearVelocity.Z
+			).Magnitude
+			if d < bestDist and flatVel >= HEARING_MIN_SPEED then
+				bestDist = d
+				bestPlayer = player
+			end
+		end
+	end
+	return bestPlayer
+end
+
 local function pickSmartPatrolWaypoint(fromPos: Vector3, lastVisited: BasePart?): BasePart?
 	if #_waypoints == 0 then
 		return nil
@@ -198,9 +317,11 @@ local function performRegularAttack(target: Player)
 	setState("Attacking")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
+	setLocomotionTrack(nil)
 	facePositionXZ(mRoot, tRoot.Position)
+	playActionTrack("Attack", 1.25)
 
-	task.wait(0.2)
+	task.wait(0.32)
 
 	if _active and _state == "Attacking" and isPlayerTargetable(target) then
 		local curChar = target.Character
@@ -269,6 +390,8 @@ local function performFinisher(target: Player)
 	setState("Finisher")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
+	setLocomotionTrack(nil)
+	playActionTrack("Attack", 0.85)
 
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
@@ -519,22 +642,31 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 		local flatTarget = Vector3.new(lookTargetPos.X, mPos.Y, lookTargetPos.Z)
 		if (flatTarget - mPos).Magnitude > 0.2 then
 			local lookCf = CFrame.lookAt(mPos, flatTarget)
-			_monsterModel:PivotTo(lookCf * CFrame.Angles(math.rad(-14), 0, 0))
-			task.delay(0.18, function()
-				if
-					_active
-					and _monsterModel ~= nil
-					and _monsterRoot ~= nil
-					and _state ~= "Stunned"
-				then
-					_monsterModel:PivotTo(
-						CFrame.lookAt(
-							_monsterRoot.Position,
-							Vector3.new(lookTargetPos.X, _monsterRoot.Position.Y, lookTargetPos.Z)
+			_monsterModel:PivotTo(lookCf)
+			if playActionTrack("Attack", 1.2) == nil then
+				_monsterModel:PivotTo(lookCf * CFrame.Angles(math.rad(-14), 0, 0))
+				task.delay(0.18, function()
+					if
+						_active
+						and _monsterModel ~= nil
+						and _monsterRoot ~= nil
+						and _state ~= "Stunned"
+					then
+						_monsterModel:PivotTo(
+							CFrame.lookAt(
+								_monsterRoot.Position,
+								Vector3.new(
+									lookTargetPos.X,
+									_monsterRoot.Position.Y,
+									lookTargetPos.Z
+								)
+							)
 						)
-					)
-				end
-			end)
+					end
+				end)
+			end
+		else
+			playActionTrack("Attack", 1.2)
 		end
 	end
 end
@@ -573,6 +705,8 @@ function CabinMonsterService.Stun(durationSeconds: number?)
 	if _monsterHumanoid ~= nil then
 		_monsterHumanoid.WalkSpeed = 0
 	end
+	setLocomotionTrack(nil)
+	playActionTrack("Stun", 1.0)
 	CabinMonsterService.Stunned:Fire()
 end
 
@@ -647,6 +781,8 @@ function CabinMonsterService.Activate(
 	if type(defaultHip) == "number" then
 		hum.HipHeight = defaultHip
 	end
+	loadCabinAnimations(hum)
+	setLocomotionTrack("Idle", 1.0)
 
 	CabinMonsterService.ResetToFarWaypoint()
 
@@ -664,6 +800,7 @@ function CabinMonsterService.Activate(
 
 			if _state == "Stunned" then
 				if os.clock() >= _stunUntil then
+					stopActionTrack("Stun")
 					local farPos = getFarthestWaypointPos(mRoot.Position)
 					if farPos ~= nil and _monsterModel ~= nil then
 						_monsterModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
@@ -678,6 +815,9 @@ function CabinMonsterService.Activate(
 			end
 
 			local seen = findNearestVisibleTarget()
+			if seen == nil and _state == "Patrol" then
+				seen = findAudibleRunningTarget()
+			end
 			if seen ~= nil then
 				_chaseTarget = seen
 				local seenChar = seen.Character
@@ -746,9 +886,13 @@ function CabinMonsterService.Activate(
 
 			if _state == "Stunned" or _combatLock then
 				humLoop.WalkSpeed = 0
+				if _state ~= "Stunned" then
+					setLocomotionTrack(nil)
+				end
 				task.wait(0.15)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
 				humLoop.WalkSpeed = GameConfig.MONSTER_CHASE_SPEED
+				setLocomotionTrack("Run", 1.15)
 				local target = _chaseTarget
 				local char = if target ~= nil then target.Character else nil
 				local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
@@ -781,18 +925,22 @@ function CabinMonsterService.Activate(
 				then
 					humLoop.WalkSpeed = 0
 					humLoop:MoveTo(mRoot.Position)
+					setLocomotionTrack("Idle", 1.0)
 					task.wait(0.25)
 				else
 					humLoop.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
+					setLocomotionTrack("Walk", 1.1)
 					moveAlongPath(_moveGoal, 3.5, true)
 				end
 			else
 				humLoop.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
+				setLocomotionTrack("Walk", 1.0)
 				local targetWp = pickSmartPatrolWaypoint(mRoot.Position, lastVisitedWp)
 				if targetWp ~= nil then
 					lastVisitedWp = targetWp
 					moveAlongPath(targetWp.Position, 9, true)
 				else
+					setLocomotionTrack("Idle", 1.0)
 					task.wait(1)
 				end
 			end
@@ -809,6 +957,8 @@ function CabinMonsterService.Deactivate()
 	_lastKnownTargetPos = nil
 	_moveGoal = nil
 	_targetFilter = nil
+	_activeLocomotion = nil
+	table.clear(_tracks)
 	_monsterModel = nil
 	_monsterHumanoid = nil
 	_monsterRoot = nil
