@@ -182,6 +182,10 @@ local function isPlayerTargetable(player: Player): boolean
 	return true
 end
 
+local function isPointInStairwell(pos: Vector3): boolean
+	return pos.X >= 92.5 and pos.X <= 107.0 and pos.Z >= 934.0 and pos.Z <= 971.0
+end
+
 local function canSeeTarget(origin: Vector3, targetChar: Model, targetPos: Vector3): boolean
 	local direction = targetPos - origin
 	if direction.Magnitude > GameConfig.MONSTER_VISION_RANGE then
@@ -198,6 +202,34 @@ local function canSeeTarget(origin: Vector3, targetChar: Model, targetPos: Vecto
 
 	local result = Workspace:Raycast(origin + Vector3.new(0, 2.2, 0), direction, params)
 	return result == nil
+end
+
+local function canWalkDirect(origin: Vector3, targetChar: Model, targetPos: Vector3): boolean
+	if math.abs(targetPos.Y - origin.Y) > 4.5 then
+		return false
+	end
+	if isPointInStairwell(origin) or isPointInStairwell(targetPos) then
+		return false
+	end
+	local direction = targetPos - origin
+	if direction.Magnitude > GameConfig.MONSTER_VISION_RANGE then
+		return false
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local excludes: { Instance } = {}
+	if _monsterModel ~= nil then
+		table.insert(excludes, _monsterModel)
+	end
+	table.insert(excludes, targetChar)
+	params.FilterDescendantsInstances = excludes
+
+	local eyeHit = Workspace:Raycast(origin + Vector3.new(0, 2.0, 0), direction, params)
+	if eyeHit ~= nil then
+		return false
+	end
+	local shinHit = Workspace:Raycast(origin + Vector3.new(0, -1.8, 0), direction, params)
+	return shinHit == nil
 end
 
 local function findNearestVisibleTarget(): Player?
@@ -468,6 +500,76 @@ local function performFinisher(target: Player)
 	end
 end
 
+local function tryComputePath(path: Path, startPos: Vector3, goalPos: Vector3): { Vector3 }?
+	local ok = pcall(function()
+		path:ComputeAsync(startPos, goalPos)
+	end)
+	if ok and path.Status == Enum.PathStatus.Success then
+		local rawWps = path:GetWaypoints()
+		local points: { Vector3 } = {}
+		for idx = 2, #rawWps do
+			table.insert(points, rawWps[idx].Position)
+		end
+		if #points > 0 then
+			return points
+		end
+	end
+	return nil
+end
+
+local function computeResilientWaypoints(startPos: Vector3, destination: Vector3): { Vector3 }
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 1.6,
+		AgentHeight = 9.5,
+		AgentCanJump = false,
+		WaypointSpacing = 6,
+	})
+
+	local directPts = tryComputePath(path, startPos, destination)
+	if directPts ~= nil then
+		return directPts
+	end
+
+	-- Игрок мог встать на стол/кровать/вплотную к стене: пробуем точки рядом на полу
+	local floorDrop = Vector3.new(0, -3.0, 0)
+	local offsets = {
+		floorDrop,
+		Vector3.new(5.5, -3.0, 0),
+		Vector3.new(-5.5, -3.0, 0),
+		Vector3.new(0, -3.0, 5.5),
+		Vector3.new(0, -3.0, -5.5),
+		Vector3.new(5.5, 0, 0),
+		Vector3.new(-5.5, 0, 0),
+		Vector3.new(0, 0, 5.5),
+		Vector3.new(0, 0, -5.5),
+	}
+	for _, off in ipairs(offsets) do
+		local pts = tryComputePath(path, startPos, destination + off)
+		if pts ~= nil then
+			return pts
+		end
+	end
+
+	-- Последний резерв: ближайший к цели доступный вейпоинт (проводит на 2-й этаж по лестнице)
+	if #_waypoints > 0 then
+		local sorted = table.clone(_waypoints)
+		table.sort(sorted, function(a: BasePart, b: BasePart): boolean
+			return (a.Position - destination).Magnitude < (b.Position - destination).Magnitude
+		end)
+		for i = 1, math.min(3, #sorted) do
+			local pts = tryComputePath(path, startPos, sorted[i].Position)
+			if pts ~= nil then
+				return pts
+			end
+		end
+	end
+
+	if math.abs(destination.Y - startPos.Y) <= 4.5 and distXZ(startPos, destination) > 3.5 then
+		return { destination }
+	end
+	return {}
+end
+
 local function moveAlongPath(
 	destination: Vector3,
 	maxStepSeconds: number,
@@ -479,29 +581,16 @@ local function moveAlongPath(
 		return false
 	end
 
-	local path = PathfindingService:CreatePath({
-		AgentRadius = 2.0,
-		AgentHeight = 9.5,
-		AgentCanJump = false,
-		WaypointSpacing = 6,
-	})
-	local ok = pcall(function()
-		path:ComputeAsync(mRoot.Position, destination)
-	end)
-
-	local points: { Vector3 } = {}
-	if ok and path.Status == Enum.PathStatus.Success then
-		local rawWps = path:GetWaypoints()
-		for idx = 2, #rawWps do
-			table.insert(points, rawWps[idx].Position)
-		end
-	end
+	local points = computeResilientWaypoints(mRoot.Position, destination)
 	if #points == 0 then
-		if distXZ(mRoot.Position, destination) > 3.5 then
-			table.insert(points, destination)
-		else
+		if
+			distXZ(mRoot.Position, destination) <= 3.5
+			and math.abs(mRoot.Position.Y - destination.Y) <= 4.5
+		then
 			return true
 		end
+		task.wait(0.2)
+		return false
 	end
 
 	local startTime = os.clock()
@@ -543,7 +632,7 @@ local function moveAlongPath(
 									<= GameConfig.MONSTER_ATTACK_RANGE
 								and dy <= 7.0
 							)
-							or canSeeTarget(mRoot.Position, char :: Model, tRoot.Position)
+							or canWalkDirect(mRoot.Position, char :: Model, tRoot.Position)
 						then
 							return false
 						end
@@ -897,7 +986,7 @@ function CabinMonsterService.Activate(
 				local char = if target ~= nil then target.Character else nil
 				local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
 				if tRoot ~= nil and tRoot:IsA("BasePart") and char ~= nil then
-					local directSight = canSeeTarget(mRoot.Position, char, tRoot.Position)
+					local directSight = canWalkDirect(mRoot.Position, char, tRoot.Position)
 					local stuck = false
 					if (mRoot.Position - lastChasePos).Magnitude > 0.9 then
 						lastChasePos = mRoot.Position
@@ -912,8 +1001,11 @@ function CabinMonsterService.Activate(
 						humLoop:MoveTo(tRoot.Position)
 						task.wait(0.2)
 					else
-						local goal = _lastKnownTargetPos or tRoot.Position
-						moveAlongPath(goal, 2.5, true)
+						local goal = tRoot.Position
+						_lastKnownTargetPos = goal
+						moveAlongPath(goal, 6.5, true)
+						lastChasePos = mRoot.Position
+						chaseStuckSince = os.clock()
 					end
 				else
 					task.wait(0.2)

@@ -192,7 +192,7 @@ local function buildGui(playerGui: PlayerGui)
 	woodLbl.Font = Enum.Font.GothamBold
 	woodLbl.TextScaled = true
 	woodLbl.TextColor3 = PALETTE.Ink
-	woodLbl.Text = "Запас в доме: 4 • Добывай дрова!"
+	woodLbl.Text = "Запас дров"
 	woodLbl.Parent = panel
 	addCorner(woodLbl, 6)
 	addTextConstraint(woodLbl, 8, 14)
@@ -258,13 +258,10 @@ local function applyState(data: { [string]: any })
 	local indoorLeft = if typeof(data.IndoorWoodLeft) == "number" then data.IndoorWoodLeft else 0
 	if _woodLabel ~= nil then
 		if carrying then
-			_woodLabel.Text = "ПОЛЕНО В РУКАХ → к печи или окну!"
+			_woodLabel.Text = "Бревно на спине"
 			_woodLabel.BackgroundColor3 = PALETTE.Amber
 		else
-			_woodLabel.Text = string.format(
-				"Запас в доме: %d • Дрова во дворе",
-				indoorLeft
-			)
+			_woodLabel.Text = string.format("Запас бревен: %d", indoorLeft)
 			_woodLabel.BackgroundColor3 = Color3.fromRGB(220, 208, 182)
 		end
 	end
