@@ -241,6 +241,10 @@ local function refreshStatusCard()
 		_statusCard.Visible = true
 		_statusCard.BackgroundColor3 = Color3.fromRGB(162, 92, 26)
 		_statusLabel.Text = string.format("ЧАЙ +25%% • %dс", math.ceil(thermosLeft))
+	elseif cold >= 85 then
+		_statusCard.Visible = true
+		_statusCard.BackgroundColor3 = Color3.fromRGB(168, 36, 44)
+		_statusLabel.Text = string.format("ОБМОРОЖЕНИЕ • %d%%", math.floor(cold + 0.5))
 	elseif cold >= 5 then
 		_statusCard.Visible = true
 		_statusCard.BackgroundColor3 = Color3.fromRGB(38, 86, 132)

@@ -99,6 +99,18 @@ MinigameConfig.Cabin = {
 	FurnaceFeedHoldSeconds = 0.4,
 	-- Запас дров внутри дома в начале раунда
 	BaseIndoorWood = 4,
+	-- 2-й этаж: сухие дрова на чердаке и сбои рации
+	DryWoodHeatGain = 40,
+	AtticWoodCooldownSeconds = 18,
+	AtticWoodHoldSeconds = 0.55,
+	RadioFirstFailureElapsed = 28,
+	RadioNextFailureDelay = 38,
+	RadioMaxFailuresPerRound = 2,
+	RadioFixHoldSeconds = 0.85,
+	RadioOfflineTimerScale = 0.2,
+	-- Наказание за потухшую печь
+	FurnaceOutTimerScale = 0.5,
+	FurnaceOutColdRateMult = 1.45,
 	-- Ротация окон и тактика ИИ
 	WindowMinStrikesPerVisit = 2,
 	WindowMaxStrikesPerVisit = 3,

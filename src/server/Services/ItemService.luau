@@ -31,6 +31,8 @@ local _flashlightOn: { [Player]: boolean } = {}
 local _coldLevel: { [Player]: number } = {}
 local _thermosUntil: { [Player]: number } = {}
 local _lastSpeedMultiplier: { [Player]: number } = {}
+local _lastColdDamageAt: { [Player]: number } = {}
+local _wasDowned: { [Player]: boolean } = {}
 local _lastUseTime: { [Player]: number } = {}
 
 local function getShopPropTemplate(name: string): Instance?
@@ -73,8 +75,12 @@ local function computeSpeedMultiplier(player: Player): number
 	if now < (_thermosUntil[player] or 0) then
 		return GameConfig.THERMOS_SPEED_MULTIPLIER
 	end
-	if (_coldLevel[player] or 0) >= GameConfig.BOILER_COLD_SLOW_THRESHOLD then
+	local cold = _coldLevel[player] or 0
+	if cold >= GameConfig.BOILER_COLD_SLOW_THRESHOLD then
 		return GameConfig.BOILER_COLD_SLOW_MULTIPLIER
+	end
+	if cold >= GameConfig.BOILER_COLD_CHILL_THRESHOLD then
+		return GameConfig.BOILER_COLD_CHILL_MULTIPLIER
 	end
 	return 1
 end
@@ -349,6 +355,8 @@ function ItemService.Start()
 		_coldLevel[player] = 0
 		_thermosUntil[player] = 0
 		_lastSpeedMultiplier[player] = 1
+		_lastColdDamageAt[player] = 0
+		_wasDowned[player] = false
 
 		player:SetAttribute("FlashlightBattery", GameConfig.FLASHLIGHT_MAX_BATTERY)
 		player:SetAttribute("FlashlightOn", false)
@@ -370,6 +378,8 @@ function ItemService.Start()
 		_coldLevel[player] = nil
 		_thermosUntil[player] = nil
 		_lastSpeedMultiplier[player] = nil
+		_lastColdDamageAt[player] = nil
+		_wasDowned[player] = nil
 		_lastUseTime[player] = nil
 	end)
 
@@ -470,13 +480,24 @@ function ItemService.Start()
 					end
 				end
 
+				local downedNow = ReviveService.IsDowned(player)
+				if _wasDowned[player] and not downedNow then
+					setColdLevel(player, math.min(_coldLevel[player] or 0, 35))
+				end
+				_wasDowned[player] = downedNow
+
+				local cabinCold = player:GetAttribute("CabinColdActive") == true
 				local inBoiler = ZoneService.GetPlayerZone(player) == "Zone_Wing2_Boiler"
-					or player:GetAttribute("CabinColdActive") == true
+					or cabinCold
 				if inBoiler and now >= (_thermosUntil[player] or 0) then
+					local rawRateMult = player:GetAttribute("CabinColdRateMultiplier")
+					local rateMult = if typeof(rawRateMult) == "number" and rawRateMult > 0
+						then rawRateMult
+						else 1
 					setColdLevel(
 						player,
 						(_coldLevel[player] or 0)
-							+ GameConfig.BOILER_COLD_RATE_PER_SEC * TICK_INTERVAL
+							+ GameConfig.BOILER_COLD_RATE_PER_SEC * rateMult * TICK_INTERVAL
 					)
 				else
 					setColdLevel(
@@ -489,6 +510,38 @@ function ItemService.Start()
 				if (_thermosUntil[player] or 0) > 0 and now >= (_thermosUntil[player] or 0) then
 					_thermosUntil[player] = 0
 					player:SetAttribute("ThermosUntil", 0)
+				end
+
+				-- Урон здоровью и обморожение от сильного мороза в миниигре дома
+				local coldNow = _coldLevel[player] or 0
+				if
+					cabinCold
+					and not downedNow
+					and not ReviveService.IsImmune(player)
+					and now >= (_thermosUntil[player] or 0)
+				then
+					if coldNow >= 99.5 then
+						ReviveService.DownPlayer(player)
+					elseif
+						coldNow >= GameConfig.BOILER_COLD_DAMAGE_THRESHOLD
+						and now - (_lastColdDamageAt[player] or 0)
+							>= GameConfig.BOILER_COLD_DAMAGE_INTERVAL
+					then
+						_lastColdDamageAt[player] = now
+						local char = player.Character
+						local hum = if char ~= nil
+							then char:FindFirstChildOfClass("Humanoid")
+							else nil
+						if hum ~= nil and hum.Health > 0 then
+							local nextHp = hum.Health - GameConfig.BOILER_COLD_DAMAGE_PER_TICK
+							if nextHp <= 1 then
+								hum.Health = 1
+								ReviveService.DownPlayer(player)
+							else
+								hum.Health = nextHp
+							end
+						end
+					end
 				end
 
 				applyPlayerWalkSpeed(player)

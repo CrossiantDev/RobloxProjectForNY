@@ -34,6 +34,7 @@ local _initialized = false
 local _active = false
 local _participants: { Player } = {}
 local _carryingWood: { [Player]: boolean } = {}
+local _carryingDryWood: { [Player]: boolean } = {}
 local _carryProps: { [Player]: BasePart } = {}
 
 local _windows: { WindowState } = {}
@@ -56,6 +57,17 @@ local _nextStrikeAt = 0
 local _breachAt = 0
 local _nextBreachChaseAt = 0
 local _indoorWoodPrompt: ProximityPrompt? = nil
+
+local _radioOnline = true
+local _radioFailuresCount = 0
+local _nextRadioFailureAt = 0
+local _radioPrompt: ProximityPrompt? = nil
+local _radioDialGlow: BasePart? = nil
+local _radioBeaconLight: PointLight? = nil
+local _atticPrompt: ProximityPrompt? = nil
+local _atticCooldownUntil = 0
+local _furnaceOutWarned = false
+local _furnaceRef: Instance? = nil
 
 local function getArena(): Instance?
 	local map = Workspace:FindFirstChild("Map")
@@ -127,6 +139,7 @@ local function broadcastState(extra: { [string]: any }?)
 		end
 	end
 
+	local timerSlow = (not _radioOnline) or (_furnaceHeat <= 0)
 	local payload: { [string]: any } = {
 		Active = _active,
 		RemainingSeconds = math.max(0, math.ceil(_remainingSeconds)),
@@ -135,6 +148,9 @@ local function broadcastState(extra: { [string]: any }?)
 		IndoorWoodLeft = _indoorWoodLeft,
 		Breached = _breached,
 		TargetWindow = _targetWindowIndex,
+		RadioOnline = _radioOnline,
+		TimerSlowed = timerSlow,
+		FurnaceOut = _furnaceHeat <= 0,
 		Windows = winSummary,
 	}
 	if extra ~= nil then
@@ -147,13 +163,82 @@ local function broadcastState(extra: { [string]: any }?)
 		if player.Parent ~= nil then
 			local perPlayer = table.clone(payload)
 			perPlayer.CarryingWood = _carryingWood[player] == true
+			perPlayer.CarryingDryWood = _carryingDryWood[player] == true
 			evt:FireClient(player, perPlayer)
 		end
 	end
 end
 
-local function setCarryingWood(player: Player, carrying: boolean)
+local function updateFurnaceVisuals(furnace: Instance?, heat: number)
+	if furnace == nil then
+		return
+	end
+	local stateMode = if heat <= 0
+		then "Out"
+		elseif heat <= CABIN_CFG.ColdHeatThreshold then "Low"
+		else "Warm"
+
+	for _, desc in ipairs(furnace:GetDescendants()) do
+		if desc:IsA("BasePart") and desc.Name == "FireboxEmbers" then
+			if stateMode == "Out" then
+				desc.Color = Color3.fromRGB(48, 44, 48)
+				desc.Material = Enum.Material.Slate
+			elseif stateMode == "Low" then
+				desc.Color = Color3.fromRGB(175, 52, 18)
+				desc.Material = Enum.Material.Neon
+			else
+				desc.Color = Color3.fromRGB(255, 118, 35)
+				desc.Material = Enum.Material.Neon
+			end
+		elseif desc:IsA("PointLight") then
+			if stateMode == "Out" then
+				desc.Brightness = 0.15
+				desc.Range = 18
+				desc.Color = Color3.fromRGB(130, 75, 50)
+			elseif stateMode == "Low" then
+				desc.Brightness = 0.75
+				desc.Range = 30
+				desc.Color = Color3.fromRGB(235, 105, 40)
+			else
+				desc.Brightness = 2.3
+				desc.Range = 46
+				desc.Color = Color3.fromRGB(255, 145, 65)
+			end
+		end
+	end
+end
+
+local function updateRadioVisuals(online: boolean)
+	local glow = _radioDialGlow
+	if glow ~= nil then
+		if online then
+			glow.Color = Color3.fromRGB(90, 210, 125)
+		else
+			local blink = math.floor(os.clock() * 2.5) % 2 == 0
+			glow.Color = if blink then Color3.fromRGB(245, 55, 45) else Color3.fromRGB(240, 175, 45)
+		end
+	end
+	local light = _radioBeaconLight
+	if light ~= nil then
+		if online then
+			light.Color = Color3.fromRGB(115, 220, 145)
+			light.Brightness = 0.8
+			light.Range = 14
+		else
+			local blink = math.floor(os.clock() * 2.5) % 2 == 0
+			light.Color = Color3.fromRGB(255, 60, 45)
+			light.Brightness = if blink then 2.4 else 0.7
+			light.Range = 22
+		end
+	end
+	if _radioPrompt ~= nil then
+		_radioPrompt.Enabled = not online
+	end
+end
+
+local function setCarryingWood(player: Player, carrying: boolean, isDry: boolean?)
 	_carryingWood[player] = carrying
+	_carryingDryWood[player] = carrying and (isDry == true)
 	player:SetAttribute("CarryingWood", carrying)
 
 	local existingProp = _carryProps[player]
@@ -172,7 +257,9 @@ local function setCarryingWood(player: Player, carrying: boolean)
 			log.Name = "CarriedWoodLog_" .. tostring(player.UserId)
 			log.Shape = Enum.PartType.Cylinder
 			log.Size = Vector3.new(2.2, 0.75, 0.75)
-			log.Color = Color3.fromRGB(124, 82, 48)
+			log.Color = if isDry == true
+				then Color3.fromRGB(172, 118, 62)
+				else Color3.fromRGB(124, 82, 48)
 			log.Material = Enum.Material.Wood
 			log.CanCollide = false
 			log.Massless = true
@@ -496,6 +583,7 @@ local function finishRound(success: boolean, reason: string)
 		if player.Parent ~= nil then
 			setCarryingWood(player, false)
 			player:SetAttribute("CabinColdActive", false)
+			player:SetAttribute("CabinColdRateMultiplier", 1)
 			if success then
 				EconomyService.AddTokens(player, CABIN_CFG.RewardTokens)
 			else
@@ -507,6 +595,9 @@ local function finishRound(success: boolean, reason: string)
 			end
 		end
 	end
+
+	updateFurnaceVisuals(_furnaceRef, 100)
+	updateRadioVisuals(true)
 
 	local finalMsg = if success
 		then string.format("%s (+%d тал.)", reason, CABIN_CFG.RewardTokens)
@@ -520,9 +611,15 @@ local function finishRound(success: boolean, reason: string)
 
 	table.clear(_participants)
 	table.clear(_carryingWood)
+	table.clear(_carryingDryWood)
 	table.clear(_carryProps)
 	table.clear(_windows)
 	_indoorWoodPrompt = nil
+	_radioPrompt = nil
+	_radioDialGlow = nil
+	_radioBeaconLight = nil
+	_atticPrompt = nil
+	_furnaceRef = nil
 
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
@@ -654,7 +751,17 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	_breachAt = 0
 	_nextStrikeAt = os.clock() + 5.0
 	_nextBreachChaseAt = 0
+	_radioOnline = true
+	_radioFailuresCount = 0
+	_nextRadioFailureAt = CABIN_CFG.RadioFirstFailureElapsed
+	_radioPrompt = nil
+	_radioDialGlow = nil
+	_radioBeaconLight = nil
+	_atticPrompt = nil
+	_atticCooldownUntil = 0
+	_furnaceOutWarned = false
 	table.clear(_carryingWood)
+	table.clear(_carryingDryWood)
 	table.clear(_carryProps)
 	table.clear(_windows)
 
@@ -753,6 +860,8 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	-- Подключаем печь, домашнюю поленницу и уличные источники дров
 	local interactables = arena:FindFirstChild("Interactables") :: Instance
 	local furnace = interactables:FindFirstChild("Furnace")
+	_furnaceRef = furnace
+	updateFurnaceVisuals(furnace, _furnaceHeat)
 	if furnace ~= nil then
 		local fTarget: Instance = if furnace:IsA("Model")
 			then (furnace.PrimaryPart or furnace:FindFirstChildWhichIsA("BasePart") or furnace)
@@ -777,14 +886,114 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			then
 				return
 			end
+			local isDry = _carryingDryWood[player] == true
+			local heatGain = if isDry then CABIN_CFG.DryWoodHeatGain else CABIN_CFG.WoodHeatGain
 			setCarryingWood(player, false)
-			_furnaceHeat = math.min(100, _furnaceHeat + CABIN_CFG.WoodHeatGain)
+			_furnaceHeat = math.min(100, _furnaceHeat + heatGain)
+			if _furnaceHeat > 0 then
+				_furnaceOutWarned = false
+			end
+			updateFurnaceVisuals(_furnaceRef, _furnaceHeat)
 			_actionsDone += 1
 			broadcastState({
 				Notice = string.format(
-					"%s подкинул дров! Тепло: %d%%",
+					"%s подкинул %s! Тепло: %d%%",
 					player.DisplayName,
+					if isDry then "сухие дрова с чердака" else "дров",
 					math.floor(_furnaceHeat + 0.5)
+				),
+			})
+		end)
+	end
+
+	-- Подключаем 2-й этаж: Радиокомната (аварийная рация) и Чердак (сухие дрова)
+	local radioArchive = arena:FindFirstChild("F2_RadioArchive", true)
+	if radioArchive ~= nil then
+		local radioConsole = radioArchive:FindFirstChild("RadioConsole", true)
+		local dialGlow = radioArchive:FindFirstChild("RadioDialGlow", true)
+		if dialGlow ~= nil and dialGlow:IsA("BasePart") then
+			_radioDialGlow = dialGlow
+			local bLight = Instance.new("PointLight")
+			bLight.Name = "CabinRadioBeaconLight"
+			bLight.Shadows = false
+			bLight.Parent = dialGlow
+			_roundTrove:Add(bLight)
+			_radioBeaconLight = bLight
+		end
+		if radioConsole ~= nil then
+			local rPrompt = Instance.new("ProximityPrompt")
+			rPrompt.Name = "CabinRadioPrompt"
+			rPrompt.ActionText = "Настроить рацию"
+			rPrompt.ObjectText = "Рация (2 этаж)"
+			rPrompt.HoldDuration = CABIN_CFG.RadioFixHoldSeconds
+			rPrompt.MaxActivationDistance = 10
+			rPrompt.ClickablePrompt = true
+			rPrompt.RequiresLineOfSight = false
+			rPrompt.Enabled = false
+			rPrompt.Parent = radioConsole
+			_roundTrove:Add(rPrompt)
+			_radioPrompt = rPrompt
+
+			_roundTrove:Connect(rPrompt.Triggered, function(player: Player)
+				if
+					not _active
+					or _radioOnline
+					or not isParticipant(player)
+					or ReviveService.IsDowned(player)
+				then
+					return
+				end
+				_radioOnline = true
+				_actionsDone += 2
+				_nextRadioFailureAt = _elapsedSeconds + CABIN_CFG.RadioNextFailureDelay
+				updateRadioVisuals(true)
+				broadcastState({
+					Notice = string.format(
+						"%s восстановил связь на 2-м этаже!",
+						player.DisplayName
+					),
+				})
+			end)
+		end
+		updateRadioVisuals(true)
+	end
+
+	local atticRoom = arena:FindFirstChild("F2_AtticRoom", true)
+	local storageTrunk = if atticRoom ~= nil
+		then atticRoom:FindFirstChild("StorageTrunk", true)
+		else nil
+	if storageTrunk ~= nil then
+		local aPrompt = Instance.new("ProximityPrompt")
+		aPrompt.Name = "CabinAtticWoodPrompt"
+		aPrompt.ActionText = "Взять сухое полено (+40% тепла)"
+		aPrompt.ObjectText = "Чердак (2 этаж)"
+		aPrompt.HoldDuration = CABIN_CFG.AtticWoodHoldSeconds
+		aPrompt.MaxActivationDistance = 10
+		aPrompt.ClickablePrompt = true
+		aPrompt.RequiresLineOfSight = false
+		aPrompt.Parent = storageTrunk
+		_roundTrove:Add(aPrompt)
+		_atticPrompt = aPrompt
+
+		_roundTrove:Connect(aPrompt.Triggered, function(player: Player)
+			if
+				not _active
+				or not isParticipant(player)
+				or ReviveService.IsDowned(player)
+				or _carryingWood[player] == true
+			then
+				return
+			end
+			if os.clock() < _atticCooldownUntil then
+				return
+			end
+			_atticCooldownUntil = os.clock() + CABIN_CFG.AtticWoodCooldownSeconds
+			aPrompt.Enabled = false
+			setCarryingWood(player, true, true)
+			broadcastState({
+				Notice = string.format(
+					"%s взял сухие дрова с чердака!",
+					player.DisplayName
 				),
 			})
 		end)
@@ -874,6 +1083,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	-- Переносим команду внутрь дома
 	for idx, player in ipairs(playersList) do
 		player:SetAttribute("CabinColdActive", false)
+		player:SetAttribute("CabinColdRateMultiplier", 1)
 		setCarryingWood(player, false)
 		if #spawns > 0 and player.Character ~= nil then
 			local sp = spawns[((idx - 1) % #spawns) + 1]
@@ -934,15 +1144,59 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				break
 			end
 
-			_remainingSeconds -= tickStep
 			_elapsedSeconds += tickStep
 			_furnaceHeat = math.max(0, _furnaceHeat - heatDecayPerPlayer * tickStep)
+			updateFurnaceVisuals(_furnaceRef, _furnaceHeat)
 
+			local furnaceOut = _furnaceHeat <= 0
+			if furnaceOut and not _furnaceOutWarned then
+				_furnaceOutWarned = true
+				broadcastState({
+					Notice = "ПЕЧЬ ПОГАСЛА! Началось обморожение, а рассвет задерживается!",
+				})
+			end
+
+			-- Периодический сбой рации на 2-м этаже: заставляет подниматься и чинить связь
+			if
+				_radioPrompt ~= nil
+				and _radioOnline
+				and _radioFailuresCount < CABIN_CFG.RadioMaxFailuresPerRound
+				and _elapsedSeconds >= _nextRadioFailureAt
+				and _remainingSeconds > 15
+			then
+				_radioOnline = false
+				_radioFailuresCount += 1
+				broadcastState({
+					Notice = "Связь прервалась! Настройте рацию на 2-м этаже (Радиокомната)!",
+				})
+			end
+			if _radioPrompt ~= nil then
+				updateRadioVisuals(_radioOnline)
+			end
+			if
+				_atticPrompt ~= nil
+				and not _atticPrompt.Enabled
+				and os.clock() >= _atticCooldownUntil
+			then
+				_atticPrompt.Enabled = true
+			end
+
+			local timerScale = 1.0
+			if not _radioOnline then
+				timerScale = math.min(timerScale, CABIN_CFG.RadioOfflineTimerScale)
+			end
+			if furnaceOut then
+				timerScale = math.min(timerScale, CABIN_CFG.FurnaceOutTimerScale)
+			end
+			_remainingSeconds -= tickStep * timerScale
+
+			local coldRateMult = if furnaceOut then CABIN_CFG.FurnaceOutColdRateMult else 1
 			for _, player in ipairs(_participants) do
 				if player.Parent ~= nil then
 					local freezing = (not isPlayerInsideCabin(player))
 						or (_furnaceHeat <= CABIN_CFG.ColdHeatThreshold)
 					player:SetAttribute("CabinColdActive", freezing)
+					player:SetAttribute("CabinColdRateMultiplier", coldRateMult)
 				end
 			end
 
@@ -1199,6 +1453,7 @@ function CabinMinigameService.Start()
 			return
 		end
 		_carryingWood[player] = nil
+		_carryingDryWood[player] = nil
 		if _carryProps[player] ~= nil then
 			_carryProps[player]:Destroy()
 			_carryProps[player] = nil
