@@ -48,6 +48,10 @@ local _indoorWoodLeft = 0
 local _actionsDone = 0
 local _breached = false
 local _targetWindowIndex = 0
+local _strikesLeftOnWindow = 0
+local _strikesDoneOnWindow = 0
+local _targetAssignedAt = 0
+local _prevMonsterState = "Patrol"
 local _nextStrikeAt = 0
 local _breachAt = 0
 local _nextBreachChaseAt = 0
@@ -303,23 +307,139 @@ local function buildWindowPlanks(win: WindowState, propsFolder: Folder)
 	refreshWindowBoardVisuals(win)
 end
 
-local function pickTargetWindow(): WindowState?
+local function getNearestPlayerDistance(worldPos: Vector3): number
+	local best = math.huge
+	for _, p in ipairs(_participants) do
+		if p.Parent ~= nil and not ReviveService.IsDowned(p) then
+			local char = p.Character
+			local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+			if root ~= nil and root:IsA("BasePart") then
+				local d = (root.Position - worldPos).Magnitude
+				if d < best then
+					best = d
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function pickSmartTargetWindow(excludeIdx: number?, fromPos: Vector3?): WindowState?
 	local candidates: { WindowState } = {}
+	local activeCount = 0
 	for _, w in ipairs(_windows) do
 		if w.Active then
-			table.insert(candidates, w)
+			activeCount += 1
+			if w.Index ~= excludeIdx then
+				table.insert(candidates, w)
+			end
+		end
+	end
+	if #candidates == 0 then
+		for _, w in ipairs(_windows) do
+			if w.Active then
+				table.insert(candidates, w)
+			end
 		end
 	end
 	if #candidates == 0 then
 		return nil
 	end
-	-- Предпочитаем уже повреждённые, иначе случайное активное
+
+	-- 1. Если есть уже пробитое окно — стремимся именно к ближайшему пролому
+	local bestBreach: WindowState? = nil
+	local bestBreachDist = math.huge
 	for _, w in ipairs(candidates) do
-		if w.BoardsCount > 0 and w.BoardsCount < CABIN_CFG.MaxWindowBoards then
-			return w
+		if w.BoardsCount <= 0 then
+			local d = if fromPos ~= nil then (w.OutsidePoint.Position - fromPos).Magnitude else 0
+			if bestBreach == nil or d < bestBreachDist then
+				bestBreach = w
+				bestBreachDist = d
+			end
 		end
 	end
-	return candidates[math.random(1, #candidates)]
+	if bestBreach ~= nil then
+		return bestBreach
+	end
+
+	-- 2. Иначе оцениваем окна: слабые доски, фланг вдали от защитников, смена стороны
+	local prevWin: WindowState? = if excludeIdx ~= nil
+		then (function(): WindowState?
+			for _, w in ipairs(_windows) do
+				if w.Index == excludeIdx then
+					return w
+				end
+			end
+			return nil
+		end)()
+		else nil
+
+	local bestWin: WindowState = candidates[1]
+	local bestScore = -math.huge
+	for _, w in ipairs(candidates) do
+		local missingBoards = CABIN_CFG.MaxWindowBoards - w.BoardsCount
+		local score = missingBoards * 30
+		local playerDist = getNearestPlayerDistance(w.InsidePoint.Position)
+		if playerDist < 16 then
+			score -= 22
+		elseif playerDist > 38 then
+			score += 16
+		end
+		if prevWin ~= nil and activeCount > 1 then
+			local wallShift = (w.OutsidePoint.Position - prevWin.OutsidePoint.Position).Magnitude
+			if wallShift > 55 then
+				score += 10
+			end
+		end
+		if fromPos ~= nil then
+			local travelDist = (w.OutsidePoint.Position - fromPos).Magnitude
+			score -= math.min(travelDist * 0.12, 16)
+		end
+		score += math.random(0, 14)
+		if score > bestScore then
+			bestScore = score
+			bestWin = w
+		end
+	end
+	return bestWin
+end
+
+local function assignTargetWindow(win: WindowState, announceSwitch: boolean?)
+	_targetWindowIndex = win.Index
+	_strikesDoneOnWindow = 0
+	_strikesLeftOnWindow =
+		math.random(CABIN_CFG.WindowMinStrikesPerVisit, CABIN_CFG.WindowMaxStrikesPerVisit)
+	_targetAssignedAt = os.clock()
+	_breachAt = 0
+	CabinMonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position, win.Frame.Position)
+	if announceSwitch then
+		broadcastState({
+			Notice = "Лесной Хозяин уходит вдоль стены — берегите другие окна!",
+		})
+	end
+end
+
+local function selectActiveWindowSet(quota: number, total: number): { [number]: boolean }
+	local selected: { [number]: boolean } = {}
+	if total == 6 then
+		local presets: { [number]: { number } } = {
+			[1] = { 1 },
+			[2] = { 1, 5 },
+			[3] = { 1, 4, 5 },
+			[4] = { 1, 3, 4, 6 },
+			[5] = { 1, 2, 3, 4, 5 },
+			[6] = { 1, 2, 3, 4, 5, 6 },
+		}
+		local list = presets[math.clamp(quota, 1, 6)] or presets[3]
+		for _, idx in ipairs(list) do
+			selected[idx] = true
+		end
+		return selected
+	end
+	for i = 1, math.min(quota, total) do
+		selected[i] = true
+	end
+	return selected
 end
 
 local function getWindowByIndex(index: number): WindowState?
@@ -527,6 +647,10 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	_actionsDone = 0
 	_breached = false
 	_targetWindowIndex = 0
+	_strikesLeftOnWindow = 0
+	_strikesDoneOnWindow = 0
+	_targetAssignedAt = os.clock()
+	_prevMonsterState = "Patrol"
 	_breachAt = 0
 	_nextStrikeAt = os.clock() + 5.0
 	_nextBreachChaseAt = 0
@@ -543,6 +667,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 
 	local desiredWindows = CABIN_CFG.WindowsByPlayerCount[math.clamp(#playersList, 1, 4)] or 3
 	local activeQuota = math.min(desiredWindows, #rawWindows)
+	local activeSet = selectActiveWindowSet(activeQuota, #rawWindows)
 
 	for idx, winModel in ipairs(rawWindows) do
 		local frame = winModel:FindFirstChild("Frame")
@@ -556,7 +681,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			and inPt ~= nil
 			and inPt:IsA("BasePart")
 		then
-			local isActiveWin = idx <= activeQuota
+			local isActiveWin = activeSet[idx] == true
 			local winState: WindowState = {
 				Index = idx,
 				Active = isActiveWin,
@@ -605,6 +730,18 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							idx
 						),
 					})
+					if
+						not _breached
+						and _targetWindowIndex == idx
+						and winState.BoardsCount >= CABIN_CFG.WindowRepairSwitchThreshold
+						and _strikesDoneOnWindow >= 2
+					then
+						local mPosNow = CabinMonsterService.GetPosition()
+						local alt = pickSmartTargetWindow(idx, mPosNow)
+						if alt ~= nil and alt.Index ~= idx then
+							assignTargetWindow(alt, true)
+						end
+					end
 				end)
 			end
 
@@ -755,22 +892,25 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		return not isPlayerInsideCabin(player)
 	end)
 
-	local firstWin = pickTargetWindow()
+	local firstWin = pickSmartTargetWindow(nil, CabinMonsterService.GetPosition())
 	if firstWin ~= nil then
-		_targetWindowIndex = firstWin.Index
-		CabinMonsterService.SetScriptedMoveGoal(firstWin.OutsidePoint.Position)
+		assignTargetWindow(firstWin, false)
 	end
 
 	_roundTrove:Connect(CabinMonsterService.Stunned, function()
 		if not _active then
 			return
 		end
+		local wasBreached = _breached
 		_breached = false
 		_breachAt = 0
+		CabinMonsterService.SetAllowDoors(false)
 		CabinMonsterService.SetWaypoints(_yardWaypoints)
-		CabinMonsterService.SetScriptedMoveGoal(nil)
+		CabinMonsterService.SetScriptedMoveGoal(nil, nil)
 		broadcastState({
-			Notice = "Петарда оглушила Лесного Хозяина и выгнала его во двор!",
+			Notice = if wasBreached
+				then "Петарда оглушила Лесного Хозяина и выгнала его во двор!"
+				else "Петарда ошеломила Лесного Хозяина!",
 		})
 	end)
 
@@ -829,56 +969,95 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 						end
 					end
 				else
+					-- Если монстр вернулся в Patrol после погони во дворе или стана — перевыбираем окно от текущей позиции
+					if
+						mState == "Patrol"
+						and (_prevMonsterState == "Chase" or _prevMonsterState == "Stunned")
+					then
+						local nextWin = pickSmartTargetWindow(_targetWindowIndex, mPos)
+						if nextWin ~= nil then
+							assignTargetWindow(nextWin, false)
+						end
+					end
+
 					local win = getWindowByIndex(_targetWindowIndex)
 					if win == nil then
-						win = pickTargetWindow()
-						_targetWindowIndex = if win ~= nil then win.Index else 0
+						win = pickSmartTargetWindow(nil, mPos)
+						if win ~= nil then
+							assignTargetWindow(win, false)
+						end
 					end
 
 					if win ~= nil then
+						local distToWindow = if mPos ~= nil
+							then (Vector3.new(mPos.X, 0, mPos.Z) - Vector3.new(
+								win.OutsidePoint.Position.X,
+								0,
+								win.OutsidePoint.Position.Z
+							)).Magnitude
+							else math.huge
+
 						if win.BoardsCount <= 0 then
-							-- Досок не осталось: готовимся к прорыву внутрь
-							if _breachAt == 0 then
-								_breachAt = now + CABIN_CFG.BreachDelaySeconds
-								CabinMonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position)
-								broadcastState({
-									Notice = string.format(
-										"Окно №%d без досок! Лесной Хозяин лезет внутрь!",
-										win.Index
-									),
-								})
-							elseif now >= _breachAt then
-								_breachAt = 0
-								_breached = true
-								CabinMonsterService.SetScriptedMoveGoal(nil)
-								CabinMonsterService.SetWaypoints(_indoorWaypoints)
-								CabinMonsterService.TeleportTo(
-									win.InsidePoint.CFrame + Vector3.new(0, 3.5, 0)
-								)
-								local prey = getNearestAliveParticipant(win.InsidePoint.Position)
-								if prey ~= nil then
-									CabinMonsterService.ForceChase(prey)
+							-- Досок не осталось: идём именно к пробитому окну и потом прорываемся внутрь
+							CabinMonsterService.SetScriptedMoveGoal(
+								win.OutsidePoint.Position,
+								win.Frame.Position
+							)
+							if distToWindow <= 8.0 and mState == "Patrol" then
+								if _breachAt == 0 then
+									_breachAt = now + CABIN_CFG.BreachDelaySeconds
+									broadcastState({
+										Notice = string.format(
+											"Окно №%d без досок! Лесной Хозяин лезет внутрь!",
+											win.Index
+										),
+									})
+								elseif now >= _breachAt then
+									_breachAt = 0
+									_breached = true
+									CabinMonsterService.PlayWindowStrike(win.Frame.Position)
+									CabinMonsterService.SetAllowDoors(true)
+									CabinMonsterService.SetTeleportYardOnUnstun(true)
+									CabinMonsterService.SetScriptedMoveGoal(nil, nil)
+									CabinMonsterService.SetWaypoints(_indoorWaypoints)
+									CabinMonsterService.TeleportTo(
+										win.InsidePoint.CFrame + Vector3.new(0, 3.5, 0)
+									)
+									local prey =
+										getNearestAliveParticipant(win.InsidePoint.Position)
+									if prey ~= nil then
+										CabinMonsterService.ForceChase(prey)
+									end
+									broadcastState({
+										Notice = string.format(
+											"ПРОРЫВ через Окно №%d! Используй петарду!",
+											win.Index
+										),
+									})
 								end
-								broadcastState({
-									Notice = string.format(
-										"ПРОРЫВ через Окно №%d! Используй петарду!",
-										win.Index
-									),
-								})
+							else
+								_breachAt = 0
 							end
 						else
 							_breachAt = 0
-							CabinMonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position)
+							CabinMonsterService.SetScriptedMoveGoal(
+								win.OutsidePoint.Position,
+								win.Frame.Position
+							)
 							if
 								mState == "Patrol"
-								and mPos ~= nil
-								and (Vector3.new(mPos.X, 0, mPos.Z) - Vector3.new(
-										win.OutsidePoint.Position.X,
-										0,
-										win.OutsidePoint.Position.Z
-									)).Magnitude
-									<= 6.0
+								and distToWindow > 8.0
+								and _strikesDoneOnWindow == 0
+								and (now - _targetAssignedAt)
+									>= CABIN_CFG.WindowApproachTimeoutSeconds
 							then
+								local fallbackWin = pickSmartTargetWindow(win.Index, mPos)
+								if fallbackWin ~= nil and fallbackWin.Index ~= win.Index then
+									assignTargetWindow(fallbackWin, false)
+								else
+									_targetAssignedAt = now
+								end
+							elseif mState == "Patrol" and distToWindow <= 6.5 then
 								if now >= _nextStrikeAt then
 									local interval = if _remainingSeconds
 												<= CABIN_CFG.PanicRemainingSeconds
@@ -890,6 +1069,8 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 									CabinMonsterService.PlayWindowStrike(win.Frame.Position)
 									local brokenBoard = win.BoardParts[win.BoardsCount]
 									win.BoardsCount = math.max(0, win.BoardsCount - 1)
+									_strikesDoneOnWindow += 1
+									_strikesLeftOnWindow -= 1
 									if brokenBoard ~= nil then
 										local outDir = (
 											win.OutsidePoint.Position - win.Frame.Position
@@ -911,6 +1092,23 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 												win.Index
 											),
 										})
+									elseif
+										win.BoardsCount >= CABIN_CFG.WindowRelocateHoldBoards
+										and _strikesLeftOnWindow <= 0
+									then
+										local alt = pickSmartTargetWindow(win.Index, mPos)
+										if alt ~= nil and alt.Index ~= win.Index then
+											assignTargetWindow(alt, true)
+										else
+											broadcastState({
+												Notice = string.format(
+													"Лесной Хозяин бьёт в Окно №%d (%d/%d досок)",
+													win.Index,
+													win.BoardsCount,
+													CABIN_CFG.MaxWindowBoards
+												),
+											})
+										end
 									else
 										broadcastState({
 											Notice = string.format(
@@ -928,6 +1126,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				end
 			end
 
+			_prevMonsterState = mState
 			broadcastState(nil)
 		end
 	end))

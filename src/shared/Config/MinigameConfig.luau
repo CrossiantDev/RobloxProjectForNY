@@ -99,10 +99,16 @@ MinigameConfig.Cabin = {
 	FurnaceFeedHoldSeconds = 0.4,
 	-- Запас дров внутри дома в начале раунда
 	BaseIndoorWood = 4,
+	-- Ротация окон и тактика ИИ
+	WindowMinStrikesPerVisit = 2,
+	WindowMaxStrikesPerVisit = 3,
+	WindowRelocateHoldBoards = 3,
+	WindowRepairSwitchThreshold = 5,
+	WindowApproachTimeoutSeconds = 28,
 	WindowsByPlayerCount = {
-		[1] = 2,
-		[2] = 3,
-		[3] = 4,
+		[1] = 3,
+		[2] = 4,
+		[3] = 5,
 		[4] = 6,
 	},
 	RewardTokens = 65,

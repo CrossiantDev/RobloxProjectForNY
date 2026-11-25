@@ -28,6 +28,7 @@ local RIG_CANDIDATES = { "CabinMonster", "FrostStalker", "StationWatcher" }
 
 -- Локальные скорости CabinMonster (не затрагивают StationWatcher из MonsterService)
 local CABIN_PATROL_SPEED = 8.0
+local CABIN_APPROACH_SPEED = 9.5
 local CABIN_CHASE_SPEED = 13.5
 local CABIN_ATTACK_COOLDOWN = 2.8
 local CABIN_STUN_DURATION = 8.0
@@ -45,10 +46,14 @@ local _monsterRoot: BasePart? = nil
 local _waypoints: { BasePart } = {}
 local _targetFilter: ((Player) -> boolean)? = nil
 local _moveGoal: Vector3? = nil
+local _moveLookTarget: Vector3? = nil
+local _allowDoors = false
+local _teleportYardOnUnstun = false
 local _chaseTarget: Player? = nil
 local _lastKnownTargetPos: Vector3? = nil
 local _lastSeenTime = 0
 local _stunUntil = 0
+local _holdMoveUntil = 0
 local _lastAttackTime = 0
 local _tracks: { [string]: AnimationTrack } = {}
 local _activeLocomotion: string? = nil
@@ -506,6 +511,22 @@ local function performFinisher(target: Player)
 	end
 end
 
+local function isPointDeepInsideCabin(pos: Vector3): boolean
+	return pos.X > -23.0 and pos.X < 103.0 and pos.Z > 862.0 and pos.Z < 978.0
+end
+
+local function isOutdoorPathValid(points: { Vector3 }): boolean
+	if _allowDoors then
+		return true
+	end
+	for _, pt in ipairs(points) do
+		if isPointDeepInsideCabin(pt) then
+			return false
+		end
+	end
+	return true
+end
+
 local function tryComputePath(path: Path, startPos: Vector3, goalPos: Vector3): { Vector3 }?
 	local ok = pcall(function()
 		path:ComputeAsync(startPos, goalPos)
@@ -516,7 +537,7 @@ local function tryComputePath(path: Path, startPos: Vector3, goalPos: Vector3): 
 		for idx = 2, #rawWps do
 			table.insert(points, rawWps[idx].Position)
 		end
-		if #points > 0 then
+		if #points > 0 and isOutdoorPathValid(points) then
 			return points
 		end
 	end
@@ -529,11 +550,33 @@ local function computeResilientWaypoints(startPos: Vector3, destination: Vector3
 		AgentHeight = 9.5,
 		AgentCanJump = false,
 		WaypointSpacing = 6,
+		Costs = if _allowDoors then nil else { CabinDoor = math.huge },
 	})
 
 	local directPts = tryComputePath(path, startPos, destination)
 	if directPts ~= nil then
 		return directPts
+	end
+
+	-- Если снаружи прямой путь заблокирован дверью/домом, идём через ближайший уличный вейпоинт к цели или вокруг угла
+	if not _allowDoors and #_waypoints > 0 then
+		local candidates: { { wp: BasePart, score: number } } = {}
+		for _, wp in ipairs(_waypoints) do
+			local dStart = distXZ(startPos, wp.Position)
+			local dDest = distXZ(wp.Position, destination)
+			if dStart > 4.0 then
+				table.insert(candidates, { wp = wp, score = dStart * 0.65 + dDest })
+			end
+		end
+		table.sort(candidates, function(a, b)
+			return a.score < b.score
+		end)
+		for i = 1, math.min(4, #candidates) do
+			local pts = tryComputePath(path, startPos, candidates[i].wp.Position)
+			if pts ~= nil then
+				return pts
+			end
+		end
 	end
 
 	-- Игрок мог встать на стол/кровать/вплотную к стене: пробуем точки рядом на полу
@@ -579,7 +622,8 @@ end
 local function moveAlongPath(
 	destination: Vector3,
 	maxStepSeconds: number,
-	breakOnDirectSight: boolean
+	breakOnDirectSight: boolean,
+	expectedGoal: Vector3?
 ): boolean
 	local mRoot = _monsterRoot
 	local hum = _monsterHumanoid
@@ -606,6 +650,7 @@ local function moveAlongPath(
 			or _state == "Stunned"
 			or _combatLock
 			or os.clock() - startTime > maxStepSeconds
+			or (expectedGoal ~= nil and _moveGoal ~= expectedGoal)
 		then
 			return false
 		end
@@ -618,6 +663,7 @@ local function moveAlongPath(
 				or _state == "Stunned"
 				or _combatLock
 				or os.clock() - startTime > maxStepSeconds
+				or (expectedGoal ~= nil and _moveGoal ~= expectedGoal)
 			then
 				return false
 			end
@@ -721,8 +767,17 @@ function CabinMonsterService.SetWaypoints(waypoints: { BasePart })
 	_waypoints = waypoints
 end
 
-function CabinMonsterService.SetScriptedMoveGoal(goalPos: Vector3?)
+function CabinMonsterService.SetAllowDoors(allow: boolean)
+	_allowDoors = allow
+end
+
+function CabinMonsterService.SetTeleportYardOnUnstun(enabled: boolean)
+	_teleportYardOnUnstun = enabled
+end
+
+function CabinMonsterService.SetScriptedMoveGoal(goalPos: Vector3?, lookTargetPos: Vector3?)
 	_moveGoal = goalPos
+	_moveLookTarget = lookTargetPos
 end
 
 function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
@@ -733,6 +788,11 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 		and _state ~= "Stunned"
 		and not _combatLock
 	then
+		_holdMoveUntil = os.clock() + 0.65
+		if _monsterHumanoid ~= nil then
+			_monsterHumanoid.WalkSpeed = 0
+			_monsterHumanoid:MoveTo(_monsterRoot.Position)
+		end
 		local mPos = _monsterRoot.Position
 		local flatTarget = Vector3.new(lookTargetPos.X, mPos.Y, lookTargetPos.Z)
 		if (flatTarget - mPos).Magnitude > 0.2 then
@@ -863,9 +923,13 @@ function CabinMonsterService.Activate(
 	_waypoints = waypoints
 	_targetFilter = targetFilter
 	_moveGoal = nil
+	_moveLookTarget = nil
+	_allowDoors = false
+	_teleportYardOnUnstun = false
 	_chaseTarget = nil
 	_lastKnownTargetPos = nil
 	_stunUntil = 0
+	_holdMoveUntil = 0
 	_lastAttackTime = 0
 
 	clone:SetAttribute("State", _state)
@@ -896,9 +960,12 @@ function CabinMonsterService.Activate(
 			if _state == "Stunned" then
 				if os.clock() >= _stunUntil then
 					stopActionTrack("Stun")
-					local farPos = getFarthestWaypointPos(mRoot.Position)
-					if farPos ~= nil and _monsterModel ~= nil then
-						_monsterModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
+					if _teleportYardOnUnstun then
+						_teleportYardOnUnstun = false
+						local farPos = getFarthestWaypointPos(mRoot.Position)
+						if farPos ~= nil and _monsterModel ~= nil then
+							_monsterModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
+						end
 					end
 					setState("Patrol")
 				end
@@ -1017,18 +1084,29 @@ function CabinMonsterService.Activate(
 					task.wait(0.2)
 				end
 			elseif _moveGoal ~= nil then
-				if
-					distXZ(mRoot.Position, _moveGoal) <= 4.5
-					and math.abs(mRoot.Position.Y - _moveGoal.Y) <= 8.0
+				local goalSnap = _moveGoal
+				if os.clock() < _holdMoveUntil then
+					humLoop.WalkSpeed = 0
+					humLoop:MoveTo(mRoot.Position)
+					if _moveLookTarget ~= nil then
+						facePositionXZ(mRoot, _moveLookTarget)
+					end
+					task.wait(0.15)
+				elseif
+					distXZ(mRoot.Position, goalSnap) <= 4.5
+					and math.abs(mRoot.Position.Y - goalSnap.Y) <= 8.0
 				then
 					humLoop.WalkSpeed = 0
 					humLoop:MoveTo(mRoot.Position)
+					if _moveLookTarget ~= nil then
+						facePositionXZ(mRoot, _moveLookTarget)
+					end
 					setLocomotionTrack("Idle", 1.0)
 					task.wait(0.25)
 				else
-					humLoop.WalkSpeed = CABIN_PATROL_SPEED
-					setLocomotionTrack("Walk", 1.1)
-					moveAlongPath(_moveGoal, 3.5, true)
+					humLoop.WalkSpeed = CABIN_APPROACH_SPEED
+					setLocomotionTrack("Walk", 1.15)
+					moveAlongPath(goalSnap, 5.0, true, goalSnap)
 				end
 			else
 				humLoop.WalkSpeed = CABIN_PATROL_SPEED
@@ -1036,7 +1114,7 @@ function CabinMonsterService.Activate(
 				local targetWp = pickSmartPatrolWaypoint(mRoot.Position, lastVisitedWp)
 				if targetWp ~= nil then
 					lastVisitedWp = targetWp
-					moveAlongPath(targetWp.Position, 9, true)
+					moveAlongPath(targetWp.Position, 9, true, nil)
 				else
 					setLocomotionTrack("Idle", 1.0)
 					task.wait(1)
@@ -1054,6 +1132,9 @@ function CabinMonsterService.Deactivate()
 	_chaseTarget = nil
 	_lastKnownTargetPos = nil
 	_moveGoal = nil
+	_moveLookTarget = nil
+	_allowDoors = false
+	_teleportYardOnUnstun = false
 	_targetFilter = nil
 	_activeLocomotion = nil
 	table.clear(_tracks)
