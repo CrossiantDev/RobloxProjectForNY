@@ -48,11 +48,6 @@ local _stunUntil = 0
 local _lastAttackTime = 0
 local _tracks: { [string]: AnimationTrack } = {}
 local _activeLocomotion: string? = nil
-local _cabinArenaActive = false
-local _cabinWaypoints: { BasePart } = {}
-local _cabinTargetFilter: ((Player) -> boolean)? = nil
-local _cabinMoveGoal: Vector3? = nil
-local _activeRigName = "StationWatcher"
 
 local function broadcastCombat(payload: { [string]: any })
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
@@ -176,9 +171,6 @@ local function playActionTrack(trackName: string, speed: number?): AnimationTrac
 end
 
 local function collectWaypoints(): { BasePart }
-	if _cabinArenaActive then
-		return table.clone(_cabinWaypoints)
-	end
 	local folder = Workspace:FindFirstChild("MonsterWaypoints")
 	if folder == nil then
 		return {}
@@ -229,11 +221,7 @@ local function isPlayerTargetable(player: Player): boolean
 	then
 		return false
 	end
-	if _cabinArenaActive then
-		if _cabinTargetFilter ~= nil and not _cabinTargetFilter(player) then
-			return false
-		end
-	elseif
+	if
 		not _warehouseMode
 		and GameStateService.GetCurrentAct() < 3
 		and ZoneService.IsPlayerInHub(player)
@@ -249,20 +237,14 @@ local function isPlayerTargetable(player: Player): boolean
 	if root == nil or not root:IsA("BasePart") or hum == nil or hum.Health <= 0 then
 		return false
 	end
-	if not _cabinArenaActive and _warehouseMode and root.Position.Z > -280 then
+	if _warehouseMode and root.Position.Z > -280 then
 		return false
 	end
 	return true
 end
 
 local function tryBreachClosedWarehouseGate()
-	if
-		_cabinArenaActive
-		or not _warehouseMode
-		or _breachingGate
-		or _state == "Stunned"
-		or _combatLock
-	then
+	if not _warehouseMode or _breachingGate or _state == "Stunned" or _combatLock then
 		return
 	end
 	local mRoot = _monsterRoot
@@ -777,150 +759,6 @@ function MonsterService.LureTo(position: Vector3): boolean
 	return true
 end
 
-local function spawnMonsterRig(rigName: string): boolean
-	if _activeRigName == rigName and _monsterModel ~= nil and _monsterModel.Parent ~= nil then
-		return true
-	end
-
-	local assets = SafeWait.WaitForChildWarn(ServerStorage, "Assets")
-	local rigFolder = if assets ~= nil then SafeWait.WaitForChildWarn(assets, "MonsterRig") else nil
-	if rigFolder == nil then
-		return false
-	end
-
-	local template = rigFolder:FindFirstChild(rigName)
-	if template == nil or not template:IsA("Model") then
-		template = rigFolder:FindFirstChild("StationWatcher")
-		rigName = "StationWatcher"
-	end
-	if template == nil or not template:IsA("Model") then
-		warn(
-			"[MonsterService] Не найдена модель монстра в ServerStorage.Assets.MonsterRig"
-		)
-		return false
-	end
-
-	for _, prevName in ipairs({ "StationWatcher", "FrostStalker" }) do
-		local existing = Workspace:FindFirstChild(prevName)
-		if existing ~= nil then
-			existing:Destroy()
-		end
-	end
-	if _monsterModel ~= nil then
-		_monsterModel:Destroy()
-		_monsterModel = nil
-	end
-	table.clear(_tracks)
-	_activeLocomotion = nil
-	_activeRigName = rigName
-
-	local clone = template:Clone()
-	clone.Parent = Workspace
-	_trove:Add(clone)
-
-	_monsterModel = clone
-	_monsterHumanoid = clone:FindFirstChildOfClass("Humanoid")
-	_monsterRoot = clone.PrimaryPart
-	clone:SetAttribute("State", _state)
-	if _monsterRoot ~= nil then
-		pcall(function()
-			(_monsterRoot :: BasePart):SetNetworkOwner(nil)
-		end)
-	end
-	if _monsterHumanoid ~= nil then
-		local defaultHip = clone:GetAttribute("DefaultHipHeight")
-		if type(defaultHip) == "number" then
-			_monsterHumanoid.HipHeight = defaultHip
-		end
-		if rigName == "StationWatcher" then
-			loadMonsterAnimations(_monsterHumanoid)
-		end
-	end
-	return true
-end
-
-function MonsterService.SetCabinArena(
-	enabled: boolean,
-	waypoints: { BasePart }?,
-	targetFilter: ((Player) -> boolean)?
-)
-	_cabinArenaActive = enabled
-	_cabinWaypoints = if waypoints ~= nil then waypoints else {}
-	_cabinTargetFilter = targetFilter
-	_cabinMoveGoal = nil
-	_waypoints = collectWaypoints()
-	if enabled then
-		spawnMonsterRig("FrostStalker")
-		MonsterService.ResetToFarWaypoint()
-	else
-		spawnMonsterRig("StationWatcher")
-		MonsterService.ResetToFarWaypoint()
-	end
-end
-
-function MonsterService.SetCabinWaypoints(waypoints: { BasePart })
-	_cabinWaypoints = waypoints
-	if _cabinArenaActive then
-		_waypoints = collectWaypoints()
-	end
-end
-
-function MonsterService.SetScriptedMoveGoal(goalPos: Vector3?)
-	_cabinMoveGoal = goalPos
-end
-
-function MonsterService.PlayWindowStrike(lookTargetPos: Vector3)
-	if _monsterModel ~= nil and _monsterRoot ~= nil and _state ~= "Stunned" and not _combatLock then
-		local mPos = _monsterRoot.Position
-		local flatTarget = Vector3.new(lookTargetPos.X, mPos.Y, lookTargetPos.Z)
-		if (flatTarget - mPos).Magnitude > 0.2 then
-			local lookCf = CFrame.lookAt(mPos, flatTarget)
-			_monsterModel:PivotTo(lookCf)
-			if _tracks["Attack"] == nil then
-				-- Лёгкий процедурный выпад к окну для кастомного рига (FrostStalker)
-				_monsterModel:PivotTo(lookCf * CFrame.Angles(math.rad(-14), 0, 0))
-				task.delay(0.18, function()
-					if _monsterModel ~= nil and _monsterRoot ~= nil and _state ~= "Stunned" then
-						_monsterModel:PivotTo(
-							CFrame.lookAt(
-								_monsterRoot.Position,
-								Vector3.new(
-									lookTargetPos.X,
-									_monsterRoot.Position.Y,
-									lookTargetPos.Z
-								)
-							)
-						)
-					end
-				end)
-			end
-		end
-		playActionTrack("Attack", 1.0)
-	end
-end
-
-function MonsterService.TeleportTo(targetCFrame: CFrame)
-	if _monsterModel ~= nil then
-		_monsterModel:PivotTo(targetCFrame)
-	end
-end
-
-function MonsterService.ForceChase(player: Player)
-	if not isPlayerTargetable(player) then
-		return
-	end
-	local char = player.Character
-	local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-	if tRoot ~= nil and tRoot:IsA("BasePart") then
-		_chaseTarget = player
-		_lastKnownTargetPos = tRoot.Position
-		_lastSeenTime = os.clock()
-		if not _combatLock and _state ~= "Stunned" then
-			setState("Chase")
-		end
-	end
-end
-
 function MonsterService.Investigate(position: Vector3)
 	if _state == "Stunned" or _state == "Chase" or _combatLock then
 		return
@@ -970,8 +808,40 @@ end
 
 function MonsterService.Start()
 	_trove:Add(MonsterService.Stunned)
-	if not spawnMonsterRig("StationWatcher") then
+	local assets = SafeWait.WaitForChildWarn(ServerStorage, "Assets")
+	local rigFolder = if assets ~= nil then SafeWait.WaitForChildWarn(assets, "MonsterRig") else nil
+	local template = if rigFolder ~= nil then rigFolder:FindFirstChild("StationWatcher") else nil
+	if template == nil or not template:IsA("Model") then
+		warn(
+			"[MonsterService] Модель ServerStorage.Assets.MonsterRig.StationWatcher не найдена"
+		)
 		return
+	end
+
+	local existing = Workspace:FindFirstChild("StationWatcher")
+	if existing ~= nil then
+		existing:Destroy()
+	end
+
+	local clone = template:Clone()
+	clone.Parent = Workspace
+	_trove:Add(clone)
+
+	_monsterModel = clone
+	_monsterHumanoid = clone:FindFirstChildOfClass("Humanoid")
+	_monsterRoot = clone.PrimaryPart
+	clone:SetAttribute("State", _state)
+	if _monsterRoot ~= nil then
+		pcall(function()
+			(_monsterRoot :: BasePart):SetNetworkOwner(nil)
+		end)
+	end
+	if _monsterHumanoid ~= nil then
+		local defaultHip = clone:GetAttribute("DefaultHipHeight")
+		if type(defaultHip) == "number" then
+			_monsterHumanoid.HipHeight = defaultHip
+		end
+		loadMonsterAnimations(_monsterHumanoid)
 	end
 
 	_waypoints = collectWaypoints()
@@ -1131,32 +1001,16 @@ function MonsterService.Start()
 				end
 			else
 				tryBreachClosedWarehouseGate()
-				if _cabinArenaActive and _cabinMoveGoal ~= nil then
-					if
-						distXZ(mRoot.Position, _cabinMoveGoal) <= 4.5
-						and math.abs(mRoot.Position.Y - _cabinMoveGoal.Y) <= 8.0
-					then
-						hum.WalkSpeed = 0
-						hum:MoveTo(mRoot.Position)
-						setLocomotionTrack(nil)
-						task.wait(0.25)
-					else
-						hum.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
-						setLocomotionTrack("Walk", 1.15)
-						moveAlongPath(_cabinMoveGoal, 3.5, true)
-					end
+				hum.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
+				setLocomotionTrack("Walk", 1.0)
+				local targetWp = pickSmartPatrolWaypoint(mRoot.Position, lastVisitedWp)
+				if targetWp ~= nil then
+					lastVisitedWp = targetWp
+					local patrolMaxSeconds = if _warehouseMode then 24 else 9
+					moveAlongPath(targetWp.Position, patrolMaxSeconds, true)
 				else
-					hum.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
-					setLocomotionTrack("Walk", 1.0)
-					local targetWp = pickSmartPatrolWaypoint(mRoot.Position, lastVisitedWp)
-					if targetWp ~= nil then
-						lastVisitedWp = targetWp
-						local patrolMaxSeconds = if _warehouseMode then 24 else 9
-						moveAlongPath(targetWp.Position, patrolMaxSeconds, true)
-					else
-						setLocomotionTrack(nil)
-						task.wait(1)
-					end
+					setLocomotionTrack(nil)
+					task.wait(1)
 				end
 			end
 		end

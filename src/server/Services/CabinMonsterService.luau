@@ -1,0 +1,837 @@
+--!strict
+
+local PathfindingService = game:GetService("PathfindingService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+local Workspace = game:GetService("Workspace")
+
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
+local Signal = require(ReplicatedStorage.Packages.Signal)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local RagdollService = require(script.Parent.RagdollService)
+local ReviveService = require(script.Parent.ReviveService)
+
+export type CabinMonsterState = "Patrol" | "Chase" | "Attacking" | "Finisher" | "Stunned"
+
+local CabinMonsterService = {}
+CabinMonsterService.Stunned = Signal.new()
+
+local STUCK_TIME_LIMIT = 2.6
+local RIG_CANDIDATES = { "CabinMonster", "FrostStalker", "StationWatcher" }
+
+local _serviceTrove = Trove.new()
+local _activeTrove: any = nil
+local _initialized = false
+local _active = false
+
+local _state: CabinMonsterState = "Patrol"
+local _combatLock = false
+local _monsterModel: Model? = nil
+local _monsterHumanoid: Humanoid? = nil
+local _monsterRoot: BasePart? = nil
+local _waypoints: { BasePart } = {}
+local _targetFilter: ((Player) -> boolean)? = nil
+local _moveGoal: Vector3? = nil
+local _chaseTarget: Player? = nil
+local _lastKnownTargetPos: Vector3? = nil
+local _lastSeenTime = 0
+local _stunUntil = 0
+local _lastAttackTime = 0
+
+local function broadcastCombat(payload: { [string]: any })
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+	if evt ~= nil then
+		evt:FireAllClients(payload)
+	end
+end
+
+local function setState(nextState: CabinMonsterState)
+	if _state == nextState then
+		return
+	end
+	_state = nextState
+	if _monsterModel ~= nil then
+		_monsterModel:SetAttribute("State", nextState)
+	end
+end
+
+local function distXZ(a: Vector3, b: Vector3): number
+	local dx = a.X - b.X
+	local dz = a.Z - b.Z
+	return math.sqrt(dx * dx + dz * dz)
+end
+
+local function isPlayerTargetable(player: Player): boolean
+	if
+		player:GetAttribute("IsSpectatorHost") == true
+		or player:GetAttribute("IsHiding") == true
+		or ReviveService.IsDowned(player)
+		or ReviveService.IsImmune(player)
+	then
+		return false
+	end
+	if _targetFilter ~= nil and not _targetFilter(player) then
+		return false
+	end
+	local char = player.Character
+	if char == nil then
+		return false
+	end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if root == nil or not root:IsA("BasePart") or hum == nil or hum.Health <= 0 then
+		return false
+	end
+	return true
+end
+
+local function canSeeTarget(origin: Vector3, targetChar: Model, targetPos: Vector3): boolean
+	local direction = targetPos - origin
+	if direction.Magnitude > GameConfig.MONSTER_VISION_RANGE then
+		return false
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local excludes: { Instance } = {}
+	if _monsterModel ~= nil then
+		table.insert(excludes, _monsterModel)
+	end
+	table.insert(excludes, targetChar)
+	params.FilterDescendantsInstances = excludes
+
+	local result = Workspace:Raycast(origin + Vector3.new(0, 2.2, 0), direction, params)
+	return result == nil
+end
+
+local function findNearestVisibleTarget(): Player?
+	local mRoot = _monsterRoot
+	if mRoot == nil then
+		return nil
+	end
+	local bestPlayer: Player? = nil
+	local bestDist = GameConfig.MONSTER_VISION_RANGE
+	for _, player in ipairs(Players:GetPlayers()) do
+		if isPlayerTargetable(player) then
+			local char = player.Character :: Model
+			local pRoot = char:FindFirstChild("HumanoidRootPart") :: BasePart
+			local dist = (pRoot.Position - mRoot.Position).Magnitude
+			if dist < bestDist and canSeeTarget(mRoot.Position, char, pRoot.Position) then
+				bestDist = dist
+				bestPlayer = player
+			end
+		end
+	end
+	return bestPlayer
+end
+
+local function pickSmartPatrolWaypoint(fromPos: Vector3, lastVisited: BasePart?): BasePart?
+	if #_waypoints == 0 then
+		return nil
+	end
+	if #_waypoints == 1 then
+		return _waypoints[1]
+	end
+	local candidates: { BasePart } = {}
+	for _, wp in ipairs(_waypoints) do
+		local d = distXZ(wp.Position, fromPos)
+		local dy = math.abs(wp.Position.Y - fromPos.Y)
+		if wp ~= lastVisited and (d > 14 or dy > 6) then
+			table.insert(candidates, wp)
+		end
+	end
+	if #candidates == 0 then
+		return _waypoints[math.random(1, #_waypoints)]
+	end
+	return candidates[math.random(1, #candidates)]
+end
+
+local function getFarthestWaypointPos(fromPos: Vector3): Vector3?
+	if #_waypoints == 0 then
+		return nil
+	end
+	local best: BasePart = _waypoints[1]
+	local bestDist = 0
+	for _, wp in ipairs(_waypoints) do
+		local d = (wp.Position - fromPos).Magnitude
+		if d > bestDist then
+			bestDist = d
+			best = wp
+		end
+	end
+	return best.Position
+end
+
+local function facePositionXZ(mRoot: BasePart, targetPos: Vector3)
+	local flatTarget = Vector3.new(targetPos.X, mRoot.Position.Y, targetPos.Z)
+	if (flatTarget - mRoot.Position).Magnitude > 0.1 and _monsterModel ~= nil then
+		_monsterModel:PivotTo(CFrame.lookAt(mRoot.Position, flatTarget))
+	end
+end
+
+local function computeHorizontalDir(fromPos: Vector3, toPos: Vector3): Vector3
+	local flat = Vector3.new(toPos.X - fromPos.X, 0, toPos.Z - fromPos.Z)
+	if flat.Magnitude < 0.05 then
+		return Vector3.new(0, 0, -1)
+	end
+	return flat.Unit
+end
+
+local function performRegularAttack(target: Player)
+	local mRoot = _monsterRoot
+	local hum = _monsterHumanoid
+	if mRoot == nil or hum == nil then
+		return
+	end
+	local char = target.Character
+	local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	local tHum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if tRoot == nil or not tRoot:IsA("BasePart") or tHum == nil then
+		return
+	end
+
+	_combatLock = true
+	_lastAttackTime = os.clock()
+	setState("Attacking")
+	hum.WalkSpeed = 0
+	hum:MoveTo(mRoot.Position)
+	facePositionXZ(mRoot, tRoot.Position)
+
+	task.wait(0.2)
+
+	if _active and _state == "Attacking" and isPlayerTargetable(target) then
+		local curChar = target.Character
+		local curRoot = if curChar ~= nil then curChar:FindFirstChild("HumanoidRootPart") else nil
+		local curHum = if curChar ~= nil then curChar:FindFirstChildOfClass("Humanoid") else nil
+		if curRoot ~= nil and curRoot:IsA("BasePart") and curHum ~= nil then
+			local dist = (curRoot.Position - mRoot.Position).Magnitude
+			if dist <= GameConfig.MONSTER_ATTACK_RANGE + 3.2 then
+				local newHealth = math.max(1, curHum.Health - GameConfig.MONSTER_ATTACK_DAMAGE)
+				curHum.Health = newHealth
+
+				local dir = computeHorizontalDir(mRoot.Position, curRoot.Position)
+				local knockbackVel = dir * GameConfig.MONSTER_KNOCKBACK_SPEED
+					+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP, 0)
+
+				RagdollService.ApplyKnockbackRagdoll(
+					target,
+					knockbackVel,
+					GameConfig.MONSTER_RAGDOLL_DURATION,
+					false
+				)
+
+				broadcastCombat({
+					Kind = "Hit",
+					TargetUserId = target.UserId,
+					AttackerPos = mRoot.Position,
+					KnockbackVelocity = knockbackVel,
+					Damage = GameConfig.MONSTER_ATTACK_DAMAGE,
+					RemainingHealth = newHealth,
+					RagdollDuration = GameConfig.MONSTER_RAGDOLL_DURATION,
+				})
+			end
+		end
+	end
+
+	task.wait(0.75)
+
+	_combatLock = false
+	if _state == "Attacking" then
+		if isPlayerTargetable(target) then
+			_chaseTarget = target
+			setState("Chase")
+		else
+			_chaseTarget = nil
+			setState("Patrol")
+		end
+	end
+end
+
+local function performFinisher(target: Player)
+	local mRoot = _monsterRoot
+	local hum = _monsterHumanoid
+	local mModel = _monsterModel
+	if mRoot == nil or hum == nil or mModel == nil then
+		return
+	end
+	local char = target.Character
+	local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	local tHum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if tRoot == nil or not tRoot:IsA("BasePart") or tHum == nil then
+		return
+	end
+
+	_combatLock = true
+	_lastAttackTime = os.clock()
+	setState("Finisher")
+	hum.WalkSpeed = 0
+	hum:MoveTo(mRoot.Position)
+
+	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
+	local monsterPos = mRoot.Position
+	local victimPos = Vector3.new(
+		monsterPos.X + dirToVictim.X * 4.8,
+		tRoot.Position.Y,
+		monsterPos.Z + dirToVictim.Z * 4.8
+	)
+	mModel:PivotTo(CFrame.lookAt(monsterPos, Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)))
+
+	RagdollService.Unragdoll(target)
+	tHum.WalkSpeed = 0
+	tHum.JumpPower = 0
+	tRoot.Anchored = true
+	char:PivotTo(CFrame.lookAt(victimPos, Vector3.new(monsterPos.X, victimPos.Y, monsterPos.Z)))
+
+	broadcastCombat({
+		Kind = "FinisherStart",
+		TargetUserId = target.UserId,
+		MonsterRoot = mRoot,
+		Duration = GameConfig.MONSTER_FINISHER_DURATION,
+		ImpactDelay = GameConfig.MONSTER_FINISHER_IMPACT_DELAY,
+	})
+
+	local impactAt = os.clock() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+	while os.clock() < impactAt do
+		if
+			not _active
+			or _state == "Stunned"
+			or target.Parent == nil
+			or target.Character ~= char
+		then
+			break
+		end
+		task.wait(0.05)
+	end
+
+	if tRoot.Parent ~= nil then
+		tRoot.Anchored = false
+	end
+
+	if _active and _state == "Finisher" and target.Parent ~= nil and target.Character == char then
+		tHum.Health = 1
+		local finisherKnockback = dirToVictim * (GameConfig.MONSTER_KNOCKBACK_SPEED * 1.45)
+			+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP * 1.25, 0)
+
+		RagdollService.ApplyKnockbackRagdoll(target, finisherKnockback, nil, true)
+		ReviveService.DownPlayer(target)
+
+		broadcastCombat({
+			Kind = "FinisherImpact",
+			TargetUserId = target.UserId,
+			AttackerPos = mRoot.Position,
+			KnockbackVelocity = finisherKnockback,
+		})
+
+		local remainingAnim = math.max(
+			0.1,
+			GameConfig.MONSTER_FINISHER_DURATION - GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+		)
+		task.wait(remainingAnim)
+	elseif tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
+		local speedMult = target:GetAttribute("SpeedMultiplier")
+		local mult = if typeof(speedMult) == "number" then speedMult else 1
+		tHum.WalkSpeed = 16 * mult
+		tHum.JumpPower = 50
+	end
+
+	_combatLock = false
+	if _state == "Finisher" then
+		_chaseTarget = nil
+		_lastKnownTargetPos = nil
+		setState("Patrol")
+	end
+end
+
+local function moveAlongPath(
+	destination: Vector3,
+	maxStepSeconds: number,
+	breakOnDirectSight: boolean
+): boolean
+	local mRoot = _monsterRoot
+	local hum = _monsterHumanoid
+	if mRoot == nil or hum == nil then
+		return false
+	end
+
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 2.0,
+		AgentHeight = 9.5,
+		AgentCanJump = false,
+		WaypointSpacing = 6,
+	})
+	local ok = pcall(function()
+		path:ComputeAsync(mRoot.Position, destination)
+	end)
+
+	local points: { Vector3 } = {}
+	if ok and path.Status == Enum.PathStatus.Success then
+		local rawWps = path:GetWaypoints()
+		for idx = 2, #rawWps do
+			table.insert(points, rawWps[idx].Position)
+		end
+	end
+	if #points == 0 then
+		if distXZ(mRoot.Position, destination) > 3.5 then
+			table.insert(points, destination)
+		else
+			return true
+		end
+	end
+
+	local startTime = os.clock()
+	for _, pt in ipairs(points) do
+		if
+			not _active
+			or _state == "Stunned"
+			or _combatLock
+			or os.clock() - startTime > maxStepSeconds
+		then
+			return false
+		end
+		hum:MoveTo(pt)
+		local lastPos = mRoot.Position
+		local lastMoveTime = os.clock()
+		while distXZ(mRoot.Position, pt) > 3.2 or math.abs(mRoot.Position.Y - pt.Y) > 7.5 do
+			if
+				not _active
+				or _state == "Stunned"
+				or _combatLock
+				or os.clock() - startTime > maxStepSeconds
+			then
+				return false
+			end
+			if breakOnDirectSight then
+				if _state ~= "Chase" and findNearestVisibleTarget() ~= nil then
+					return false
+				end
+				if _state == "Chase" and _chaseTarget ~= nil then
+					local char = _chaseTarget.Character
+					local tRoot = if char ~= nil
+						then char:FindFirstChild("HumanoidRootPart")
+						else nil
+					if tRoot ~= nil and tRoot:IsA("BasePart") then
+						local dy = math.abs(tRoot.Position.Y - mRoot.Position.Y)
+						if
+							(
+								distXZ(tRoot.Position, mRoot.Position)
+									<= GameConfig.MONSTER_ATTACK_RANGE
+								and dy <= 7.0
+							)
+							or canSeeTarget(mRoot.Position, char :: Model, tRoot.Position)
+						then
+							return false
+						end
+					end
+				end
+			end
+			task.wait(0.18)
+			if distXZ(mRoot.Position, lastPos) > 0.85 then
+				lastPos = mRoot.Position
+				lastMoveTime = os.clock()
+			elseif os.clock() - lastMoveTime > STUCK_TIME_LIMIT then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- Позволяет загрузить как готовый R6-риг, так и сырую Tripo AI модель (оборачивает в HumanoidRootPart + Humanoid)
+local function prepareRigFromTemplate(template: Model): (Model, Humanoid, BasePart)
+	local clone = template:Clone()
+	local hum = clone:FindFirstChildOfClass("Humanoid")
+	local hrp = clone:FindFirstChild("HumanoidRootPart")
+	if hrp ~= nil and hrp:IsA("BasePart") and hum ~= nil then
+		clone.PrimaryPart = hrp
+		return clone, hum, hrp
+	end
+
+	local _, bboxSize = clone:GetBoundingBox()
+	local rootPart = Instance.new("Part")
+	rootPart.Name = "HumanoidRootPart"
+	rootPart.Size = Vector3.new(2.4, 5.6, 2.4)
+	rootPart.Transparency = 1
+	rootPart.CanCollide = true
+	rootPart.Anchored = false
+	rootPart.Parent = clone
+	clone.PrimaryPart = rootPart
+
+	local centerCf = clone:GetPivot()
+	rootPart.CFrame = centerCf
+
+	for _, desc in ipairs(clone:GetDescendants()) do
+		if desc:IsA("BasePart") and desc ~= rootPart then
+			desc.Anchored = false
+			desc.CanCollide = false
+			desc.Massless = true
+			local wc = Instance.new("WeldConstraint")
+			wc.Part0 = rootPart
+			wc.Part1 = desc
+			wc.Parent = desc
+		end
+	end
+
+	local newHum = hum or Instance.new("Humanoid")
+	newHum.RigType = Enum.HumanoidRigType.R6
+	newHum.HipHeight = math.max(1.5, bboxSize.Y * 0.25)
+	newHum.MaxHealth = 1000
+	newHum.Health = 1000
+	newHum.Parent = clone
+
+	return clone, newHum, rootPart
+end
+
+function CabinMonsterService.IsActive(): boolean
+	return _active
+end
+
+function CabinMonsterService.GetState(): CabinMonsterState
+	return _state
+end
+
+function CabinMonsterService.GetPosition(): Vector3?
+	if _active and _monsterRoot ~= nil then
+		return _monsterRoot.Position
+	end
+	return nil
+end
+
+function CabinMonsterService.SetWaypoints(waypoints: { BasePart })
+	_waypoints = waypoints
+end
+
+function CabinMonsterService.SetScriptedMoveGoal(goalPos: Vector3?)
+	_moveGoal = goalPos
+end
+
+function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
+	if
+		_active
+		and _monsterModel ~= nil
+		and _monsterRoot ~= nil
+		and _state ~= "Stunned"
+		and not _combatLock
+	then
+		local mPos = _monsterRoot.Position
+		local flatTarget = Vector3.new(lookTargetPos.X, mPos.Y, lookTargetPos.Z)
+		if (flatTarget - mPos).Magnitude > 0.2 then
+			local lookCf = CFrame.lookAt(mPos, flatTarget)
+			_monsterModel:PivotTo(lookCf * CFrame.Angles(math.rad(-14), 0, 0))
+			task.delay(0.18, function()
+				if
+					_active
+					and _monsterModel ~= nil
+					and _monsterRoot ~= nil
+					and _state ~= "Stunned"
+				then
+					_monsterModel:PivotTo(
+						CFrame.lookAt(
+							_monsterRoot.Position,
+							Vector3.new(lookTargetPos.X, _monsterRoot.Position.Y, lookTargetPos.Z)
+						)
+					)
+				end
+			end)
+		end
+	end
+end
+
+function CabinMonsterService.TeleportTo(targetCFrame: CFrame)
+	if _active and _monsterModel ~= nil then
+		_monsterModel:PivotTo(targetCFrame)
+	end
+end
+
+function CabinMonsterService.ForceChase(player: Player)
+	if not _active or not isPlayerTargetable(player) then
+		return
+	end
+	local char = player.Character
+	local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	if tRoot ~= nil and tRoot:IsA("BasePart") then
+		_chaseTarget = player
+		_lastKnownTargetPos = tRoot.Position
+		_lastSeenTime = os.clock()
+		if not _combatLock and _state ~= "Stunned" then
+			setState("Chase")
+		end
+	end
+end
+
+function CabinMonsterService.Stun(durationSeconds: number?)
+	if not _active then
+		return
+	end
+	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
+	setState("Stunned")
+	_stunUntil = os.clock() + dur
+	_chaseTarget = nil
+	_lastKnownTargetPos = nil
+	if _monsterHumanoid ~= nil then
+		_monsterHumanoid.WalkSpeed = 0
+	end
+	CabinMonsterService.Stunned:Fire()
+end
+
+function CabinMonsterService.ResetToFarWaypoint()
+	local mModel = _monsterModel
+	if mModel == nil then
+		return
+	end
+	_combatLock = false
+	setState("Patrol")
+	_chaseTarget = nil
+	_lastKnownTargetPos = nil
+	local farPos = getFarthestWaypointPos(Vector3.zero)
+	if farPos ~= nil then
+		mModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
+	end
+end
+
+function CabinMonsterService.Activate(
+	waypoints: { BasePart },
+	targetFilter: ((Player) -> boolean)?
+): boolean
+	CabinMonsterService.Deactivate()
+
+	local assets = SafeWait.WaitForChildWarn(ServerStorage, "Assets")
+	local rigFolder = if assets ~= nil then SafeWait.WaitForChildWarn(assets, "MonsterRig") else nil
+	if rigFolder == nil then
+		return false
+	end
+
+	local template: Model? = nil
+	for _, rigName in ipairs(RIG_CANDIDATES) do
+		local found = rigFolder:FindFirstChild(rigName)
+		if found ~= nil and found:IsA("Model") then
+			template = found
+			break
+		end
+	end
+	if template == nil then
+		warn(
+			"[CabinMonsterService] Нет модели монстра (CabinMonster / FrostStalker) в MonsterRig"
+		)
+		return false
+	end
+
+	local clone, hum, root = prepareRigFromTemplate(template)
+	clone.Name = "CabinMonsterActive"
+	clone.Parent = Workspace
+
+	_activeTrove = Trove.new()
+	_activeTrove:Add(clone)
+
+	_active = true
+	_state = "Patrol"
+	_combatLock = false
+	_monsterModel = clone
+	_monsterHumanoid = hum
+	_monsterRoot = root
+	_waypoints = waypoints
+	_targetFilter = targetFilter
+	_moveGoal = nil
+	_chaseTarget = nil
+	_lastKnownTargetPos = nil
+	_stunUntil = 0
+	_lastAttackTime = 0
+
+	clone:SetAttribute("State", _state)
+	pcall(function()
+		root:SetNetworkOwner(nil)
+	end)
+	local defaultHip = clone:GetAttribute("DefaultHipHeight")
+	if type(defaultHip) == "number" then
+		hum.HipHeight = defaultHip
+	end
+
+	CabinMonsterService.ResetToFarWaypoint()
+
+	-- Perception & Combat loop
+	_activeTrove:Add(task.spawn(function()
+		while _active do
+			task.wait(0.18)
+			if not _active then
+				break
+			end
+			local mRoot = _monsterRoot
+			if mRoot == nil then
+				continue
+			end
+
+			if _state == "Stunned" then
+				if os.clock() >= _stunUntil then
+					local farPos = getFarthestWaypointPos(mRoot.Position)
+					if farPos ~= nil and _monsterModel ~= nil then
+						_monsterModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
+					end
+					setState("Patrol")
+				end
+				continue
+			end
+
+			if _combatLock then
+				continue
+			end
+
+			local seen = findNearestVisibleTarget()
+			if seen ~= nil then
+				_chaseTarget = seen
+				local seenChar = seen.Character
+				local seenRoot = if seenChar ~= nil
+					then seenChar:FindFirstChild("HumanoidRootPart")
+					else nil
+				if seenRoot ~= nil and seenRoot:IsA("BasePart") then
+					_lastKnownTargetPos = seenRoot.Position
+				end
+				_lastSeenTime = os.clock()
+				setState("Chase")
+			elseif _state == "Chase" then
+				local target = _chaseTarget
+				if
+					target == nil
+					or not isPlayerTargetable(target)
+					or os.clock() - _lastSeenTime > GameConfig.MONSTER_MEMORY_SECONDS
+				then
+					_chaseTarget = nil
+					_lastKnownTargetPos = nil
+					setState("Patrol")
+				end
+			end
+
+			if _state == "Chase" and _chaseTarget ~= nil then
+				local target = _chaseTarget
+				local char = target.Character
+				local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+				local tHum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+				if tRoot ~= nil and tRoot:IsA("BasePart") and tHum ~= nil then
+					local dist = (tRoot.Position - mRoot.Position).Magnitude
+					local dy = math.abs(tRoot.Position.Y - mRoot.Position.Y)
+					if
+						dist <= GameConfig.MONSTER_ATTACK_RANGE
+						and dy <= 7.0
+						and os.clock() - _lastAttackTime >= GameConfig.MONSTER_ATTACK_COOLDOWN
+					then
+						if tHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD then
+							task.spawn(performFinisher, target)
+						else
+							task.spawn(performRegularAttack, target)
+						end
+					elseif dist > GameConfig.MONSTER_VISION_RANGE * 1.45 then
+						_chaseTarget = nil
+						_lastKnownTargetPos = nil
+						setState("Patrol")
+					end
+				end
+			end
+		end
+	end))
+
+	-- Movement & Window Siege loop
+	_activeTrove:Add(task.spawn(function()
+		local lastVisitedWp: BasePart? = nil
+		local lastChasePos = Vector3.zero
+		local chaseStuckSince = os.clock()
+
+		while _active do
+			local humLoop = _monsterHumanoid
+			local mRoot = _monsterRoot
+			if humLoop == nil or mRoot == nil then
+				task.wait(0.3)
+				continue
+			end
+
+			if _state == "Stunned" or _combatLock then
+				humLoop.WalkSpeed = 0
+				task.wait(0.15)
+			elseif _state == "Chase" and _chaseTarget ~= nil then
+				humLoop.WalkSpeed = GameConfig.MONSTER_CHASE_SPEED
+				local target = _chaseTarget
+				local char = if target ~= nil then target.Character else nil
+				local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+				if tRoot ~= nil and tRoot:IsA("BasePart") and char ~= nil then
+					local directSight = canSeeTarget(mRoot.Position, char, tRoot.Position)
+					local stuck = false
+					if (mRoot.Position - lastChasePos).Magnitude > 0.9 then
+						lastChasePos = mRoot.Position
+						chaseStuckSince = os.clock()
+					elseif os.clock() - chaseStuckSince > 0.75 then
+						stuck = true
+						chaseStuckSince = os.clock()
+					end
+
+					if directSight and not stuck then
+						_lastKnownTargetPos = tRoot.Position
+						humLoop:MoveTo(tRoot.Position)
+						task.wait(0.2)
+					else
+						local goal = _lastKnownTargetPos or tRoot.Position
+						moveAlongPath(goal, 2.5, true)
+					end
+				else
+					task.wait(0.2)
+				end
+			elseif _moveGoal ~= nil then
+				if
+					distXZ(mRoot.Position, _moveGoal) <= 4.5
+					and math.abs(mRoot.Position.Y - _moveGoal.Y) <= 8.0
+				then
+					humLoop.WalkSpeed = 0
+					humLoop:MoveTo(mRoot.Position)
+					task.wait(0.25)
+				else
+					humLoop.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
+					moveAlongPath(_moveGoal, 3.5, true)
+				end
+			else
+				humLoop.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
+				local targetWp = pickSmartPatrolWaypoint(mRoot.Position, lastVisitedWp)
+				if targetWp ~= nil then
+					lastVisitedWp = targetWp
+					moveAlongPath(targetWp.Position, 9, true)
+				else
+					task.wait(1)
+				end
+			end
+		end
+	end))
+
+	return true
+end
+
+function CabinMonsterService.Deactivate()
+	_active = false
+	_combatLock = false
+	_chaseTarget = nil
+	_lastKnownTargetPos = nil
+	_moveGoal = nil
+	_targetFilter = nil
+	_monsterModel = nil
+	_monsterHumanoid = nil
+	_monsterRoot = nil
+	if _activeTrove ~= nil then
+		_activeTrove:Clean()
+		_activeTrove = nil
+	end
+end
+
+function CabinMonsterService.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+end
+
+function CabinMonsterService.Start()
+	_serviceTrove:Add(CabinMonsterService.Stunned)
+end
+
+function CabinMonsterService.Destroy()
+	CabinMonsterService.Deactivate()
+	_serviceTrove:Clean()
+end
+
+return CabinMonsterService

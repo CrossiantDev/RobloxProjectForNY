@@ -10,6 +10,7 @@ local EconomyService = require(script.Services.EconomyService)
 local GameStateService = require(script.Services.GameStateService)
 local InventoryService = require(script.Services.InventoryService)
 local ItemService = require(script.Services.ItemService)
+local CabinMonsterService = require(script.Services.CabinMonsterService)
 local MonsterService = require(script.Services.MonsterService)
 local NoiseService = require(script.Services.NoiseService)
 local RagdollService = require(script.Services.RagdollService)
@@ -65,6 +66,7 @@ local services = {
 	RagdollService,
 	ReviveService,
 	MonsterService,
+	CabinMonsterService,
 	WarehouseMinigameService,
 	CabinMinigameService,
 	ItemService,

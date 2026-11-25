@@ -9,7 +9,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local EconomyService = require(script.Parent.EconomyService)
-local MonsterService = require(script.Parent.MonsterService)
+local CabinMonsterService = require(script.Parent.CabinMonsterService)
 local ReviveService = require(script.Parent.ReviveService)
 
 type WindowState = {
@@ -356,8 +356,7 @@ local function finishRound(success: boolean, reason: string)
 	end
 	_active = false
 
-	MonsterService.SetCabinArena(false, nil, nil)
-	MonsterService.SetWarehouseMode(true)
+	CabinMonsterService.Deactivate()
 
 	local timeTokens = math.floor(_elapsedSeconds / CABIN_CFG.LossSecondsPerToken)
 	local actionTokens =
@@ -745,9 +744,8 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		end
 	end
 
-	-- Настраиваем монстра на двор дома
-	MonsterService.SetWarehouseMode(false)
-	MonsterService.SetCabinArena(true, _yardWaypoints, function(player: Player): boolean
+	-- Запускаем отдельный ИИ второго монстра на дворе дома
+	CabinMonsterService.Activate(_yardWaypoints, function(player: Player): boolean
 		if not isParticipant(player) then
 			return false
 		end
@@ -756,22 +754,21 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		end
 		return not isPlayerInsideCabin(player)
 	end)
-	MonsterService.ResetToFarWaypoint()
 
 	local firstWin = pickTargetWindow()
 	if firstWin ~= nil then
 		_targetWindowIndex = firstWin.Index
-		MonsterService.SetScriptedMoveGoal(firstWin.OutsidePoint.Position)
+		CabinMonsterService.SetScriptedMoveGoal(firstWin.OutsidePoint.Position)
 	end
 
-	_roundTrove:Connect(MonsterService.Stunned, function()
+	_roundTrove:Connect(CabinMonsterService.Stunned, function()
 		if not _active then
 			return
 		end
 		_breached = false
 		_breachAt = 0
-		MonsterService.SetCabinWaypoints(_yardWaypoints)
-		MonsterService.SetScriptedMoveGoal(nil)
+		CabinMonsterService.SetWaypoints(_yardWaypoints)
+		CabinMonsterService.SetScriptedMoveGoal(nil)
 		broadcastState({
 			Notice = "Петарда оглушила Лесного Хозяина и выгнала его во двор!",
 		})
@@ -818,8 +815,8 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			end
 
 			local now = os.clock()
-			local mState = MonsterService.GetState()
-			local mPos = MonsterService.GetPosition()
+			local mState = CabinMonsterService.GetState()
+			local mPos = CabinMonsterService.GetPosition()
 
 			if mState ~= "Stunned" then
 				if _breached then
@@ -828,7 +825,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 						_nextBreachChaseAt = now + 2.2
 						local target = getNearestAliveParticipant(mPos)
 						if target ~= nil then
-							MonsterService.ForceChase(target)
+							CabinMonsterService.ForceChase(target)
 						end
 					end
 				else
@@ -843,7 +840,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							-- Досок не осталось: готовимся к прорыву внутрь
 							if _breachAt == 0 then
 								_breachAt = now + CABIN_CFG.BreachDelaySeconds
-								MonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position)
+								CabinMonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position)
 								broadcastState({
 									Notice = string.format(
 										"Окно №%d без досок! Лесной Хозяин лезет внутрь!",
@@ -853,14 +850,14 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							elseif now >= _breachAt then
 								_breachAt = 0
 								_breached = true
-								MonsterService.SetScriptedMoveGoal(nil)
-								MonsterService.SetCabinWaypoints(_indoorWaypoints)
-								MonsterService.TeleportTo(
+								CabinMonsterService.SetScriptedMoveGoal(nil)
+								CabinMonsterService.SetWaypoints(_indoorWaypoints)
+								CabinMonsterService.TeleportTo(
 									win.InsidePoint.CFrame + Vector3.new(0, 3.5, 0)
 								)
 								local prey = getNearestAliveParticipant(win.InsidePoint.Position)
 								if prey ~= nil then
-									MonsterService.ForceChase(prey)
+									CabinMonsterService.ForceChase(prey)
 								end
 								broadcastState({
 									Notice = string.format(
@@ -871,7 +868,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							end
 						else
 							_breachAt = 0
-							MonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position)
+							CabinMonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position)
 							if
 								mState == "Patrol"
 								and mPos ~= nil
@@ -890,7 +887,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 										else CABIN_CFG.BaseMonsterStrikeInterval
 									_nextStrikeAt = now + interval
 
-									MonsterService.PlayWindowStrike(win.Frame.Position)
+									CabinMonsterService.PlayWindowStrike(win.Frame.Position)
 									local brokenBoard = win.BoardParts[win.BoardsCount]
 									win.BoardsCount = math.max(0, win.BoardsCount - 1)
 									if brokenBoard ~= nil then

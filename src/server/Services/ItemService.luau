@@ -11,6 +11,7 @@ local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local CabinMonsterService = require(script.Parent.CabinMonsterService)
 local InventoryService = require(script.Parent.InventoryService)
 local MonsterService = require(script.Parent.MonsterService)
 local ReviveService = require(script.Parent.ReviveService)
@@ -216,6 +217,21 @@ local function spawnFirecrackerProp(originPos: Vector3, targetPos: Vector3, fuse
 	end)
 end
 
+local function getActiveMonsterPosition(): Vector3?
+	if CabinMonsterService.IsActive() then
+		return CabinMonsterService.GetPosition()
+	end
+	return MonsterService.GetPosition()
+end
+
+local function stunActiveMonster(durationSeconds: number)
+	if CabinMonsterService.IsActive() then
+		CabinMonsterService.Stun(durationSeconds)
+	else
+		MonsterService.Stun(durationSeconds)
+	end
+end
+
 local function useFirecracker(player: Player): (boolean, string)
 	if not InventoryService.HasItem(player, "Firecracker") then
 		return false, "Нет петард в инвентаре"
@@ -241,13 +257,13 @@ local function useFirecracker(player: Player): (boolean, string)
 	})
 
 	task.delay(fuse, function()
-		local monsterPos = MonsterService.GetPosition()
+		local monsterPos = getActiveMonsterPosition()
 		local stunned = false
 		if
 			monsterPos ~= nil
 			and (monsterPos - targetPos).Magnitude <= GameConfig.FIRECRACKER_STUN_RANGE
 		then
-			MonsterService.Stun(GameConfig.PETARD_STUN_DURATION)
+			stunActiveMonster(GameConfig.PETARD_STUN_DURATION)
 			stunned = true
 		end
 		broadcastItemEffect({
@@ -258,7 +274,7 @@ local function useFirecracker(player: Player): (boolean, string)
 	end)
 
 	local currentDist = nil
-	local mPos = MonsterService.GetPosition()
+	local mPos = getActiveMonsterPosition()
 	if mPos ~= nil then
 		currentDist = (mPos - targetPos).Magnitude
 	end
@@ -431,7 +447,7 @@ function ItemService.Start()
 		while true do
 			task.wait(TICK_INTERVAL)
 			local now = os.clock()
-			local monsterPos = MonsterService.GetPosition()
+			local monsterPos = getActiveMonsterPosition()
 			radarAcc += TICK_INTERVAL
 			local sendRadar = radarAcc >= RADAR_INTERVAL
 			if sendRadar then
