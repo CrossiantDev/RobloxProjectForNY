@@ -72,21 +72,33 @@ MinigameConfig.Warehouse = {
 }
 
 MinigameConfig.Cabin = {
-	DurationSeconds = 95,
+	-- Общее время раунда
+	DurationSeconds = 120,
+	-- Максимум досок на окно (4 горизонтальных + 2 крест-накрест)
 	MaxWindowBoards = 6,
-	StartingHeat = 75,
-	BaseHeatDecayPerSec = 1.35,
-	ExtraHeatDecayPerPlayer = 0.25,
-	WoodHeatGain = 28,
+	-- Тепло при старте: немного ниже центра, чтобы сразу давило
+	StartingHeat = 60,
+	-- Базовая скорость охлаждения (в секунду)
+	BaseHeatDecayPerSec = 1.0,
+	-- Дополнительный штраф за каждого игрока снаружи
+	ExtraHeatDecayPerPlayer = 0.18,
+	-- Прирост тепла от одного полена
+	WoodHeatGain = 32,
+	-- Порог «холодно» — ниже него игроки мёрзнут
 	ColdHeatThreshold = 15,
-	BaseMonsterStrikeInterval = 2.6,
-	PanicMonsterStrikeInterval = 1.8,
-	PanicRemainingSeconds = 30,
-	BreachDelaySeconds = 1.5,
-	GatherWoodHoldSeconds = 0.9,
-	RepairBoardHoldSeconds = 0.9,
-	FurnaceFeedHoldSeconds = 0.6,
-	BaseIndoorWood = 6,
+	-- Интервал удара монстра по окну (сек): 6 досок × 4 с = 24 с на пролом
+	BaseMonsterStrikeInterval = 4.0,
+	-- В панике (последние PanicRemainingSeconds) удары быстрее
+	PanicMonsterStrikeInterval = 2.4,
+	PanicRemainingSeconds = 35,
+	-- Задержка перед тем как монстр ворвётся через пробитое окно
+	BreachDelaySeconds = 2.2,
+	-- Скорость взаимодействий — чуть быстрее для мобильных пальцев
+	GatherWoodHoldSeconds = 0.65,
+	RepairBoardHoldSeconds = 0.65,
+	FurnaceFeedHoldSeconds = 0.4,
+	-- Запас дров внутри дома в начале раунда
+	BaseIndoorWood = 4,
 	WindowsByPlayerCount = {
 		[1] = 2,
 		[2] = 3,

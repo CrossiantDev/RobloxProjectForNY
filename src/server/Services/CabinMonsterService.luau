@@ -22,9 +22,15 @@ local CabinMonsterService = {}
 CabinMonsterService.Stunned = Signal.new()
 
 local STUCK_TIME_LIMIT = 2.6
-local HEARING_RANGE = 26
+local HEARING_RANGE = 22
 local HEARING_MIN_SPEED = 11.5
 local RIG_CANDIDATES = { "CabinMonster", "FrostStalker", "StationWatcher" }
+
+-- Локальные скорости CabinMonster (не затрагивают StationWatcher из MonsterService)
+local CABIN_PATROL_SPEED = 8.0
+local CABIN_CHASE_SPEED = 13.5
+local CABIN_ATTACK_COOLDOWN = 2.8
+local CABIN_STUN_DURATION = 8.0
 
 local _serviceTrove = Trove.new()
 local _activeTrove: any = nil
@@ -786,7 +792,7 @@ function CabinMonsterService.Stun(durationSeconds: number?)
 	if not _active then
 		return
 	end
-	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
+	local dur = durationSeconds or CABIN_STUN_DURATION
 	setState("Stunned")
 	_stunUntil = os.clock() + dur
 	_chaseTarget = nil
@@ -942,7 +948,7 @@ function CabinMonsterService.Activate(
 					if
 						dist <= GameConfig.MONSTER_ATTACK_RANGE
 						and dy <= 7.0
-						and os.clock() - _lastAttackTime >= GameConfig.MONSTER_ATTACK_COOLDOWN
+						and os.clock() - _lastAttackTime >= CABIN_ATTACK_COOLDOWN
 					then
 						if tHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD then
 							task.spawn(performFinisher, target)
@@ -980,7 +986,7 @@ function CabinMonsterService.Activate(
 				end
 				task.wait(0.15)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
-				humLoop.WalkSpeed = GameConfig.MONSTER_CHASE_SPEED
+				humLoop.WalkSpeed = CABIN_CHASE_SPEED
 				setLocomotionTrack("Run", 1.15)
 				local target = _chaseTarget
 				local char = if target ~= nil then target.Character else nil
@@ -1020,12 +1026,12 @@ function CabinMonsterService.Activate(
 					setLocomotionTrack("Idle", 1.0)
 					task.wait(0.25)
 				else
-					humLoop.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
+					humLoop.WalkSpeed = CABIN_PATROL_SPEED
 					setLocomotionTrack("Walk", 1.1)
 					moveAlongPath(_moveGoal, 3.5, true)
 				end
 			else
-				humLoop.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
+				humLoop.WalkSpeed = CABIN_PATROL_SPEED
 				setLocomotionTrack("Walk", 1.0)
 				local targetWp = pickSmartPatrolWaypoint(mRoot.Position, lastVisitedWp)
 				if targetWp ~= nil then
