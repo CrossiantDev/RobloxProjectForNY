@@ -52,6 +52,7 @@ local _cabinArenaActive = false
 local _cabinWaypoints: { BasePart } = {}
 local _cabinTargetFilter: ((Player) -> boolean)? = nil
 local _cabinMoveGoal: Vector3? = nil
+local _activeRigName = "StationWatcher"
 
 local function broadcastCombat(payload: { [string]: any })
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
@@ -776,6 +777,68 @@ function MonsterService.LureTo(position: Vector3): boolean
 	return true
 end
 
+local function spawnMonsterRig(rigName: string): boolean
+	if _activeRigName == rigName and _monsterModel ~= nil and _monsterModel.Parent ~= nil then
+		return true
+	end
+
+	local assets = SafeWait.WaitForChildWarn(ServerStorage, "Assets")
+	local rigFolder = if assets ~= nil then SafeWait.WaitForChildWarn(assets, "MonsterRig") else nil
+	if rigFolder == nil then
+		return false
+	end
+
+	local template = rigFolder:FindFirstChild(rigName)
+	if template == nil or not template:IsA("Model") then
+		template = rigFolder:FindFirstChild("StationWatcher")
+		rigName = "StationWatcher"
+	end
+	if template == nil or not template:IsA("Model") then
+		warn(
+			"[MonsterService] Не найдена модель монстра в ServerStorage.Assets.MonsterRig"
+		)
+		return false
+	end
+
+	for _, prevName in ipairs({ "StationWatcher", "FrostStalker" }) do
+		local existing = Workspace:FindFirstChild(prevName)
+		if existing ~= nil then
+			existing:Destroy()
+		end
+	end
+	if _monsterModel ~= nil then
+		_monsterModel:Destroy()
+		_monsterModel = nil
+	end
+	table.clear(_tracks)
+	_activeLocomotion = nil
+	_activeRigName = rigName
+
+	local clone = template:Clone()
+	clone.Parent = Workspace
+	_trove:Add(clone)
+
+	_monsterModel = clone
+	_monsterHumanoid = clone:FindFirstChildOfClass("Humanoid")
+	_monsterRoot = clone.PrimaryPart
+	clone:SetAttribute("State", _state)
+	if _monsterRoot ~= nil then
+		pcall(function()
+			(_monsterRoot :: BasePart):SetNetworkOwner(nil)
+		end)
+	end
+	if _monsterHumanoid ~= nil then
+		local defaultHip = clone:GetAttribute("DefaultHipHeight")
+		if type(defaultHip) == "number" then
+			_monsterHumanoid.HipHeight = defaultHip
+		end
+		if rigName == "StationWatcher" then
+			loadMonsterAnimations(_monsterHumanoid)
+		end
+	end
+	return true
+end
+
 function MonsterService.SetCabinArena(
 	enabled: boolean,
 	waypoints: { BasePart }?,
@@ -786,7 +849,11 @@ function MonsterService.SetCabinArena(
 	_cabinTargetFilter = targetFilter
 	_cabinMoveGoal = nil
 	_waypoints = collectWaypoints()
-	if not enabled then
+	if enabled then
+		spawnMonsterRig("FrostStalker")
+		MonsterService.ResetToFarWaypoint()
+	else
+		spawnMonsterRig("StationWatcher")
 		MonsterService.ResetToFarWaypoint()
 	end
 end
@@ -807,7 +874,26 @@ function MonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 		local mPos = _monsterRoot.Position
 		local flatTarget = Vector3.new(lookTargetPos.X, mPos.Y, lookTargetPos.Z)
 		if (flatTarget - mPos).Magnitude > 0.2 then
-			_monsterModel:PivotTo(CFrame.lookAt(mPos, flatTarget))
+			local lookCf = CFrame.lookAt(mPos, flatTarget)
+			_monsterModel:PivotTo(lookCf)
+			if _tracks["Attack"] == nil then
+				-- Лёгкий процедурный выпад к окну для кастомного рига (FrostStalker)
+				_monsterModel:PivotTo(lookCf * CFrame.Angles(math.rad(-14), 0, 0))
+				task.delay(0.18, function()
+					if _monsterModel ~= nil and _monsterRoot ~= nil and _state ~= "Stunned" then
+						_monsterModel:PivotTo(
+							CFrame.lookAt(
+								_monsterRoot.Position,
+								Vector3.new(
+									lookTargetPos.X,
+									_monsterRoot.Position.Y,
+									lookTargetPos.Z
+								)
+							)
+						)
+					end
+				end)
+			end
 		end
 		playActionTrack("Attack", 1.0)
 	end
@@ -884,40 +970,8 @@ end
 
 function MonsterService.Start()
 	_trove:Add(MonsterService.Stunned)
-	local assets = SafeWait.WaitForChildWarn(ServerStorage, "Assets")
-	local rigFolder = if assets ~= nil then SafeWait.WaitForChildWarn(assets, "MonsterRig") else nil
-	local template = if rigFolder ~= nil then rigFolder:FindFirstChild("StationWatcher") else nil
-	if template == nil or not template:IsA("Model") then
-		warn(
-			"[MonsterService] Модель ServerStorage.Assets.MonsterRig.StationWatcher не найдена"
-		)
+	if not spawnMonsterRig("StationWatcher") then
 		return
-	end
-
-	local existing = Workspace:FindFirstChild("StationWatcher")
-	if existing ~= nil then
-		existing:Destroy()
-	end
-
-	local clone = template:Clone()
-	clone.Parent = Workspace
-	_trove:Add(clone)
-
-	_monsterModel = clone
-	_monsterHumanoid = clone:FindFirstChildOfClass("Humanoid")
-	_monsterRoot = clone.PrimaryPart
-	clone:SetAttribute("State", _state)
-	if _monsterRoot ~= nil then
-		pcall(function()
-			(_monsterRoot :: BasePart):SetNetworkOwner(nil)
-		end)
-	end
-	if _monsterHumanoid ~= nil then
-		local defaultHip = clone:GetAttribute("DefaultHipHeight")
-		if type(defaultHip) == "number" then
-			_monsterHumanoid.HipHeight = defaultHip
-		end
-		loadMonsterAnimations(_monsterHumanoid)
 	end
 
 	_waypoints = collectWaypoints()

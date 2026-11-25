@@ -204,6 +204,28 @@ local function refreshIndoorWoodPrompt()
 	end
 end
 
+local function spawnFallingPlank(sourceBoard: BasePart, outDir: Vector3)
+	local propsFolder = ensureActivePropsFolder()
+	local falling = sourceBoard:Clone()
+	falling.Name = "FallingPlankDebris"
+	falling.Transparency = 0
+	falling.CanCollide = true
+	falling.CanQuery = false
+	falling.CanTouch = false
+	falling.Anchored = false
+	falling.CFrame = sourceBoard.CFrame
+	falling.Parent = propsFolder
+	falling.AssemblyLinearVelocity = outDir * 8
+		+ Vector3.new(math.random(-3, 3), 4, math.random(-3, 3))
+	falling.AssemblyAngularVelocity =
+		Vector3.new(math.random(-6, 6), math.random(-6, 6), math.random(-6, 6))
+	task.delay(2.5, function()
+		if falling.Parent ~= nil then
+			falling:Destroy()
+		end
+	end)
+end
+
 local function refreshWindowBoardVisuals(win: WindowState)
 	for idx, board in ipairs(win.BoardParts) do
 		local intact = idx <= win.BoardsCount
@@ -250,20 +272,28 @@ local function buildWindowPlanks(win: WindowState, propsFolder: Folder)
 		return
 	end
 
-	local offsets = { -1.4, 0, 1.4 }
-	for i, yOffset in ipairs(offsets) do
+	-- 4 горизонтальные доски внутри проёма + 2 диагональные крест-накрест спереди (отваливаются сверху/спереди назад)
+	local plankSpecs = {
+		{ x = 0, y = -2.15, z = 0.05, len = spanWidth + 0.35, h = 1.05, rotDeg = -1.5 },
+		{ x = 0, y = -0.72, z = -0.05, len = spanWidth + 0.4, h = 1.05, rotDeg = 2.0 },
+		{ x = 0, y = 0.72, z = 0.05, len = spanWidth + 0.35, h = 1.05, rotDeg = -2.0 },
+		{ x = 0, y = 2.15, z = -0.05, len = spanWidth + 0.4, h = 1.05, rotDeg = 1.5 },
+		{ x = 0, y = 0, z = -0.35, len = spanWidth * 1.28, h = 1.1, rotDeg = 40 },
+		{ x = 0, y = 0, z = -0.62, len = spanWidth * 1.28, h = 1.1, rotDeg = -40 },
+	}
+	for i, spec in ipairs(plankSpecs) do
 		local board = Instance.new("Part")
 		board.Name = string.format("CabinBoard_%d_%d", win.Index, i)
 		board.Anchored = true
 		board.CanCollide = true
 		board.Material = Enum.Material.WoodPlanks
 		board.Color = if i % 2 == 0
-			then Color3.fromRGB(132, 92, 54)
-			else Color3.fromRGB(116, 78, 44)
-		board.Size = Vector3.new(spanWidth, 0.85, 0.45)
+			then Color3.fromRGB(138, 92, 52)
+			else Color3.fromRGB(118, 76, 42)
+		board.Size = Vector3.new(spec.len, spec.h, 0.42)
 		board.CFrame = baseCf
-			* CFrame.new(0, yOffset, 0)
-			* CFrame.Angles(0, 0, math.rad((i - 2) * 3.5))
+			* CFrame.new(spec.x, spec.y, spec.z)
+			* CFrame.Angles(0, 0, math.rad(spec.rotDeg))
 		board.Parent = propsFolder
 		table.insert(win.BoardParts, board)
 		if _roundTrove ~= nil then
@@ -743,7 +773,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		MonsterService.SetCabinWaypoints(_yardWaypoints)
 		MonsterService.SetScriptedMoveGoal(nil)
 		broadcastState({
-			Notice = "Петарда оглушила Дежурного и выгнала его во двор!",
+			Notice = "Петарда оглушила Лесного Хозяина и выгнала его во двор!",
 		})
 	end)
 
@@ -816,7 +846,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 								MonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position)
 								broadcastState({
 									Notice = string.format(
-										"Окно №%d без досок! Дежурный лезет внутрь!",
+										"Окно №%d без досок! Лесной Хозяин лезет внутрь!",
 										win.Index
 									),
 								})
@@ -861,7 +891,20 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 									_nextStrikeAt = now + interval
 
 									MonsterService.PlayWindowStrike(win.Frame.Position)
+									local brokenBoard = win.BoardParts[win.BoardsCount]
 									win.BoardsCount = math.max(0, win.BoardsCount - 1)
+									if brokenBoard ~= nil then
+										local outDir = (
+											win.OutsidePoint.Position - win.Frame.Position
+										)
+										outDir = Vector3.new(outDir.X, 0, outDir.Z)
+										if outDir.Magnitude > 0.05 then
+											outDir = outDir.Unit
+										else
+											outDir = Vector3.new(0, 0, 1)
+										end
+										spawnFallingPlank(brokenBoard, outDir)
+									end
 									refreshWindowBoardVisuals(win)
 
 									if win.BoardsCount == 0 then
@@ -874,7 +917,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 									else
 										broadcastState({
 											Notice = string.format(
-												"Дежурный бьёт в Окно №%d (%d/%d досок)",
+												"Лесной Хозяин бьёт в Окно №%d (%d/%d досок)",
 												win.Index,
 												win.BoardsCount,
 												CABIN_CFG.MaxWindowBoards
