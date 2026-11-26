@@ -32,7 +32,6 @@ local _heatTrackDefaultColor: Color3? = nil
 local _heatFill: Frame? = nil
 local _heatLabel: TextLabel? = nil
 local _woodLabel: TextLabel? = nil
-local _radioLabel: TextLabel? = nil
 local _windowsRow: Frame? = nil
 local _windowBadges: { TextLabel } = {}
 local _noticeLabel: TextLabel? = nil
@@ -101,7 +100,7 @@ local function buildGui(playerGui: PlayerGui)
 	panel.Name = "DefensePanel"
 	panel.Visible = false
 	panel.Position = UDim2.fromScale(0.015, 0.21)
-	panel.Size = UDim2.fromScale(0.24, 0.29)
+	panel.Size = UDim2.fromScale(0.24, 0.25)
 	panel.BackgroundColor3 = PALETTE.Paper
 	panel.BorderSizePixel = 0
 	panel.Parent = gui
@@ -111,8 +110,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local header = Instance.new("TextLabel")
 	header.Name = "TimerLabel"
-	header.Position = UDim2.fromScale(0.04, 0.04)
-	header.Size = UDim2.fromScale(0.92, 0.18)
+	header.Position = UDim2.fromScale(0.04, 0.05)
+	header.Size = UDim2.fromScale(0.92, 0.22)
 	header.BackgroundColor3 = PALETTE.DarkWood
 	header.Font = Enum.Font.Code
 	header.TextScaled = true
@@ -125,8 +124,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local heatTrack = Instance.new("Frame")
 	heatTrack.Name = "HeatTrack"
-	heatTrack.Position = UDim2.fromScale(0.04, 0.25)
-	heatTrack.Size = UDim2.fromScale(0.92, 0.14)
+	heatTrack.Position = UDim2.fromScale(0.04, 0.32)
+	heatTrack.Size = UDim2.fromScale(0.92, 0.16)
 	_heatTrack = heatTrack
 	heatTrack.BackgroundColor3 = Color3.fromRGB(64, 54, 46)
 	heatTrack.BorderSizePixel = 0
@@ -156,8 +155,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local winRow = Instance.new("Frame")
 	winRow.Name = "WindowsRow"
-	winRow.Position = UDim2.fromScale(0.04, 0.42)
-	winRow.Size = UDim2.fromScale(0.92, 0.19)
+	winRow.Position = UDim2.fromScale(0.04, 0.52)
+	winRow.Size = UDim2.fromScale(0.92, 0.22)
 	winRow.BackgroundTransparency = 1
 	winRow.Parent = panel
 	_windowsRow = winRow
@@ -190,8 +189,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local woodLbl = Instance.new("TextLabel")
 	woodLbl.Name = "WoodLabel"
-	woodLbl.Position = UDim2.fromScale(0.04, 0.64)
-	woodLbl.Size = UDim2.fromScale(0.92, 0.15)
+	woodLbl.Position = UDim2.fromScale(0.04, 0.77)
+	woodLbl.Size = UDim2.fromScale(0.92, 0.18)
 	woodLbl.BackgroundColor3 = Color3.fromRGB(220, 208, 182)
 	woodLbl.Font = Enum.Font.GothamBold
 	woodLbl.TextScaled = true
@@ -201,20 +200,6 @@ local function buildGui(playerGui: PlayerGui)
 	addCorner(woodLbl, 6)
 	addTextConstraint(woodLbl, 8, 14)
 	_woodLabel = woodLbl
-
-	local radioLbl = Instance.new("TextLabel")
-	radioLbl.Name = "RadioLabel"
-	radioLbl.Position = UDim2.fromScale(0.04, 0.82)
-	radioLbl.Size = UDim2.fromScale(0.92, 0.14)
-	radioLbl.BackgroundColor3 = Color3.fromRGB(58, 128, 72)
-	radioLbl.Font = Enum.Font.GothamBold
-	radioLbl.TextScaled = true
-	radioLbl.TextColor3 = Color3.fromRGB(245, 245, 240)
-	radioLbl.Text = "РАЦИЯ 2 ЭТ.: ОК"
-	radioLbl.Parent = panel
-	addCorner(radioLbl, 6)
-	addTextConstraint(radioLbl, 8, 13)
-	_radioLabel = radioLbl
 
 	local notice = Instance.new("TextLabel")
 	notice.Name = "CabinNotice"
@@ -241,12 +226,9 @@ local function applyState(data: { [string]: any })
 	end
 
 	if typeof(data.Notice) == "string" and data.Notice ~= "" then
-		local alert = data.Breached == true
-			or data.Result == "Defeat"
-			or string.find(data.Notice, "пробито") ~= nil
-			or string.find(data.Notice, "ПРОРЫВ") ~= nil
+		local alert = data.Result == "Defeat"
 			or string.find(data.Notice, "погасла") ~= nil
-			or string.find(data.Notice, "Связь прервалась") ~= nil
+			or string.find(data.Notice, "ПОГАСЛА") ~= nil
 			or string.find(data.Notice, "обморожение") ~= nil
 		showNotice(data.Notice, alert)
 	end
@@ -256,15 +238,11 @@ local function applyState(data: { [string]: any })
 	end
 
 	local rem = if typeof(data.RemainingSeconds) == "number" then data.RemainingSeconds else 0
-	local breached = data.Breached == true
 	local timerSlowed = data.TimerSlowed == true
 	if _timerLabel ~= nil then
-		local prefix = if breached then "ПРОРЫВ!" else "ОБОРОНА"
-		local suffix = if timerSlowed then " (ЗАМЕДЛ.)" else ""
-		_timerLabel.Text = string.format("%s • %s%s", prefix, formatSeconds(rem), suffix)
-		_timerLabel.BackgroundColor3 = if breached
-			then PALETTE.SovietRed
-			elseif timerSlowed then Color3.fromRGB(138, 66, 28)
+		_timerLabel.Text = string.format("ОБОРОНА • %s", formatSeconds(rem))
+		_timerLabel.BackgroundColor3 = if timerSlowed
+			then Color3.fromRGB(115, 58, 28)
 			else PALETTE.DarkWood
 	end
 
@@ -308,17 +286,6 @@ local function applyState(data: { [string]: any })
 		else
 			_woodLabel.Text = string.format("Запас бревен: %d", indoorLeft)
 			_woodLabel.BackgroundColor3 = Color3.fromRGB(220, 208, 182)
-		end
-	end
-
-	local radioOnline = data.RadioOnline ~= false
-	if _radioLabel ~= nil then
-		if radioOnline then
-			_radioLabel.Text = "РАЦИЯ 2 ЭТ.: ОК"
-			_radioLabel.BackgroundColor3 = Color3.fromRGB(58, 128, 72)
-		else
-			_radioLabel.Text = "РАЦИЯ 2 ЭТ.: СБОЙ! (таймер x0.2)"
-			_radioLabel.BackgroundColor3 = PALETTE.SovietRed
 		end
 	end
 

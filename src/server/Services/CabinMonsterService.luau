@@ -27,8 +27,8 @@ local HEARING_MIN_SPEED = 11.5
 local RIG_CANDIDATES = { "CabinMonster", "FrostStalker", "StationWatcher" }
 
 -- Локальные скорости CabinMonster (не затрагивают StationWatcher из MonsterService)
-local CABIN_PATROL_SPEED = 8.0
-local CABIN_APPROACH_SPEED = 9.5
+local CABIN_PATROL_SPEED = 9.5
+local CABIN_APPROACH_SPEED = 11.8
 local CABIN_CHASE_SPEED = 13.5
 local CABIN_ATTACK_COOLDOWN = 2.8
 local CABIN_STUN_DURATION = 8.0

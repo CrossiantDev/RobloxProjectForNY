@@ -59,16 +59,20 @@ local function syncPlayerZoneByPosition(player: Player)
 		end
 	end
 
+	local matchedZone: string? = nil
 	for _, zoneName in ipairs(TRACKED_ZONES) do
 		local part = _zoneParts[zoneName]
 		if part ~= nil and isPointInsidePart(part, pos) then
-			if _playerZones[player] ~= zoneName then
-				_playerZones[player] = zoneName
-				player:SetAttribute("CurrentZone", zoneName)
-				ZoneService.PlayerZoneChanged:Fire(player, zoneName)
-			end
+			matchedZone = zoneName
 			break
 		end
+	end
+
+	local effectiveZone = matchedZone or "Exterior"
+	if _playerZones[player] ~= effectiveZone then
+		_playerZones[player] = effectiveZone
+		player:SetAttribute("CurrentZone", effectiveZone)
+		ZoneService.PlayerZoneChanged:Fire(player, effectiveZone)
 	end
 end
 
@@ -153,6 +157,7 @@ function ZoneService.Start()
 						player:SetAttribute("InHub", false)
 						ZoneService.PlayerExitedHub:Fire(player)
 					end
+					syncPlayerZoneByPosition(player)
 				end),
 				"Disconnect"
 			)

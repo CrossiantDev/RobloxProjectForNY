@@ -33,6 +33,7 @@ local _thermosUntil: { [Player]: number } = {}
 local _lastSpeedMultiplier: { [Player]: number } = {}
 local _lastColdDamageAt: { [Player]: number } = {}
 local _wasDowned: { [Player]: boolean } = {}
+local _wasInCabin: { [Player]: boolean } = {}
 local _lastUseTime: { [Player]: number } = {}
 
 local function getShopPropTemplate(name: string): Instance?
@@ -357,6 +358,7 @@ function ItemService.Start()
 		_lastSpeedMultiplier[player] = 1
 		_lastColdDamageAt[player] = 0
 		_wasDowned[player] = false
+		_wasInCabin[player] = false
 
 		player:SetAttribute("FlashlightBattery", GameConfig.FLASHLIGHT_MAX_BATTERY)
 		player:SetAttribute("FlashlightOn", false)
@@ -380,6 +382,7 @@ function ItemService.Start()
 		_lastSpeedMultiplier[player] = nil
 		_lastColdDamageAt[player] = nil
 		_wasDowned[player] = nil
+		_wasInCabin[player] = nil
 		_lastUseTime[player] = nil
 	end)
 
@@ -480,6 +483,12 @@ function ItemService.Start()
 					end
 				end
 
+				local inCabin = player:GetAttribute("InCabinMinigame") == true
+				if inCabin ~= (_wasInCabin[player] == true) then
+					_wasInCabin[player] = inCabin
+					setColdLevel(player, 0)
+				end
+
 				local downedNow = ReviveService.IsDowned(player)
 				if _wasDowned[player] and not downedNow then
 					setColdLevel(player, math.min(_coldLevel[player] or 0, 35))
@@ -487,8 +496,8 @@ function ItemService.Start()
 				_wasDowned[player] = downedNow
 
 				local cabinCold = player:GetAttribute("CabinColdActive") == true
-				local inBoiler = ZoneService.GetPlayerZone(player) == "Zone_Wing2_Boiler"
-					or cabinCold
+				local inBoiler = cabinCold
+					or (not inCabin and ZoneService.GetPlayerZone(player) == "Zone_Wing2_Boiler")
 				if inBoiler and now >= (_thermosUntil[player] or 0) then
 					local rawRateMult = player:GetAttribute("CabinColdRateMultiplier")
 					local rateMult = if typeof(rawRateMult) == "number" and rawRateMult > 0

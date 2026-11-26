@@ -84,15 +84,15 @@ MinigameConfig.Cabin = {
 	ExtraHeatDecayPerPlayer = 0.18,
 	-- Прирост тепла от одного полена
 	WoodHeatGain = 32,
-	-- Порог «холодно» — ниже него игроки мёрзнут
-	ColdHeatThreshold = 15,
-	-- Интервал удара монстра по окну (сек): 6 досок × 4 с = 24 с на пролом
-	BaseMonsterStrikeInterval = 4.0,
+	-- Порог «холодно» — ниже него игроки мёрзнут (при потухшей или почти пустой печке)
+	ColdHeatThreshold = 5,
+	-- Интервал удара монстра по окну (сек): 6 досок × 3.2 с ≈ 19 с на пролом
+	BaseMonsterStrikeInterval = 3.2,
 	-- В панике (последние PanicRemainingSeconds) удары быстрее
-	PanicMonsterStrikeInterval = 2.4,
+	PanicMonsterStrikeInterval = 2.0,
 	PanicRemainingSeconds = 35,
 	-- Задержка перед тем как монстр ворвётся через пробитое окно
-	BreachDelaySeconds = 2.2,
+	BreachDelaySeconds = 2.0,
 	-- Скорость взаимодействий — чуть быстрее для мобильных пальцев
 	GatherWoodHoldSeconds = 0.65,
 	RepairBoardHoldSeconds = 0.65,
@@ -101,7 +101,7 @@ MinigameConfig.Cabin = {
 	BaseIndoorWood = 4,
 	-- 2-й этаж: сухие дрова на чердаке и сбои рации
 	DryWoodHeatGain = 40,
-	AtticWoodCooldownSeconds = 18,
+	AtticWoodCooldownSeconds = 5,
 	AtticWoodHoldSeconds = 0.55,
 	RadioFirstFailureElapsed = 28,
 	RadioNextFailureDelay = 38,
@@ -111,10 +111,10 @@ MinigameConfig.Cabin = {
 	-- Наказание за потухшую печь
 	FurnaceOutTimerScale = 0.5,
 	FurnaceOutColdRateMult = 1.45,
-	-- Ротация окон и тактика ИИ
-	WindowMinStrikesPerVisit = 2,
-	WindowMaxStrikesPerVisit = 3,
-	WindowRelocateHoldBoards = 3,
+	-- Ротация окон и тактика ИИ (монстр дожимает окно до пролома, а не уходит через 2 удара)
+	WindowMinStrikesPerVisit = 5,
+	WindowMaxStrikesPerVisit = 6,
+	WindowRelocateHoldBoards = 5,
 	WindowRepairSwitchThreshold = 5,
 	WindowApproachTimeoutSeconds = 28,
 	WindowsByPlayerCount = {

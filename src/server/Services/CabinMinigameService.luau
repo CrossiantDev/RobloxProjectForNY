@@ -227,8 +227,8 @@ local function updateRadioVisuals(online: boolean)
 		else
 			local blink = math.floor(os.clock() * 2.5) % 2 == 0
 			light.Color = Color3.fromRGB(255, 60, 45)
-			light.Brightness = if blink then 2.4 else 0.7
-			light.Range = 22
+			light.Brightness = if blink then 3.2 else 0.8
+			light.Range = 36
 		end
 	end
 	if _radioPrompt ~= nil then
@@ -491,7 +491,7 @@ local function pickSmartTargetWindow(excludeIdx: number?, fromPos: Vector3?): Wi
 	return bestWin
 end
 
-local function assignTargetWindow(win: WindowState, announceSwitch: boolean?)
+local function assignTargetWindow(win: WindowState, _announceSwitch: boolean?)
 	_targetWindowIndex = win.Index
 	_strikesDoneOnWindow = 0
 	_strikesLeftOnWindow =
@@ -499,11 +499,6 @@ local function assignTargetWindow(win: WindowState, announceSwitch: boolean?)
 	_targetAssignedAt = os.clock()
 	_breachAt = 0
 	CabinMonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position, win.Frame.Position)
-	if announceSwitch then
-		broadcastState({
-			Notice = "Лесной Хозяин уходит вдоль стены — берегите другие окна!",
-		})
-	end
 end
 
 local function selectActiveWindowSet(quota: number, total: number): { [number]: boolean }
@@ -584,6 +579,7 @@ local function finishRound(success: boolean, reason: string)
 			setCarryingWood(player, false)
 			player:SetAttribute("CabinColdActive", false)
 			player:SetAttribute("CabinColdRateMultiplier", 1)
+			player:SetAttribute("InCabinMinigame", false)
 			if success then
 				EconomyService.AddTokens(player, CABIN_CFG.RewardTokens)
 			else
@@ -947,31 +943,35 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				_actionsDone += 2
 				_nextRadioFailureAt = _elapsedSeconds + CABIN_CFG.RadioNextFailureDelay
 				updateRadioVisuals(true)
-				broadcastState({
-					Notice = string.format(
-						"%s восстановил связь на 2-м этаже!",
-						player.DisplayName
-					),
-				})
+				broadcastState(nil)
 			end)
 		end
 		updateRadioVisuals(true)
 	end
 
+	local atticPile = interactables:FindFirstChild("AtticWoodPile")
 	local atticRoom = arena:FindFirstChild("F2_AtticRoom", true)
 	local storageTrunk = if atticRoom ~= nil
 		then atticRoom:FindFirstChild("StorageTrunk", true)
 		else nil
-	if storageTrunk ~= nil then
+	local atticSource = atticPile or storageTrunk
+	if atticSource ~= nil then
+		local aTarget: Instance = if atticSource:IsA("Model")
+			then (
+				atticSource.PrimaryPart
+				or atticSource:FindFirstChildWhichIsA("BasePart")
+				or atticSource
+			)
+			else atticSource
 		local aPrompt = Instance.new("ProximityPrompt")
 		aPrompt.Name = "CabinAtticWoodPrompt"
 		aPrompt.ActionText = "Взять сухое полено (+40% тепла)"
-		aPrompt.ObjectText = "Чердак (2 этаж)"
+		aPrompt.ObjectText = "Поленница (2 этаж)"
 		aPrompt.HoldDuration = CABIN_CFG.AtticWoodHoldSeconds
-		aPrompt.MaxActivationDistance = 10
+		aPrompt.MaxActivationDistance = 11
 		aPrompt.ClickablePrompt = true
 		aPrompt.RequiresLineOfSight = false
-		aPrompt.Parent = storageTrunk
+		aPrompt.Parent = aTarget
 		_roundTrove:Add(aPrompt)
 		_atticPrompt = aPrompt
 
@@ -1084,6 +1084,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	for idx, player in ipairs(playersList) do
 		player:SetAttribute("CabinColdActive", false)
 		player:SetAttribute("CabinColdRateMultiplier", 1)
+		player:SetAttribute("InCabinMinigame", true)
 		setCarryingWood(player, false)
 		if #spawns > 0 and player.Character ~= nil then
 			local sp = spawns[((idx - 1) % #spawns) + 1]
@@ -1111,17 +1112,12 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		if not _active then
 			return
 		end
-		local wasBreached = _breached
 		_breached = false
 		_breachAt = 0
 		CabinMonsterService.SetAllowDoors(false)
 		CabinMonsterService.SetWaypoints(_yardWaypoints)
 		CabinMonsterService.SetScriptedMoveGoal(nil, nil)
-		broadcastState({
-			Notice = if wasBreached
-				then "Петарда оглушила Лесного Хозяина и выгнала его во двор!"
-				else "Петарда ошеломила Лесного Хозяина!",
-		})
+		broadcastState(nil)
 	end)
 
 	broadcastState({
@@ -1156,7 +1152,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				})
 			end
 
-			-- Периодический сбой рации на 2-м этаже: заставляет подниматься и чинить связь
+			-- Периодический сбой рации на 2-м этаже без всплывающей надписи на экране
 			if
 				_radioPrompt ~= nil
 				and _radioOnline
@@ -1166,9 +1162,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			then
 				_radioOnline = false
 				_radioFailuresCount += 1
-				broadcastState({
-					Notice = "Связь прервалась! Настройте рацию на 2-м этаже (Радиокомната)!",
-				})
+				broadcastState(nil)
 			end
 			if _radioPrompt ~= nil then
 				updateRadioVisuals(_radioOnline)
@@ -1223,14 +1217,27 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 						end
 					end
 				else
-					-- Если монстр вернулся в Patrol после погони во дворе или стана — перевыбираем окно от текущей позиции
+					-- Если монстр вернулся в Patrol после погони во дворе или стана — добиваем начатое окно или выбираем ближайшее слабое
 					if
 						mState == "Patrol"
 						and (_prevMonsterState == "Chase" or _prevMonsterState == "Stunned")
 					then
-						local nextWin = pickSmartTargetWindow(_targetWindowIndex, mPos)
-						if nextWin ~= nil then
-							assignTargetWindow(nextWin, false)
+						local curTarget = getWindowByIndex(_targetWindowIndex)
+						if
+							curTarget == nil
+							or not curTarget.Active
+							or curTarget.BoardsCount >= CABIN_CFG.MaxWindowBoards
+						then
+							local nextWin = pickSmartTargetWindow(nil, mPos)
+							if nextWin ~= nil then
+								assignTargetWindow(nextWin, false)
+							end
+						else
+							CabinMonsterService.SetScriptedMoveGoal(
+								curTarget.OutsidePoint.Position,
+								curTarget.Frame.Position
+							)
+							_targetAssignedAt = now
 						end
 					end
 
@@ -1260,12 +1267,6 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							if distToWindow <= 8.0 and mState == "Patrol" then
 								if _breachAt == 0 then
 									_breachAt = now + CABIN_CFG.BreachDelaySeconds
-									broadcastState({
-										Notice = string.format(
-											"Окно №%d без досок! Лесной Хозяин лезет внутрь!",
-											win.Index
-										),
-									})
 								elseif now >= _breachAt then
 									_breachAt = 0
 									_breached = true
@@ -1282,12 +1283,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 									if prey ~= nil then
 										CabinMonsterService.ForceChase(prey)
 									end
-									broadcastState({
-										Notice = string.format(
-											"ПРОРЫВ через Окно №%d! Используй петарду!",
-											win.Index
-										),
-									})
+									broadcastState(nil)
 								end
 							else
 								_breachAt = 0
@@ -1339,40 +1335,16 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 									end
 									refreshWindowBoardVisuals(win)
 
-									if win.BoardsCount == 0 then
-										broadcastState({
-											Notice = string.format(
-												"Окно №%d пробито! Срочно забей доской!",
-												win.Index
-											),
-										})
-									elseif
+									if
 										win.BoardsCount >= CABIN_CFG.WindowRelocateHoldBoards
 										and _strikesLeftOnWindow <= 0
 									then
 										local alt = pickSmartTargetWindow(win.Index, mPos)
 										if alt ~= nil and alt.Index ~= win.Index then
-											assignTargetWindow(alt, true)
-										else
-											broadcastState({
-												Notice = string.format(
-													"Лесной Хозяин бьёт в Окно №%d (%d/%d досок)",
-													win.Index,
-													win.BoardsCount,
-													CABIN_CFG.MaxWindowBoards
-												),
-											})
+											assignTargetWindow(alt, false)
 										end
-									else
-										broadcastState({
-											Notice = string.format(
-												"Лесной Хозяин бьёт в Окно №%d (%d/%d досок)",
-												win.Index,
-												win.BoardsCount,
-												CABIN_CFG.MaxWindowBoards
-											),
-										})
 									end
+									broadcastState(nil)
 								end
 							end
 						end
@@ -1454,6 +1426,9 @@ function CabinMinigameService.Start()
 		end
 		_carryingWood[player] = nil
 		_carryingDryWood[player] = nil
+		player:SetAttribute("InCabinMinigame", false)
+		player:SetAttribute("CabinColdActive", false)
+		player:SetAttribute("CabinColdRateMultiplier", 1)
 		if _carryProps[player] ~= nil then
 			_carryProps[player]:Destroy()
 			_carryProps[player] = nil
