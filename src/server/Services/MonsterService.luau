@@ -26,9 +26,9 @@ MonsterService.Stunned = Signal.new()
 
 local STUCK_TIME_LIMIT = 2.6
 local GATE_BREACH_RANGE = 15
-local GATE_BREACH_SECONDS = 3.5
-local HEARING_RANGE = 24
-local HEARING_MIN_SPEED = 11.5
+local GATE_BREACH_SECONDS = 2.0
+local HEARING_RANGE = 34
+local HEARING_MIN_SPEED = 10.5
 
 local _trove = Trove.new()
 local _initialized = false
@@ -376,7 +376,8 @@ local function pickSmartPatrolWaypoint(fromPos: Vector3, lastVisited: BasePart?)
 
 	-- Иногда смещаем патруль ближе к сектору активного игрока, чтобы на большом складе было напряжение
 	local targetPlayerPos: Vector3? = nil
-	if math.random() < 0.42 then
+	local huntBias = if _warehouseMode then 0.60 else 0.42
+	if math.random() < huntBias then
 		for _, player in ipairs(Players:GetPlayers()) do
 			if isPlayerTargetable(player) and player.Character ~= nil then
 				local pRoot = player.Character:FindFirstChild("HumanoidRootPart")

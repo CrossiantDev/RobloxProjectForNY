@@ -1,8 +1,10 @@
 --!strict
 
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
@@ -38,6 +40,52 @@ local GATE_POS_ON_MAP: { { X: number, Y: number, Label: string, Desc: string } }
 	[4] = { X = 0.501, Y = 0.251, Label = "В4", Desc = "Ворота 4 (В ↔ Г)" },
 }
 
+local CAMERA_SPECS: { { Id: number, Short: string, Title: string, Pos: Vector3, Look: Vector3 } } =
+	{
+		[1] = {
+			Id = 1,
+			Short = "К1",
+			Title = "КАМ-1 • Сектор А (Лифт)",
+			Pos = Vector3.new(-178, 22, -320),
+			Look = Vector3.new(-180, 10, -580),
+		},
+		[2] = {
+			Id = 2,
+			Short = "К2",
+			Title = "КАМ-2 • Ворота 1 (А ↔ Б)",
+			Pos = Vector3.new(-95, 21, -476),
+			Look = Vector3.new(40, 10, -476),
+		},
+		[3] = {
+			Id = 3,
+			Short = "К3",
+			Title = "КАМ-3 • Сектор Б",
+			Pos = Vector3.new(48, 22, -320),
+			Look = Vector3.new(48, 10, -610),
+		},
+		[4] = {
+			Id = 4,
+			Short = "К4",
+			Title = "КАМ-4 • Сектор В",
+			Pos = Vector3.new(-180, 22, -1010),
+			Look = Vector3.new(-180, 10, -730),
+		},
+		[5] = {
+			Id = 5,
+			Short = "К5",
+			Title = "КАМ-5 • Ворота 4 (В ↔ Г)",
+			Pos = Vector3.new(-105, 21, -855),
+			Look = Vector3.new(45, 10, -855),
+		},
+		[6] = {
+			Id = 6,
+			Short = "К6",
+			Title = "КАМ-6 • Сектор Г",
+			Pos = Vector3.new(48, 22, -1010),
+			Look = Vector3.new(48, 10, -720),
+		},
+	}
+
 local _trove = Trove.new()
 local _initialized = false
 
@@ -46,8 +94,23 @@ local _rolePanel: Frame? = nil
 local _roleHeader: TextLabel? = nil
 local _roleBody: TextLabel? = nil
 local _toggleTabletBtn: TextButton? = nil
+local _openCctvBtn: TextButton? = nil
 local _debugRolesRow: Frame? = nil
 local _noticeLabel: TextLabel? = nil
+local _deliveryBanner: Frame? = nil
+local _deliveryCountLabel: TextLabel? = nil
+local _deliveryNextLabel: TextLabel? = nil
+
+-- Камеры видеонаблюдения Диспетчера
+local _cctvOverlay: Frame? = nil
+local _cctvHeaderLabel: TextLabel? = nil
+local _cctvStatusLabel: TextLabel? = nil
+local _cctvCamButtons: { TextButton } = {}
+local _cctvGateButtons: { TextButton } = {}
+local _cctvIrPart: Part? = nil
+local _cctvIrLight: SpotLight? = nil
+local _cctvColorFx: ColorCorrectionEffect? = nil
+local _activeCameraIdx = 0
 
 -- Тактический планшет (карта Координатора / пульт Диспетчера)
 local _tacticalPanel: Frame? = nil
@@ -79,6 +142,7 @@ local _zoneWidth = 0.24
 local _lockpickVisible = false
 local _codeSolved = false
 local _noticeSeq = 0
+local _deliverySeq = 0
 local _tacticalExpanded = true
 local _lastRole = ""
 local _lastState: { [string]: any }? = nil
@@ -133,6 +197,134 @@ local function showNotice(text: string, isAlert: boolean?)
 			_noticeLabel.Visible = false
 		end
 	end)
+end
+
+local function showDeliveryBanner(delivered: number, total: number, nextRunnerName: string)
+	if _deliveryBanner == nil or _deliveryCountLabel == nil or _deliveryNextLabel == nil then
+		return
+	end
+	_deliverySeq += 1
+	local seq = _deliverySeq
+	_deliveryCountLabel.Text = string.format("%d / %d", delivered, total)
+	_deliveryNextLabel.Text = string.format("Следующий бегун: %s", nextRunnerName)
+	_deliveryBanner.Visible = true
+	task.delay(4.2, function()
+		if _deliverySeq == seq and _deliveryBanner ~= nil then
+			_deliveryBanner.Visible = false
+		end
+	end)
+end
+
+local function getCameraTargetCFrame(camIdx: number): CFrame
+	local spec = CAMERA_SPECS[camIdx]
+	local map = Workspace:FindFirstChild("Map")
+	local wh = if map ~= nil then map:FindFirstChild("Warehouse") else nil
+	local cams = if wh ~= nil then wh:FindFirstChild("SecurityCameras") else nil
+	local camPart = if cams ~= nil then cams:FindFirstChild("SecurityCam_" .. camIdx) else nil
+	if camPart ~= nil and camPart:IsA("BasePart") then
+		return camPart.CFrame
+	end
+	if spec ~= nil then
+		return CFrame.lookAt(spec.Pos, spec.Look)
+	end
+	return CFrame.new(0, 22, -450)
+end
+
+local function ensureCctvEffects()
+	if _cctvIrPart == nil or _cctvIrPart.Parent == nil then
+		local emitter = Instance.new("Part")
+		emitter.Name = "WarehouseCctvIrEmitter"
+		emitter.Size = Vector3.new(0.2, 0.2, 0.2)
+		emitter.Transparency = 1
+		emitter.Anchored = true
+		emitter.CanCollide = false
+		emitter.CanQuery = false
+		emitter.CanTouch = false
+		emitter.CastShadow = false
+		emitter.Parent = Workspace.CurrentCamera or Workspace
+		_trove:Add(emitter)
+		_cctvIrPart = emitter
+
+		local spot = Instance.new("SpotLight")
+		spot.Name = "CctvNightVisionLight"
+		spot.Face = Enum.NormalId.Front
+		spot.Color = Color3.fromRGB(190, 240, 205)
+		spot.Range = 175
+		spot.Angle = 96
+		spot.Brightness = 2.2
+		spot.Shadows = false
+		spot.Enabled = false
+		spot.Parent = emitter
+		_cctvIrLight = spot
+	end
+
+	if _cctvColorFx == nil or _cctvColorFx.Parent == nil then
+		local cc = Instance.new("ColorCorrectionEffect")
+		cc.Name = "WarehouseCctvFilter"
+		cc.Brightness = 0.08
+		cc.Contrast = 0.14
+		cc.Saturation = -0.38
+		cc.TintColor = Color3.fromRGB(205, 250, 215)
+		cc.Enabled = false
+		cc.Parent = Lighting
+		_trove:Add(cc)
+		_cctvColorFx = cc
+	end
+end
+
+local function disableCctvView()
+	if _activeCameraIdx == 0 and (_cctvOverlay == nil or not _cctvOverlay.Visible) then
+		return
+	end
+	_activeCameraIdx = 0
+	if _cctvIrLight ~= nil then
+		_cctvIrLight.Enabled = false
+	end
+	if _cctvColorFx ~= nil then
+		_cctvColorFx.Enabled = false
+	end
+	if _cctvOverlay ~= nil then
+		_cctvOverlay.Visible = false
+	end
+	local cam = Workspace.CurrentCamera
+	if cam ~= nil then
+		if cam.CameraType ~= Enum.CameraType.Custom then
+			cam.CameraType = Enum.CameraType.Custom
+		end
+		cam.FieldOfView = 70
+	end
+end
+
+local function applyCctvView(camIndex: number)
+	if camIndex < 1 or camIndex > #CAMERA_SPECS then
+		disableCctvView()
+		return
+	end
+	ensureCctvEffects()
+	_activeCameraIdx = camIndex
+
+	if _cctvIrLight ~= nil then
+		_cctvIrLight.Enabled = true
+	end
+	if _cctvColorFx ~= nil then
+		_cctvColorFx.Enabled = true
+	end
+	if _cctvOverlay ~= nil then
+		_cctvOverlay.Visible = true
+	end
+	if _cctvHeaderLabel ~= nil then
+		local spec = CAMERA_SPECS[camIndex]
+		_cctvHeaderLabel.Text = string.format("%s  •  ● REC", spec.Title)
+	end
+	for idx, btn in ipairs(_cctvCamButtons) do
+		local selected = idx == camIndex
+		btn.BackgroundColor3 = if selected then PALETTE.Amber else PALETTE.DarkWood
+		btn.TextColor3 = if selected then PALETTE.Ink else PALETTE.CreamText
+	end
+end
+
+local function selectCctvCamera(camIndex: number)
+	sendAction({ Action = "SelectCamera", CameraIndex = camIndex })
 end
 
 local function refreshCodeDisplay()
@@ -591,32 +783,62 @@ local function buildUi()
 	addTextConstraint(roleBody, 11, 18)
 	_roleBody = roleBody
 
-	-- Кнопка открытия/сворачивания тактического планшета (для Диспетчера и Координатора)
+	-- Кнопки открытия/сворачивания тактического планшета и камер видеонаблюдения
 	local toggleTablet = Instance.new("TextButton")
 	toggleTablet.Name = "ToggleTabletBtn"
 	toggleTablet.Visible = false
-	toggleTablet.Size = UDim2.fromScale(0.94, 0.24)
+	toggleTablet.Size = UDim2.fromScale(0.45, 0.24)
 	toggleTablet.Position = UDim2.fromScale(0.03, 0.72)
 	toggleTablet.BackgroundColor3 = PALETTE.PineGreen
 	toggleTablet.TextColor3 = PALETTE.CreamText
 	toggleTablet.Font = Enum.Font.GothamBold
 	toggleTablet.TextScaled = true
 	toggleTablet.Modal = true
-	toggleTablet.Text = "ОТКРЫТЬ КАРТУ / ПУЛЬТ"
+	toggleTablet.Text = "ПЛАНШЕТ"
 	toggleTablet.Parent = rolePanel
 	addCorner(toggleTablet, 6)
 	addStroke(toggleTablet, PALETTE.DarkWood, 1.5)
-	addTextConstraint(toggleTablet, 11, 17)
+	addTextConstraint(toggleTablet, 10, 16)
 	_toggleTabletBtn = toggleTablet
 
 	toggleTablet.Activated:Connect(function()
-		_tacticalExpanded = not _tacticalExpanded
-		if _tacticalPanel ~= nil then
-			_tacticalPanel.Visible = _tacticalExpanded
+		if _activeCameraIdx > 0 then
+			_tacticalExpanded = true
+			selectCctvCamera(0)
+		else
+			_tacticalExpanded = not _tacticalExpanded
 		end
-		toggleTablet.Text = if _tacticalExpanded
-			then "СКРЫТЬ ПЛАНШЕТ"
-			else "ОТКРЫТЬ ПЛАНШЕТ"
+		if _tacticalPanel ~= nil then
+			_tacticalPanel.Visible = _tacticalExpanded and _activeCameraIdx == 0
+		end
+		toggleTablet.Text = if _tacticalExpanded and _activeCameraIdx == 0
+			then "СКРЫТЬ"
+			else "ПЛАНШЕТ"
+	end)
+
+	local openCctvBtn = Instance.new("TextButton")
+	openCctvBtn.Name = "OpenCctvBtn"
+	openCctvBtn.Visible = false
+	openCctvBtn.Size = UDim2.fromScale(0.45, 0.24)
+	openCctvBtn.Position = UDim2.fromScale(0.52, 0.72)
+	openCctvBtn.BackgroundColor3 = PALETTE.Amber
+	openCctvBtn.TextColor3 = PALETTE.Ink
+	openCctvBtn.Font = Enum.Font.GothamBold
+	openCctvBtn.TextScaled = true
+	openCctvBtn.Modal = true
+	openCctvBtn.Text = "КАМЕРЫ"
+	openCctvBtn.Parent = rolePanel
+	addCorner(openCctvBtn, 6)
+	addStroke(openCctvBtn, PALETTE.DarkWood, 1.5)
+	addTextConstraint(openCctvBtn, 10, 16)
+	_openCctvBtn = openCctvBtn
+
+	openCctvBtn.Activated:Connect(function()
+		if _activeCameraIdx > 0 then
+			selectCctvCamera(0)
+		else
+			selectCctvCamera(1)
+		end
 	end)
 
 	-- Кнопки быстрого переключения ролей для соло-теста в Studio
@@ -670,6 +892,222 @@ local function buildUi()
 	addStroke(notice, PALETTE.Amber, 2)
 	addTextConstraint(notice, 13, 22)
 	_noticeLabel = notice
+
+	-- 2б. Баннер смены ролей после доставки коробки (1/3 + Следующий бегун)
+	local deliveryBanner = Instance.new("Frame")
+	deliveryBanner.Name = "DeliveryBanner"
+	deliveryBanner.Visible = false
+	deliveryBanner.AnchorPoint = Vector2.new(0, 0)
+	deliveryBanner.Position = UDim2.fromScale(0.36, 0.18)
+	deliveryBanner.Size = UDim2.fromScale(0.42, 0.16)
+	deliveryBanner.BackgroundColor3 = PALETTE.PanelBg
+	deliveryBanner.BackgroundTransparency = 0.06
+	deliveryBanner.Parent = gui
+	addCorner(deliveryBanner, 12)
+	addStroke(deliveryBanner, PALETTE.Amber, 3)
+	_deliveryBanner = deliveryBanner
+
+	local dCount = Instance.new("TextLabel")
+	dCount.Name = "CountLabel"
+	dCount.Size = UDim2.fromScale(0.94, 0.56)
+	dCount.Position = UDim2.fromScale(0.03, 0.04)
+	dCount.BackgroundTransparency = 1
+	dCount.TextColor3 = PALETTE.Amber
+	dCount.Font = Enum.Font.Code
+	dCount.TextScaled = true
+	dCount.Text = "1 / 3"
+	dCount.Parent = deliveryBanner
+	addTextConstraint(dCount, 24, 46)
+	_deliveryCountLabel = dCount
+
+	local dNext = Instance.new("TextLabel")
+	dNext.Name = "NextRunnerLabel"
+	dNext.Size = UDim2.fromScale(0.94, 0.34)
+	dNext.Position = UDim2.fromScale(0.03, 0.62)
+	dNext.BackgroundTransparency = 1
+	dNext.TextColor3 = PALETTE.CreamText
+	dNext.Font = Enum.Font.GothamBold
+	dNext.TextScaled = true
+	dNext.Text = "Следующий бегун: —"
+	dNext.Parent = deliveryBanner
+	addTextConstraint(dNext, 13, 24)
+	_deliveryNextLabel = dNext
+
+	-- 2в. Полноэкранный режим CCTV-камер Диспетчера
+	local cctv = Instance.new("Frame")
+	cctv.Name = "CctvOverlay"
+	cctv.Visible = false
+	cctv.Size = UDim2.fromScale(1, 1)
+	cctv.BackgroundTransparency = 1
+	cctv.Parent = gui
+	_cctvOverlay = cctv
+
+	local cctvBorder = Instance.new("Frame")
+	cctvBorder.Name = "MonitorBorder"
+	cctvBorder.Size = UDim2.fromScale(0.98, 0.96)
+	cctvBorder.Position = UDim2.fromScale(0.01, 0.02)
+	cctvBorder.BackgroundTransparency = 1
+	cctvBorder.Parent = cctv
+	local borderStroke = Instance.new("UIStroke")
+	borderStroke.Color = Color3.fromRGB(90, 210, 125)
+	borderStroke.Transparency = 0.45
+	borderStroke.Thickness = 3
+	borderStroke.Parent = cctvBorder
+
+	local cctvHdr = Instance.new("TextLabel")
+	cctvHdr.Name = "CameraHeader"
+	cctvHdr.AnchorPoint = Vector2.new(0, 0)
+	cctvHdr.Position = UDim2.fromScale(0.36, 0.18)
+	cctvHdr.Size = UDim2.fromScale(0.42, 0.065)
+	cctvHdr.BackgroundColor3 = Color3.fromRGB(16, 28, 22)
+	cctvHdr.BackgroundTransparency = 0.15
+	cctvHdr.TextColor3 = Color3.fromRGB(130, 255, 165)
+	cctvHdr.Font = Enum.Font.Code
+	cctvHdr.TextScaled = true
+	cctvHdr.Text = "КАМ-1 • ● REC"
+	cctvHdr.Parent = cctv
+	addCorner(cctvHdr, 8)
+	addStroke(cctvHdr, Color3.fromRGB(90, 210, 125), 1.5)
+	addTextConstraint(cctvHdr, 12, 22)
+	_cctvHeaderLabel = cctvHdr
+
+	local cctvStat = Instance.new("TextLabel")
+	cctvStat.Name = "CameraStatus"
+	cctvStat.AnchorPoint = Vector2.new(0, 0)
+	cctvStat.Position = UDim2.fromScale(0.36, 0.25)
+	cctvStat.Size = UDim2.fromScale(0.42, 0.045)
+	cctvStat.BackgroundColor3 = Color3.fromRGB(20, 22, 20)
+	cctvStat.BackgroundTransparency = 0.2
+	cctvStat.TextColor3 = PALETTE.CreamText
+	cctvStat.Font = Enum.Font.GothamBold
+	cctvStat.TextScaled = true
+	cctvStat.Text = ""
+	cctvStat.Parent = cctv
+	addCorner(cctvStat, 6)
+	addTextConstraint(cctvStat, 10, 16)
+	_cctvStatusLabel = cctvStat
+
+	-- Панель переключения ворот прямо с камер (справа)
+	local cctvGates = Instance.new("Frame")
+	cctvGates.Name = "CctvGates"
+	cctvGates.Position = UDim2.fromScale(0.84, 0.33)
+	cctvGates.Size = UDim2.fromScale(0.14, 0.40)
+	cctvGates.BackgroundTransparency = 1
+	cctvGates.Parent = cctv
+
+	table.clear(_cctvGateButtons)
+	for i = 1, 4 do
+		local gBtn = Instance.new("TextButton")
+		gBtn.Name = "CctvGate_" .. i
+		gBtn.Size = UDim2.fromScale(1, 0.21)
+		gBtn.Position = UDim2.fromScale(0, (i - 1) * 0.25)
+		gBtn.BackgroundColor3 = PALETTE.PineGreen
+		gBtn.TextColor3 = PALETTE.CreamText
+		gBtn.Font = Enum.Font.GothamBold
+		gBtn.TextScaled = true
+		gBtn.Modal = true
+		gBtn.Text = string.format("В%d: ОТКР", i)
+		gBtn.Parent = cctvGates
+		addCorner(gBtn, 8)
+		addStroke(gBtn, PALETTE.Paper, 1.5)
+		addTextConstraint(gBtn, 11, 18)
+		gBtn.Activated:Connect(function()
+			sendAction({ Action = "ToggleGate", GateIndex = i })
+		end)
+		_cctvGateButtons[i] = gBtn
+	end
+
+	-- Нижняя панель выбора камер (К1..К6, Предыдущая/Следующая, Выход)
+	local cctvBar = Instance.new("Frame")
+	cctvBar.Name = "CameraBar"
+	cctvBar.AnchorPoint = Vector2.new(0.5, 1)
+	cctvBar.Position = UDim2.fromScale(0.5, 0.97)
+	cctvBar.Size = UDim2.fromScale(0.84, 0.105)
+	cctvBar.BackgroundColor3 = Color3.fromRGB(16, 24, 20)
+	cctvBar.BackgroundTransparency = 0.1
+	cctvBar.Parent = cctv
+	addCorner(cctvBar, 10)
+	addStroke(cctvBar, Color3.fromRGB(90, 210, 125), 2)
+
+	local prevBtn = Instance.new("TextButton")
+	prevBtn.Name = "PrevCamBtn"
+	prevBtn.Size = UDim2.fromScale(0.08, 0.80)
+	prevBtn.Position = UDim2.fromScale(0.015, 0.10)
+	prevBtn.BackgroundColor3 = PALETTE.DarkWood
+	prevBtn.TextColor3 = PALETTE.CreamText
+	prevBtn.Font = Enum.Font.GothamBold
+	prevBtn.TextScaled = true
+	prevBtn.Modal = true
+	prevBtn.Text = "<"
+	prevBtn.Parent = cctvBar
+	addCorner(prevBtn, 6)
+	addStroke(prevBtn, PALETTE.Paper, 1)
+	addTextConstraint(prevBtn, 14, 24)
+	prevBtn.Activated:Connect(function()
+		local cur = if _activeCameraIdx > 0 then _activeCameraIdx else 1
+		local prevIdx = if cur <= 1 then #CAMERA_SPECS else cur - 1
+		selectCctvCamera(prevIdx)
+	end)
+
+	table.clear(_cctvCamButtons)
+	for i, spec in ipairs(CAMERA_SPECS) do
+		local cBtn = Instance.new("TextButton")
+		cBtn.Name = "Cam_" .. i
+		cBtn.Size = UDim2.fromScale(0.092, 0.80)
+		cBtn.Position = UDim2.fromScale(0.105 + (i - 1) * 0.102, 0.10)
+		cBtn.BackgroundColor3 = PALETTE.DarkWood
+		cBtn.TextColor3 = PALETTE.CreamText
+		cBtn.Font = Enum.Font.Code
+		cBtn.TextScaled = true
+		cBtn.Modal = true
+		cBtn.Text = spec.Short
+		cBtn.Parent = cctvBar
+		addCorner(cBtn, 6)
+		addStroke(cBtn, PALETTE.Paper, 1)
+		addTextConstraint(cBtn, 12, 20)
+		cBtn.Activated:Connect(function()
+			selectCctvCamera(i)
+		end)
+		_cctvCamButtons[i] = cBtn
+	end
+
+	local nextBtn = Instance.new("TextButton")
+	nextBtn.Name = "NextCamBtn"
+	nextBtn.Size = UDim2.fromScale(0.08, 0.80)
+	nextBtn.Position = UDim2.fromScale(0.72, 0.10)
+	nextBtn.BackgroundColor3 = PALETTE.DarkWood
+	nextBtn.TextColor3 = PALETTE.CreamText
+	nextBtn.Font = Enum.Font.GothamBold
+	nextBtn.TextScaled = true
+	nextBtn.Modal = true
+	nextBtn.Text = ">"
+	nextBtn.Parent = cctvBar
+	addCorner(nextBtn, 6)
+	addStroke(nextBtn, PALETTE.Paper, 1)
+	addTextConstraint(nextBtn, 14, 24)
+	nextBtn.Activated:Connect(function()
+		local cur = if _activeCameraIdx > 0 then _activeCameraIdx else 1
+		local nextIdx = if cur >= #CAMERA_SPECS then 1 else cur + 1
+		selectCctvCamera(nextIdx)
+	end)
+
+	local exitCctv = Instance.new("TextButton")
+	exitCctv.Name = "ExitCamBtn"
+	exitCctv.Size = UDim2.fromScale(0.175, 0.80)
+	exitCctv.Position = UDim2.fromScale(0.81, 0.10)
+	exitCctv.BackgroundColor3 = PALETTE.SovietRed
+	exitCctv.TextColor3 = PALETTE.CreamText
+	exitCctv.Font = Enum.Font.GothamBold
+	exitCctv.TextScaled = true
+	exitCctv.Modal = true
+	exitCctv.Text = "ВЫЙТИ"
+	exitCctv.Parent = cctvBar
+	addCorner(exitCctv, 6)
+	addStroke(exitCctv, PALETTE.Paper, 1.5)
+	addTextConstraint(exitCctv, 11, 20)
+	exitCctv.Activated:Connect(function()
+		selectCctvCamera(0)
+	end)
 
 	-- 3. Тактический планшет (карта Координатора / пульт Диспетчера)
 	buildTacticalPanel(gui)
@@ -871,12 +1309,26 @@ local function applyState(data: { [string]: any })
 		_rolePanel.Visible = active
 	end
 
+	if typeof(data.DeliveryBanner) == "table" then
+		local db =
+			data.DeliveryBanner :: { Delivered: number?, Total: number?, NextRunner: string? }
+		showDeliveryBanner(
+			tonumber(db.Delivered) or 0,
+			tonumber(db.Total) or 3,
+			tostring(db.NextRunner or "?")
+		)
+	end
+
 	if typeof(data.Notice) == "string" and data.Notice ~= "" then
 		local isAlert = data.Feedback == "CodeFail" or data.Feedback == "ClampFail"
 		showNotice(data.Notice, isAlert)
 	end
 
 	if not active then
+		disableCctvView()
+		if _deliveryBanner ~= nil then
+			_deliveryBanner.Visible = false
+		end
 		if _lockpickOverlay ~= nil then
 			_lockpickOverlay.Visible = false
 		end
@@ -903,10 +1355,11 @@ local function applyState(data: { [string]: any })
 	end
 
 	local delivered = tonumber(data.Delivered) or 0
-	local targetDel = tonumber(data.TargetDeliveries) or 4
+	local targetDel = tonumber(data.TargetDeliveries) or 3
 	local crateSector = tostring(data.CrateSector or "?")
 	local crateIndex = tonumber(data.CrateIndex) or 0
 	local crateCode = tostring(data.CrateCode or "???")
+	local canSeeCode = data.CanSeeCode == true
 	local clampsDone = tonumber(data.ClampsDone) or 0
 	local clampsReq = tonumber(data.ClampsRequired) or 3
 	local runnerSector = tostring(data.RunnerSector or "?")
@@ -915,20 +1368,16 @@ local function applyState(data: { [string]: any })
 
 	if _roleBody ~= nil then
 		if role == "Runner" then
+			local codeHint = if data.HasCoordinator == true
+				then "Узнай 3-значный код у Координатора!"
+				else "Узнай 3-значный код у Диспетчера!"
 			local taskLine = if data.Carrying == true
 				then "НЕСИ ПОСЫЛКУ К ЛИФТУ (Сектор А)!"
-				elseif data.HasCoordinator == true then string.format(
-					"Цель: Сектор %s • Ящик №%d\nУзнай 3-значный код у Координатора!",
-					crateSector,
-					crateIndex
-				)
 				else string.format(
-					"Цель: Сектор %s • Ящик №%d\nКод пломбы: %s (зажимы %d/%d)",
+					"Цель: Сектор %s • Ящик №%d\n%s",
 					crateSector,
 					crateIndex,
-					crateCode,
-					clampsDone,
-					clampsReq
+					codeHint
 				)
 			_roleBody.Text =
 				string.format("Посылки: %d/%d\n%s", delivered, targetDel, taskLine)
@@ -946,15 +1395,28 @@ local function applyState(data: { [string]: any })
 				runnerStatus
 			)
 		elseif role == "Dispatcher" then
-			_roleBody.Text = string.format(
-				"Посылки: %d/%d | Груз: Сектор %s\nБегун: Сектор %s (%s)\nМонстр: Сектор %s",
-				delivered,
-				targetDel,
-				crateSector,
-				runnerSector,
-				runnerStatus,
-				monsterSector
-			)
+			if canSeeCode then
+				_roleBody.Text = string.format(
+					"Посылки: %d/%d | КОД: %s\nЯщик №%d (%s) • Бегун: %s\nМонстр: Сектор %s",
+					delivered,
+					targetDel,
+					crateCode,
+					crateIndex,
+					crateSector,
+					runnerSector,
+					monsterSector
+				)
+			else
+				_roleBody.Text = string.format(
+					"Посылки: %d/%d | Груз: Сектор %s\nБегун: Сектор %s (%s)\nМонстр: Сектор %s",
+					delivered,
+					targetDel,
+					crateSector,
+					runnerSector,
+					runnerStatus,
+					monsterSector
+				)
+			end
 		else
 			_roleBody.Text = string.format(
 				"Посылки: %d/%d | Бегун: %s",
@@ -965,16 +1427,51 @@ local function applyState(data: { [string]: any })
 		end
 	end
 
-	-- Тактический планшет Координатора / Диспетчера
+	-- Камеры Диспетчера и тактический планшет Координатора / Диспетчера
+	local gates = data.Gates :: { boolean }?
+	local isDowned = Players.LocalPlayer:GetAttribute("IsDowned") == true
+	local camIdx = if role == "Dispatcher" and not isDowned
+		then (tonumber(data.ActiveCamera) or 0)
+		else 0
+	if camIdx >= 1 and camIdx <= #CAMERA_SPECS then
+		applyCctvView(camIdx)
+		if _cctvStatusLabel ~= nil then
+			_cctvStatusLabel.Text = string.format(
+				"Посылки: %d/%d  |  Бегун: Сектор %s  |  Монстр: Сектор %s",
+				delivered,
+				targetDel,
+				runnerSector,
+				monsterSector
+			)
+		end
+		for i = 1, 4 do
+			local gBtn = _cctvGateButtons[i]
+			if gBtn ~= nil then
+				local isOpen = gates == nil or gates[i] ~= false
+				gBtn.BackgroundColor3 = if isOpen then PALETTE.PineGreen else PALETTE.SovietRed
+				gBtn.Text = string.format("В%d: %s", i, if isOpen then "ОТКР" else "ЗАКР")
+			end
+		end
+	else
+		disableCctvView()
+	end
+
 	local hasTablet = role == "Coordinator" or role == "Dispatcher"
+	if _openCctvBtn ~= nil then
+		_openCctvBtn.Visible = role == "Dispatcher"
+		_openCctvBtn.Text = if _activeCameraIdx > 0 then "ЗАКР. КАМ" else "КАМЕРЫ"
+	end
 	if _toggleTabletBtn ~= nil then
 		_toggleTabletBtn.Visible = hasTablet
-		_toggleTabletBtn.Text = if _tacticalExpanded
-			then "СКРЫТЬ ПЛАНШЕТ"
-			else "ОТКРЫТЬ ПЛАНШЕТ"
+		_toggleTabletBtn.Size = if role == "Dispatcher"
+			then UDim2.fromScale(0.45, 0.24)
+			else UDim2.fromScale(0.94, 0.24)
+		_toggleTabletBtn.Text = if _tacticalExpanded and _activeCameraIdx == 0
+			then "СКРЫТЬ"
+			else "ПЛАНШЕТ"
 	end
 	if _tacticalPanel ~= nil then
-		_tacticalPanel.Visible = hasTablet and _tacticalExpanded
+		_tacticalPanel.Visible = hasTablet and _tacticalExpanded and _activeCameraIdx == 0
 	end
 
 	if hasTablet then
@@ -984,7 +1481,6 @@ local function applyState(data: { [string]: any })
 				else "ПУЛЬТ ДИСПЕТЧЕРА • УПРАВЛЕНИЕ ВОРОТАМИ"
 		end
 
-		local gates = data.Gates :: { boolean }?
 		for i = 1, 4 do
 			local gFrame = _mapGates[i]
 			if gFrame ~= nil then
@@ -1019,8 +1515,9 @@ local function applyState(data: { [string]: any })
 		end
 
 		if _tacticalCodeLabel ~= nil then
-			_tacticalCodeLabel.Visible = role == "Coordinator"
-			if role == "Coordinator" then
+			local showCodeBox = role == "Coordinator" or canSeeCode
+			_tacticalCodeLabel.Visible = showCodeBox
+			if showCodeBox then
 				_tacticalCodeLabel.Text = string.format("КОД ПЛОМБЫ: %s", crateCode)
 			end
 		end
@@ -1127,8 +1624,27 @@ function WarehouseMinigameController.Start()
 		end)
 	end
 
-	-- Движение бегунка калибровки зажимов
+	-- Движение бегунка калибровки зажимов и фиксация камеры Диспетчера
 	_trove:Connect(RunService.RenderStepped, function(dt: number)
+		if _activeCameraIdx > 0 then
+			if Players.LocalPlayer:GetAttribute("IsDowned") == true then
+				disableCctvView()
+			else
+				local cam = Workspace.CurrentCamera
+				if cam ~= nil then
+					if cam.CameraType ~= Enum.CameraType.Scriptable then
+						cam.CameraType = Enum.CameraType.Scriptable
+					end
+					cam.FieldOfView = 78
+					local targetCf = getCameraTargetCFrame(_activeCameraIdx)
+					cam.CFrame = targetCf
+					if _cctvIrPart ~= nil then
+						_cctvIrPart.CFrame = targetCf
+					end
+				end
+			end
+		end
+
 		if not _lockpickVisible or not _codeSolved or _clampCursor == nil then
 			return
 		end
@@ -1150,6 +1666,7 @@ function WarehouseMinigameController.GetLastState(): { [string]: any }?
 end
 
 function WarehouseMinigameController.Destroy()
+	disableCctvView()
 	_trove:Clean()
 end
 

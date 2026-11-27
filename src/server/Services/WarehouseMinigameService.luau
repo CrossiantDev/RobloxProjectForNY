@@ -69,6 +69,8 @@ local _lastGateToggle: { [Player]: number } = {}
 local _lastActionTime: { [Player]: number } = {}
 local _hidingState: { [Player]: { Locker: BasePart, ExitCFrame: CFrame } } = {}
 local _lockpickOpenFor: Player? = nil
+local _rotationOrder: { Player } = {}
+local _activeCameras: { [Player]: number } = {}
 
 local function getSectorFromPos(pos: Vector3): string
 	local east = pos.X > -66
@@ -90,6 +92,29 @@ local function getWarehouseFolder(): Instance?
 		return nil
 	end
 	return map:FindFirstChild("Warehouse")
+end
+
+local function clearPlayerCamera(player: Player)
+	_activeCameras[player] = nil
+	if player.Parent ~= nil and player.ReplicationFocus ~= nil then
+		player.ReplicationFocus = nil
+	end
+end
+
+local function setPlayerCamera(player: Player, camIndex: number)
+	if camIndex <= 0 then
+		clearPlayerCamera(player)
+		return
+	end
+	local wh = getWarehouseFolder()
+	local cams = if wh ~= nil then wh:FindFirstChild("SecurityCameras") else nil
+	local camPart = if cams ~= nil then cams:FindFirstChild("SecurityCam_" .. camIndex) else nil
+	if camPart ~= nil and camPart:IsA("BasePart") then
+		_activeCameras[player] = camIndex
+		player.ReplicationFocus = camPart
+	else
+		clearPlayerCamera(player)
+	end
 end
 
 local function getInteractablesFolder(): Instance?
@@ -292,6 +317,7 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 	end
 
 	local isCoordinator = role == "Coordinator"
+	local isDispatcher = role == "Dispatcher"
 	local monsterSector: string? = nil
 	local monsterState: string? = nil
 	if not isCoordinator then
@@ -307,8 +333,9 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		math.max(0, math.ceil(_decoyReadyAt[3] - now)),
 	}
 
-	local canSeeCode = isCoordinator or not hasCoordinator
+	local canSeeCode = isCoordinator or (isDispatcher and not hasCoordinator)
 	local gatesCopy = { _gateStates[1], _gateStates[2], _gateStates[3], _gateStates[4] }
+	local activeCam = if isDispatcher then (_activeCameras[player] or 0) else 0
 
 	return {
 		MinigameId = "Warehouse",
@@ -319,6 +346,7 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		CrateIndex = _activeCrateIndex,
 		CrateSector = _activeCrateSector,
 		CrateCode = if canSeeCode then _activeCrateCode else "???",
+		CanSeeCode = canSeeCode,
 		CrateNormX = crateNormX,
 		CrateNormY = crateNormY,
 		CodeSolved = _activeCrateCodeSolved,
@@ -335,6 +363,7 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		Gates = gatesCopy,
 		DecoyCooldowns = decoyCooldowns,
 		HasCoordinator = hasCoordinator,
+		ActiveCamera = activeCam,
 		LockpickOpen = _lockpickOpenFor == player,
 		CanDebugSwitchRoles = RunService:IsStudio(),
 	}
@@ -435,7 +464,7 @@ local function destroyActiveCrate()
 	_activeCrateAnchor = nil
 end
 
-local function spawnNextCargoCrate()
+local function spawnNextCargoCrate(suppressNotice: boolean?)
 	destroyActiveCrate()
 	_activeCrateCodeSolved = false
 	_activeCrateClampsDone = 0
@@ -538,13 +567,15 @@ local function spawnNextCargoCrate()
 	end
 
 	updateManifestSurface()
-	broadcastState({
-		Notice = string.format(
-			"Новый груз: Сектор %s, Ящик №%d",
-			_activeCrateSector,
-			_activeCrateIndex
-		),
-	})
+	if not suppressNotice then
+		broadcastState({
+			Notice = string.format(
+				"Новый груз: Сектор %s, Ящик №%d",
+				_activeCrateSector,
+				_activeCrateIndex
+			),
+		})
+	end
 end
 
 local function triggerDecoyAlarm(player: Player, decoyIndex: number)
@@ -601,6 +632,104 @@ local function triggerDecoyAlarm(player: Player, decoyIndex: number)
 	})
 end
 
+local function assignRolesForCycle(stepIndex: number): Player?
+	for player in pairs(_hidingState) do
+		unhidePlayer(player)
+	end
+	_lockpickOpenFor = nil
+	for _, p in ipairs(_participants) do
+		clearPlayerCamera(p)
+	end
+
+	local liveOrder: { Player } = {}
+	for _, p in ipairs(_rotationOrder) do
+		if p.Parent ~= nil and table.find(_participants, p) ~= nil then
+			table.insert(liveOrder, p)
+		end
+	end
+	if #liveOrder == 0 then
+		for _, p in ipairs(_participants) do
+			if p.Parent ~= nil then
+				table.insert(liveOrder, p)
+			end
+		end
+	end
+
+	local n = #liveOrder
+	if n == 0 then
+		return nil
+	end
+
+	local pool: { WarehouseRole }
+	if n == 1 then
+		pool = { "Runner" }
+	elseif n == 2 then
+		pool = { "Runner", "Dispatcher" }
+	elseif n == 3 then
+		pool = { "Runner", "Dispatcher", "Coordinator" }
+	else
+		pool = { "Runner", "Dispatcher", "Coordinator", "Coordinator" }
+	end
+
+	local shift = stepIndex % n
+	local assigned: { WarehouseRole } = {}
+	local runnerIdx = 1
+	for idx = 1, n do
+		local slot = ((idx - 1 + n - shift) % n) + 1
+		local role = pool[math.min(slot, #pool)]
+		assigned[idx] = role
+		if role == "Runner" then
+			runnerIdx = idx
+		end
+	end
+
+	if ReviveService.IsDowned(liveOrder[runnerIdx]) then
+		for idx, candidate in ipairs(liveOrder) do
+			if idx ~= runnerIdx and not ReviveService.IsDowned(candidate) then
+				assigned[runnerIdx], assigned[idx] = assigned[idx], assigned[runnerIdx]
+				runnerIdx = idx
+				break
+			end
+		end
+	end
+
+	local spawns = Workspace:FindFirstChild("Spawns")
+	local spawnByRole: { [WarehouseRole]: BasePart? } = {
+		Runner = if spawns ~= nil
+			then spawns:FindFirstChild("Warehouse_Spawn_Runner") :: BasePart?
+			else nil,
+		Dispatcher = if spawns ~= nil
+			then spawns:FindFirstChild("Warehouse_Spawn_Dispatcher") :: BasePart?
+			else nil,
+		Coordinator = if spawns ~= nil
+			then spawns:FindFirstChild("Warehouse_Spawn_Coordinator") :: BasePart?
+			else nil,
+	}
+
+	table.clear(_roles)
+	local roleCounts: { [WarehouseRole]: number } = {}
+	for idx, player in ipairs(liveOrder) do
+		local role = assigned[idx]
+		_roles[player] = role
+		player:SetAttribute("WarehouseRole", role)
+		player:SetAttribute("IsHiding", false)
+		player:SetAttribute("IsCarryingCargo", false)
+
+		local count = (roleCounts[role] or 0) + 1
+		roleCounts[role] = count
+		local targetSpawn = spawnByRole[role]
+		if
+			targetSpawn ~= nil
+			and player.Character ~= nil
+			and not ReviveService.IsDowned(player)
+		then
+			player.Character:PivotTo(targetSpawn.CFrame + Vector3.new(0, 3, (count - 1) * 3.5))
+		end
+	end
+
+	return liveOrder[runnerIdx]
+end
+
 local function finishRound(success: boolean, reason: string)
 	if not _active then
 		return
@@ -610,6 +739,9 @@ local function finishRound(success: boolean, reason: string)
 
 	for player in pairs(_hidingState) do
 		unhidePlayer(player)
+	end
+	for _, p in ipairs(_participants) do
+		clearPlayerCamera(p)
 	end
 	clearCarryProp()
 
@@ -657,6 +789,8 @@ local function finishRound(success: boolean, reason: string)
 
 	table.clear(_roles)
 	table.clear(_participants)
+	table.clear(_rotationOrder)
+	table.clear(_activeCameras)
 	table.clear(_usedCrateIndices)
 	destroyActiveCrate()
 	if _roundTrove ~= nil then
@@ -745,7 +879,7 @@ local function handleClientAction(player: Player, payload: unknown)
 				then _activeCrateAnchor.Position
 				else Vector3.zero
 			NoiseService.AddNoise(WH_CFG.WrongCodeNoise, pos)
-			if NoiseService.GetLevel() >= 80 then
+			if NoiseService.GetLevel() >= 50 then
 				MonsterService.Investigate(pos)
 			end
 			broadcastState({
@@ -804,6 +938,24 @@ local function handleClientAction(player: Player, payload: unknown)
 		return
 	end
 
+	if action == "SelectCamera" then
+		if _roles[player] ~= "Dispatcher" or ReviveService.IsDowned(player) then
+			return
+		end
+		local rawCam = tonumber(data.CameraIndex)
+		if rawCam == nil then
+			return
+		end
+		local camIdx = math.floor(rawCam)
+		if camIdx <= 0 then
+			clearPlayerCamera(player)
+		elseif camIdx >= 1 and camIdx <= 6 then
+			setPlayerCamera(player, camIdx)
+		end
+		broadcastState(nil)
+		return
+	end
+
 	if action == "TriggerDecoy" then
 		local decoyIdx = tonumber(data.DecoyIndex)
 		if decoyIdx ~= nil then
@@ -826,6 +978,9 @@ local function handleClientAction(player: Player, payload: unknown)
 		end
 		if _hidingState[player] ~= nil then
 			unhidePlayer(player)
+		end
+		if targetRole ~= "Dispatcher" then
+			clearPlayerCamera(player)
 		end
 		if _lockpickOpenFor == player and targetRole ~= "Runner" then
 			_lockpickOpenFor = nil
@@ -873,7 +1028,26 @@ local function handleDropoff(player: Player)
 			)
 		)
 	else
-		spawnNextCargoCrate()
+		for i = 1, 4 do
+			setGateOpen(i, true)
+		end
+		MonsterService.ResetToFarWaypoint()
+		local nextRunner = assignRolesForCycle(_deliveredCount)
+		local nextRunnerName = if nextRunner ~= nil then nextRunner.DisplayName else "?"
+		spawnNextCargoCrate(true)
+		broadcastState({
+			DeliveryBanner = {
+				Delivered = _deliveredCount,
+				Total = WH_CFG.TargetDeliveries,
+				NextRunner = nextRunnerName,
+			},
+			Notice = string.format(
+				"%d/%d • Следующий бегун: %s",
+				_deliveredCount,
+				WH_CFG.TargetDeliveries,
+				nextRunnerName
+			),
+		})
 	end
 end
 
@@ -884,6 +1058,7 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 	local lostRole = _roles[leavingPlayer]
 	_roles[leavingPlayer] = nil
 	_hidingState[leavingPlayer] = nil
+	clearPlayerCamera(leavingPlayer)
 
 	if _carryingPlayer == leavingPlayer then
 		_carryingPlayer = nil
@@ -901,6 +1076,14 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 	end
 	_participants = remaining
 
+	local remainingRot: { Player } = {}
+	for _, p in ipairs(_rotationOrder) do
+		if p ~= leavingPlayer and p.Parent ~= nil then
+			table.insert(remainingRot, p)
+		end
+	end
+	_rotationOrder = remainingRot
+
 	if #remaining == 0 then
 		finishRound(false, "Смена на складе прервана")
 		return
@@ -913,6 +1096,7 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 	elseif lostRole == "Runner" then
 		-- Передаём роль Бегуна оставшемуся игроку, чтобы не было софтлока
 		local newRunner = remaining[1]
+		clearPlayerCamera(newRunner)
 		_roles[newRunner] = "Runner"
 		newRunner:SetAttribute("WarehouseRole", "Runner")
 		local spawnRunner = Workspace:FindFirstChild("Spawns")
@@ -921,7 +1105,7 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 			newRunner.Character:PivotTo(spawnRunner.CFrame + Vector3.new(0, 3, 0))
 		end
 		if _activeCrateModel == nil then
-			spawnNextCargoCrate()
+			spawnNextCargoCrate(false)
 		end
 	end
 
@@ -971,7 +1155,9 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	table.clear(_roles)
 	table.clear(_usedCrateIndices)
 	table.clear(_hidingState)
+	table.clear(_activeCameras)
 	_participants = playersList
+	_rotationOrder = table.clone(playersList)
 	_decoyReadyAt = { [1] = 0, [2] = 0, [3] = 0 }
 
 	if _roundTrove ~= nil then
@@ -979,31 +1165,7 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	end
 	_roundTrove = Trove.new()
 
-	local spawns = Workspace:FindFirstChild("Spawns")
-	local spawnByRole: { [WarehouseRole]: BasePart? } = {
-		Runner = if spawns ~= nil
-			then spawns:FindFirstChild("Warehouse_Spawn_Runner") :: BasePart?
-			else nil,
-		Dispatcher = if spawns ~= nil
-			then spawns:FindFirstChild("Warehouse_Spawn_Dispatcher") :: BasePart?
-			else nil,
-		Coordinator = if spawns ~= nil
-			then spawns:FindFirstChild("Warehouse_Spawn_Coordinator") :: BasePart?
-			else nil,
-	}
-
-	local roleOrder: { WarehouseRole } = { "Runner", "Dispatcher", "Coordinator" }
-	for idx, player in ipairs(playersList) do
-		local role = roleOrder[math.min(idx, #roleOrder)]
-		_roles[player] = role
-		player:SetAttribute("WarehouseRole", role)
-		player:SetAttribute("IsHiding", false)
-
-		local targetSpawn = spawnByRole[role]
-		if targetSpawn ~= nil and player.Character ~= nil then
-			player.Character:PivotTo(targetSpawn.CFrame + Vector3.new(0, 3, 0))
-		end
-	end
+	assignRolesForCycle(0)
 
 	-- Изначально все ворота открыты (если нет Диспетчера — остаются открытыми)
 	for i = 1, 4 do
@@ -1011,13 +1173,22 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	end
 
 	MonsterService.SetWarehouseMode(true)
-	spawnNextCargoCrate()
+	spawnNextCargoCrate(false)
 
-	-- Обновляем тактическую карту (маркер Бегуна) и таймеры каждые 0.35с
+	-- Обновляем тактическую карту (маркер Бегуна) и следим за состоянием камер каждые 0.35с
 	_roundTrove:Add(task.spawn(function()
 		while _active do
 			task.wait(0.35)
 			if _active then
+				for p in pairs(_activeCameras) do
+					if
+						p.Parent == nil
+						or _roles[p] ~= "Dispatcher"
+						or ReviveService.IsDowned(p)
+					then
+						clearPlayerCamera(p)
+					end
+				end
 				broadcastState(nil)
 			end
 		end
@@ -1124,7 +1295,13 @@ function WarehouseMinigameService.Start()
 			termPrompt.ActionText = "Открыть карту и накладную"
 			termPrompt.ClickablePrompt = true
 			_serviceTrove:Connect(termPrompt.Triggered, function(player: Player)
-				if _active and _roles[player] == "Coordinator" then
+				if
+					_active
+					and (
+						_roles[player] == "Coordinator"
+						or (_roles[player] == "Dispatcher" and getRoleHolder("Coordinator") == nil)
+					)
+				then
 					broadcastState({
 						OpenTactical = true,
 						Notice = string.format(
@@ -1136,6 +1313,44 @@ function WarehouseMinigameService.Start()
 					})
 				end
 			end)
+		end
+
+		-- Мониторы камер видеонаблюдения в комнате Диспетчера
+		local whFolder = getWarehouseFolder()
+		local dispRoom = if whFolder ~= nil then whFolder:FindFirstChild("DispatcherRoom") else nil
+		if dispRoom ~= nil then
+			local camIdx = 0
+			for _, desc in ipairs(dispRoom:GetDescendants()) do
+				if desc:IsA("BasePart") and desc.Name == "Screen" then
+					camIdx += 1
+					local defaultCam = ((camIdx - 1) % 6) + 1
+					local cPrompt = desc:FindFirstChildOfClass("ProximityPrompt")
+					if cPrompt == nil then
+						local p = Instance.new("ProximityPrompt")
+						p.Name = "DispatcherCctvPrompt"
+						p.HoldDuration = 0
+						p.MaxActivationDistance = 10
+						p.ClickablePrompt = true
+						p.RequiresLineOfSight = false
+						p.Parent = desc
+						cPrompt = p
+					end
+					if cPrompt ~= nil then
+						cPrompt.ActionText = "Смотреть камеры (CCTV)"
+						cPrompt.ObjectText = "Монитор склада"
+						_serviceTrove:Connect(cPrompt.Triggered, function(player: Player)
+							if
+								_active
+								and _roles[player] == "Dispatcher"
+								and not ReviveService.IsDowned(player)
+							then
+								setPlayerCamera(player, defaultCam)
+								broadcastState(nil)
+							end
+						end)
+					end
+				end
+			end
 		end
 
 		-- 8 шкафчиков для пряток

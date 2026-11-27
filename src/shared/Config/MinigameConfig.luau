@@ -55,19 +55,19 @@ MinigameConfig.Definitions = {
 } :: { [MinigameId]: MinigameDefinition }
 
 MinigameConfig.Warehouse = {
-	TargetDeliveries = 4,
+	TargetDeliveries = 3,
 	CodeLength = 3,
 	ClampsRequired = 3,
 	DecoyCooldownSeconds = 14,
 	GateToggleCooldownSeconds = 0.5,
-	WrongCodeNoise = 45,
-	ClampMissNoise = 55,
-	ClampHitNoise = 12,
+	WrongCodeNoise = 55,
+	ClampMissNoise = 65,
+	ClampHitNoise = 15,
 	CarryWalkSpeed = 14.5,
 	DefaultWalkSpeed = 16,
-	RewardTokens = 50,
+	RewardTokens = 55,
 	LossBaseTokens = 5,
-	LossTokensPerDelivery = 8,
+	LossTokensPerDelivery = 10,
 	MaxInteractDistance = 14,
 }
 
