@@ -72,7 +72,11 @@ local _hidingState: { [Player]: { Locker: BasePart, ExitCFrame: CFrame } } = {}
 local _lockpickOpenFor: Player? = nil
 local _decryptOpenFor: Player? = nil
 local _decryptProgress = 0
-local _decryptTargetChannel = 1
+local _decryptGreenCell = 0
+local _decryptLastGreenCell = 0
+local _decryptRedCells: { [number]: boolean } = {}
+local _decryptNextWaveAt = 0
+local _decryptSessionSeq = 0
 local _roleTransitionHold = false
 local _transitionSeq = 0
 local _rotationOrder: { Player } = {}
@@ -347,6 +351,17 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 	local gatesCopy = { _gateStates[1], _gateStates[2], _gateStates[3], _gateStates[4] }
 	local activeCam = if isDispatcher then (_activeCameras[player] or 0) else 0
 
+	local decryptReds: { number }? = nil
+	if _decryptOpenFor == player then
+		local list: { number } = {}
+		for cellIdx, activeRed in pairs(_decryptRedCells) do
+			if activeRed then
+				table.insert(list, cellIdx)
+			end
+		end
+		decryptReds = list
+	end
+
 	return {
 		MinigameId = "Warehouse",
 		Active = _active,
@@ -378,8 +393,9 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		LockpickOpen = _lockpickOpenFor == player,
 		DecryptOpen = (_decryptOpenFor == player and isCoordinator and not _activeCrateCodeSolved),
 		DecryptProgress = _decryptProgress,
-		DecryptRequired = WH_CFG.DecryptTapsRequired or 4,
-		DecryptTarget = _decryptTargetChannel,
+		DecryptRequired = WH_CFG.DecryptTapsRequired or 5,
+		DecryptGreen = if _decryptOpenFor == player then _decryptGreenCell else 0,
+		DecryptReds = decryptReds,
 		RoleTransitionHold = _roleTransitionHold,
 		CanDebugSwitchRoles = RunService:IsStudio(),
 	}
@@ -398,6 +414,110 @@ local function broadcastState(extraEvent: { [string]: any }?)
 			end
 		end
 		evt:FireClient(player, payload)
+	end
+end
+
+local function stopDecryptSession()
+	_decryptSessionSeq += 1
+	_decryptOpenFor = nil
+	_decryptProgress = 0
+	_decryptGreenCell = 0
+	_decryptLastGreenCell = 0
+	table.clear(_decryptRedCells)
+	_decryptNextWaveAt = 0
+end
+
+local function rollDecryptMoleWave(forceGreen: boolean?, avoidTapCell: number?)
+	table.clear(_decryptRedCells)
+	local gridSize = WH_CFG.DecryptGridSize or 9
+	local req = WH_CFG.DecryptTapsRequired or 5
+	local progressRatio = math.clamp(_decryptProgress / math.max(1, req - 1), 0, 1)
+	local minWin = WH_CFG.DecryptMoleWindowMin or 0.58
+	local maxWin = WH_CFG.DecryptMoleWindowMax or 0.84
+	local window = maxWin - (maxWin - minWin) * progressRatio + math.random() * 0.10
+
+	local redChance = WH_CFG.DecryptRedChance or 0.25
+	local isTrapWave = (not forceGreen) and _decryptProgress >= 1 and math.random() < redChance
+
+	if isTrapWave then
+		_decryptGreenCell = 0
+		window = 0.52 + math.random() * 0.14
+		if _decryptLastGreenCell >= 1 and _decryptLastGreenCell ~= avoidTapCell then
+			_decryptRedCells[_decryptLastGreenCell] = true
+		end
+		local extraReds = math.random(2, 3)
+		local pool: { number } = {}
+		for i = 1, gridSize do
+			if not _decryptRedCells[i] and i ~= avoidTapCell then
+				table.insert(pool, i)
+			end
+		end
+		for _ = 1, extraReds do
+			if #pool == 0 then
+				break
+			end
+			local pickIdx = math.random(1, #pool)
+			local chosen = pool[pickIdx]
+			table.remove(pool, pickIdx)
+			_decryptRedCells[chosen] = true
+		end
+	else
+		local greenCandidates: { number } = {}
+		for i = 1, gridSize do
+			if i ~= _decryptLastGreenCell and i ~= avoidTapCell then
+				table.insert(greenCandidates, i)
+			end
+		end
+		if #greenCandidates == 0 then
+			for i = 1, gridSize do
+				if i ~= avoidTapCell then
+					table.insert(greenCandidates, i)
+				end
+			end
+		end
+		local chosenGreen = if #greenCandidates > 0
+			then greenCandidates[math.random(1, #greenCandidates)]
+			else 1
+		_decryptGreenCell = chosenGreen
+		_decryptLastGreenCell = chosenGreen
+
+		local redCount = if _decryptProgress >= 2 then 2 else math.random(1, 2)
+		local redCandidates: { number } = {}
+		for i = 1, gridSize do
+			if i ~= chosenGreen and i ~= avoidTapCell then
+				table.insert(redCandidates, i)
+			end
+		end
+		for _ = 1, redCount do
+			if #redCandidates == 0 then
+				break
+			end
+			local pickIdx = math.random(1, #redCandidates)
+			local chosenRed = redCandidates[pickIdx]
+			table.remove(redCandidates, pickIdx)
+			_decryptRedCells[chosenRed] = true
+		end
+	end
+
+	_decryptNextWaveAt = os.clock() + window
+end
+
+local function startDecryptSession(player: Player)
+	stopDecryptSession()
+	_decryptOpenFor = player
+	local seq = _decryptSessionSeq
+	rollDecryptMoleWave(true, nil)
+
+	if _roundTrove ~= nil then
+		_roundTrove:Add(task.spawn(function()
+			while _active and _decryptOpenFor == player and _decryptSessionSeq == seq do
+				if os.clock() >= _decryptNextWaveAt then
+					rollDecryptMoleWave(false, nil)
+					broadcastState(nil)
+				end
+				task.wait(0.08)
+			end
+		end))
 	end
 end
 
@@ -497,9 +617,7 @@ local function spawnNextCargoCrate(suppressNotice: boolean?)
 	destroyActiveCrate()
 	_activeCrateCodeSolved = false
 	_codeRevealedUntil = 0
-	_decryptOpenFor = nil
-	_decryptProgress = 0
-	_decryptTargetChannel = math.random(1, 4)
+	stopDecryptSession()
 	_activeCrateClampsDone = 0
 	_lockpickOpenFor = nil
 
@@ -670,8 +788,7 @@ local function assignRolesForCycle(stepIndex: number): Player?
 		unhidePlayer(player)
 	end
 	_lockpickOpenFor = nil
-	_decryptOpenFor = nil
-	_decryptProgress = 0
+	stopDecryptSession()
 	_codeRevealedUntil = 0
 	for _, p in ipairs(_participants) do
 		clearPlayerCamera(p)
@@ -774,8 +891,7 @@ local function finishRound(success: boolean, reason: string)
 	_transitionSeq += 1
 	_roleTransitionHold = false
 	_lockpickOpenFor = nil
-	_decryptOpenFor = nil
-	_decryptProgress = 0
+	stopDecryptSession()
 	_codeRevealedUntil = 0
 
 	for player in pairs(_hidingState) do
@@ -884,7 +1000,7 @@ local function handleClientAction(player: Player, payload: unknown)
 		return
 	end
 	local now = os.clock()
-	if now - (_lastActionTime[player] or 0) < 0.12 then
+	if now - (_lastActionTime[player] or 0) < 0.08 then
 		return
 	end
 	_lastActionTime[player] = now
@@ -922,17 +1038,14 @@ local function handleClientAction(player: Player, payload: unknown)
 			})
 			return
 		end
-		_decryptOpenFor = player
-		_decryptProgress = 0
-		_decryptTargetChannel = math.random(1, 4)
+		startDecryptSession(player)
 		broadcastState(nil)
 		return
 	end
 
 	if action == "CloseDecrypt" then
 		if _decryptOpenFor == player then
-			_decryptOpenFor = nil
-			_decryptProgress = 0
+			stopDecryptSession()
 			broadcastState(nil)
 		end
 		return
@@ -951,14 +1064,13 @@ local function handleClientAction(player: Player, payload: unknown)
 		if rawCh == nil then
 			return
 		end
-		local ch = math.floor(rawCh)
-		local req = WH_CFG.DecryptTapsRequired or 4
-		if ch == _decryptTargetChannel then
+		local cell = math.floor(rawCh)
+		local req = WH_CFG.DecryptTapsRequired or 5
+		if _decryptGreenCell > 0 and cell == _decryptGreenCell then
 			_decryptProgress += 1
 			if _decryptProgress >= req then
 				local ttl = WH_CFG.CodeVisibleSeconds or 10
-				_decryptOpenFor = nil
-				_decryptProgress = 0
+				stopDecryptSession()
 				_activeCrateCode = generateCode()
 				_codeRevealedUntil = now + ttl
 				updateManifestSurface()
@@ -971,22 +1083,22 @@ local function handleClientAction(player: Player, payload: unknown)
 					),
 				})
 			else
-				_decryptTargetChannel = ((_decryptTargetChannel - 1 + math.random(1, 3)) % 4) + 1
+				rollDecryptMoleWave(true, cell)
 				broadcastState({
 					Feedback = "DecryptStep",
 				})
 			end
-		else
+		elseif _decryptRedCells[cell] == true then
 			_decryptProgress = 0
-			_decryptTargetChannel = math.random(1, 4)
 			local char = player.Character
 			local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
 			if root ~= nil and root:IsA("BasePart") then
 				NoiseService.AddNoise(8, root.Position)
 			end
+			rollDecryptMoleWave(true, cell)
 			broadcastState({
 				Feedback = "DecryptFail",
-				Notice = "Сбой канала связи! Дешифровка сброшена.",
+				Notice = "Красная кнопка! Прогресс сброшен, начинай заново!",
 			})
 		end
 		return
@@ -1129,8 +1241,7 @@ local function handleClientAction(player: Player, payload: unknown)
 			_lockpickOpenFor = nil
 		end
 		if _decryptOpenFor == player and targetRole ~= "Coordinator" then
-			_decryptOpenFor = nil
-			_decryptProgress = 0
+			stopDecryptSession()
 		end
 		_roles[player] = targetRole :: WarehouseRole
 		player:SetAttribute("WarehouseRole", targetRole)
@@ -1179,8 +1290,7 @@ local function handleDropoff(player: Player)
 		local seq = _transitionSeq
 		_roleTransitionHold = true
 		_lockpickOpenFor = nil
-		_decryptOpenFor = nil
-		_decryptProgress = 0
+		stopDecryptSession()
 		_codeRevealedUntil = 0
 
 		for hPlayer in pairs(_hidingState) do
@@ -1251,8 +1361,7 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 		_lockpickOpenFor = nil
 	end
 	if _decryptOpenFor == leavingPlayer then
-		_decryptOpenFor = nil
-		_decryptProgress = 0
+		stopDecryptSession()
 	end
 
 	local remaining: { Player } = {}
@@ -1358,9 +1467,7 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	_deliveredCount = 0
 	_carryingPlayer = nil
 	_lockpickOpenFor = nil
-	_decryptOpenFor = nil
-	_decryptProgress = 0
-	_decryptTargetChannel = math.random(1, 4)
+	stopDecryptSession()
 	_codeRevealedUntil = 0
 	_roleTransitionHold = false
 	_transitionSeq += 1
@@ -1542,12 +1649,10 @@ function WarehouseMinigameService.Start()
 							OpenTactical = true,
 						})
 					else
-						_decryptOpenFor = player
-						_decryptProgress = 0
-						_decryptTargetChannel = math.random(1, 4)
+						startDecryptSession(player)
 						broadcastState({
 							OpenTactical = true,
-							Notice = "Нажимай на активный канал связи (4/4), чтобы получить код на 10с!",
+							Notice = "Лови зелёную кнопку и не нажимай красную!",
 						})
 					end
 				end

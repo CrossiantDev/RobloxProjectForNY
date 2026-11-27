@@ -124,6 +124,8 @@ local _cctvIrPart: Part? = nil
 local _cctvIrLight: SpotLight? = nil
 local _cctvColorFx: ColorCorrectionEffect? = nil
 local _activeCameraIdx = 0
+local _hiddenCamParts: { BasePart } = {}
+local _hiddenExternalGuiEnabled: { [string]: boolean } = {}
 
 -- Тактический планшет (карта Координатора / пульт Диспетчера)
 local _tacticalPanel: Frame? = nil
@@ -336,6 +338,62 @@ local function playTransitionPhase(phase: string, data: { [string]: any })
 	end
 end
 
+local function restoreHiddenCameraParts()
+	for _, part in ipairs(_hiddenCamParts) do
+		if part.Parent ~= nil then
+			part.LocalTransparencyModifier = 0
+		end
+	end
+	table.clear(_hiddenCamParts)
+end
+
+local function hideCameraAssembly(camIdx: number)
+	restoreHiddenCameraParts()
+	local map = Workspace:FindFirstChild("Map")
+	local wh = if map ~= nil then map:FindFirstChild("Warehouse") else nil
+	local cams = if wh ~= nil then wh:FindFirstChild("SecurityCameras") else nil
+	local camPart = if cams ~= nil then cams:FindFirstChild("SecurityCam_" .. camIdx) else nil
+	if camPart == nil then
+		return
+	end
+	if camPart:IsA("BasePart") then
+		camPart.LocalTransparencyModifier = 1
+		table.insert(_hiddenCamParts, camPart)
+	end
+	for _, desc in ipairs(camPart:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			desc.LocalTransparencyModifier = 1
+			table.insert(_hiddenCamParts, desc)
+		end
+	end
+end
+
+local function setExternalHudsSuppressed(suppress: boolean)
+	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if playerGui == nil then
+		return
+	end
+	if suppress then
+		for _, guiName in ipairs({ "HUD_Mobile", "ItemsHudUI" }) do
+			local sg = playerGui:FindFirstChild(guiName)
+			if sg ~= nil and sg:IsA("ScreenGui") then
+				if _hiddenExternalGuiEnabled[guiName] == nil then
+					_hiddenExternalGuiEnabled[guiName] = sg.Enabled
+				end
+				sg.Enabled = false
+			end
+		end
+	else
+		for guiName, wasEnabled in pairs(_hiddenExternalGuiEnabled) do
+			local sg = playerGui:FindFirstChild(guiName)
+			if sg ~= nil and sg:IsA("ScreenGui") then
+				sg.Enabled = wasEnabled
+			end
+		end
+		table.clear(_hiddenExternalGuiEnabled)
+	end
+end
+
 local function getCameraTargetCFrame(camIdx: number): CFrame
 	local spec = CAMERA_SPECS[camIdx]
 	local map = Workspace:FindFirstChild("Map")
@@ -343,10 +401,11 @@ local function getCameraTargetCFrame(camIdx: number): CFrame
 	local cams = if wh ~= nil then wh:FindFirstChild("SecurityCameras") else nil
 	local camPart = if cams ~= nil then cams:FindFirstChild("SecurityCam_" .. camIdx) else nil
 	if camPart ~= nil and camPart:IsA("BasePart") then
-		return camPart.CFrame
+		-- Выносим виртуальную точку камеры вперёд за козырёк и линзу, чтобы LensGlass не перекрывал центр кадра
+		return camPart.CFrame * CFrame.new(0, 0, -2.5)
 	end
 	if spec ~= nil then
-		return CFrame.lookAt(spec.Pos, spec.Look)
+		return CFrame.lookAt(spec.Pos, spec.Look) * CFrame.new(0, 0, -2.5)
 	end
 	return CFrame.new(0, 22, -450)
 end
@@ -394,6 +453,8 @@ local function ensureCctvEffects()
 end
 
 local function disableCctvView()
+	restoreHiddenCameraParts()
+	setExternalHudsSuppressed(false)
 	if _activeCameraIdx == 0 and (_cctvOverlay == nil or not _cctvOverlay.Visible) then
 		return
 	end
@@ -423,6 +484,8 @@ local function applyCctvView(camIndex: number)
 	end
 	ensureCctvEffects()
 	_activeCameraIdx = camIndex
+	hideCameraAssembly(camIndex)
+	setExternalHudsSuppressed(true)
 
 	if _cctvIrLight ~= nil then
 		_cctvIrLight.Enabled = true
@@ -1173,9 +1236,9 @@ local function buildUi()
 
 	local cctvHdr = Instance.new("TextLabel")
 	cctvHdr.Name = "CameraHeader"
-	cctvHdr.AnchorPoint = Vector2.new(0, 0)
-	cctvHdr.Position = UDim2.fromScale(0.36, 0.18)
-	cctvHdr.Size = UDim2.fromScale(0.42, 0.065)
+	cctvHdr.AnchorPoint = Vector2.new(0.5, 0)
+	cctvHdr.Position = UDim2.fromScale(0.5, 0.035)
+	cctvHdr.Size = UDim2.fromScale(0.48, 0.075)
 	cctvHdr.BackgroundColor3 = Color3.fromRGB(16, 28, 22)
 	cctvHdr.BackgroundTransparency = 0.15
 	cctvHdr.TextColor3 = Color3.fromRGB(130, 255, 165)
@@ -1190,9 +1253,9 @@ local function buildUi()
 
 	local cctvStat = Instance.new("TextLabel")
 	cctvStat.Name = "CameraStatus"
-	cctvStat.AnchorPoint = Vector2.new(0, 0)
-	cctvStat.Position = UDim2.fromScale(0.36, 0.25)
-	cctvStat.Size = UDim2.fromScale(0.42, 0.045)
+	cctvStat.AnchorPoint = Vector2.new(0.5, 0)
+	cctvStat.Position = UDim2.fromScale(0.5, 0.12)
+	cctvStat.Size = UDim2.fromScale(0.48, 0.05)
 	cctvStat.BackgroundColor3 = Color3.fromRGB(20, 22, 20)
 	cctvStat.BackgroundTransparency = 0.2
 	cctvStat.TextColor3 = PALETTE.CreamText
@@ -1514,12 +1577,12 @@ local function buildUi()
 		sendAction({ Action = "CloseLockpick" })
 	end)
 
-	-- 5. Миниигра дешифровки кода Координатора (4 шага -> код действует 10с)
+	-- 5. Миниигра «Поймай крота» для Координатора (белые/зелёная/красная ловушка -> код на 10с)
 	local decrypt = Instance.new("Frame")
 	decrypt.Name = "DecryptPanel"
 	decrypt.Visible = false
-	decrypt.Size = UDim2.fromScale(0.44, 0.54)
-	decrypt.Position = UDim2.fromScale(0.28, 0.23)
+	decrypt.Size = UDim2.fromScale(0.42, 0.68)
+	decrypt.Position = UDim2.fromScale(0.29, 0.16)
 	decrypt.BackgroundColor3 = PALETTE.PanelBg
 	decrypt.BackgroundTransparency = 0.04
 	decrypt.Parent = gui
@@ -1529,68 +1592,65 @@ local function buildUi()
 
 	local decTitle = Instance.new("TextLabel")
 	decTitle.Name = "Title"
-	decTitle.Size = UDim2.fromScale(1, 0.14)
+	decTitle.Size = UDim2.fromScale(1, 0.12)
 	decTitle.BackgroundColor3 = PALETTE.SovietRed
 	decTitle.TextColor3 = PALETTE.CreamText
 	decTitle.Font = Enum.Font.GothamBold
 	decTitle.TextScaled = true
-	decTitle.Text = "ДЕШИФРАТОР КОДА (10с)"
+	decTitle.Text = "ПЕРЕХВАТ КОДА (10с)"
 	decTitle.Parent = decrypt
 	addCorner(decTitle, 10)
 	addTextConstraint(decTitle, 13, 22)
 
 	local decHint = Instance.new("TextLabel")
 	decHint.Name = "HintLabel"
-	decHint.Size = UDim2.fromScale(0.92, 0.11)
-	decHint.Position = UDim2.fromScale(0.04, 0.16)
+	decHint.Size = UDim2.fromScale(0.92, 0.09)
+	decHint.Position = UDim2.fromScale(0.04, 0.13)
 	decHint.BackgroundTransparency = 1
 	decHint.TextColor3 = PALETTE.Paper
 	decHint.Font = Enum.Font.GothamMedium
 	decHint.TextWrapped = true
 	decHint.TextScaled = true
-	decHint.Text = "Нажми подсвеченный зелёным канал связи"
+	decHint.Text =
+		"Жми на зелёную! Красная сбрасывает прогресс."
 	decHint.Parent = decrypt
-	addTextConstraint(decHint, 11, 18)
+	addTextConstraint(decHint, 10, 17)
 
 	local decProg = Instance.new("TextLabel")
 	decProg.Name = "ProgressLabel"
-	decProg.Size = UDim2.fromScale(0.92, 0.09)
-	decProg.Position = UDim2.fromScale(0.04, 0.28)
+	decProg.Size = UDim2.fromScale(0.92, 0.08)
+	decProg.Position = UDim2.fromScale(0.04, 0.22)
 	decProg.BackgroundTransparency = 1
 	decProg.TextColor3 = PALETTE.Amber
 	decProg.Font = Enum.Font.Code
 	decProg.TextScaled = true
-	decProg.Text = "ПРОГРЕСС: 0 / 4"
+	decProg.Text = "ПОЙМАНО: 0 / 5"
 	decProg.Parent = decrypt
 	addTextConstraint(decProg, 14, 24)
 	_decryptProgressLabel = decProg
 
 	local channelsBox = Instance.new("Frame")
 	channelsBox.Name = "ChannelsBox"
-	channelsBox.Size = UDim2.fromScale(0.92, 0.44)
-	channelsBox.Position = UDim2.fromScale(0.04, 0.39)
+	channelsBox.Size = UDim2.fromScale(0.92, 0.54)
+	channelsBox.Position = UDim2.fromScale(0.04, 0.31)
 	channelsBox.BackgroundTransparency = 1
 	channelsBox.Parent = decrypt
 
 	table.clear(_decryptChannelButtons)
-	for ch = 1, 4 do
-		local col = (ch - 1) % 2
-		local row = math.floor((ch - 1) / 2)
+	for ch = 1, 9 do
+		local col = (ch - 1) % 3
+		local row = math.floor((ch - 1) / 3)
 		local chBtn = Instance.new("TextButton")
-		chBtn.Name = "Channel_" .. ch
-		chBtn.Size = UDim2.fromScale(0.48, 0.46)
-		chBtn.Position = UDim2.fromScale(col * 0.52, row * 0.54)
-		chBtn.BackgroundColor3 = Color3.fromRGB(52, 46, 40)
-		chBtn.TextColor3 = PALETTE.CreamText
-		chBtn.Font = Enum.Font.GothamBold
-		chBtn.TextWrapped = true
-		chBtn.TextScaled = true
+		chBtn.Name = "Cell_" .. ch
+		chBtn.Size = UDim2.fromScale(0.31, 0.30)
+		chBtn.Position = UDim2.fromScale(col * 0.345, row * 0.34)
+		chBtn.BackgroundColor3 = Color3.fromRGB(246, 246, 246)
+		chBtn.AutoButtonColor = false
+		chBtn.Text = ""
 		chBtn.Modal = true
-		chBtn.Text = "КАНАЛ " .. ch
 		chBtn.Parent = channelsBox
 		addCorner(chBtn, 10)
-		addStroke(chBtn, PALETTE.Paper, 2)
-		addTextConstraint(chBtn, 14, 24)
+		addStroke(chBtn, PALETTE.DarkWood, 2)
 		chBtn.Activated:Connect(function()
 			sendAction({ Action = "DecryptTap", Channel = ch })
 		end)
@@ -1599,8 +1659,8 @@ local function buildUi()
 
 	local closeDecBtn = Instance.new("TextButton")
 	closeDecBtn.Name = "CloseDecryptBtn"
-	closeDecBtn.Size = UDim2.fromScale(0.92, 0.11)
-	closeDecBtn.Position = UDim2.fromScale(0.04, 0.86)
+	closeDecBtn.Size = UDim2.fromScale(0.92, 0.10)
+	closeDecBtn.Position = UDim2.fromScale(0.04, 0.87)
 	closeDecBtn.BackgroundColor3 = PALETTE.SovietRed
 	closeDecBtn.TextColor3 = PALETTE.CreamText
 	closeDecBtn.Font = Enum.Font.GothamBold
@@ -1690,10 +1750,6 @@ local function applyState(data: { [string]: any })
 		end
 		_lockpickVisible = false
 		return
-	end
-
-	if _rolePanel ~= nil then
-		_rolePanel.Visible = true
 	end
 
 	if typeof(data.Notice) == "string" and data.Notice ~= "" then
@@ -1809,6 +1865,10 @@ local function applyState(data: { [string]: any })
 		end
 	else
 		disableCctvView()
+	end
+
+	if _rolePanel ~= nil then
+		_rolePanel.Visible = _activeCameraIdx == 0
 	end
 
 	local hasTablet = role == "Coordinator" or role == "Dispatcher"
@@ -1948,29 +2008,38 @@ local function applyState(data: { [string]: any })
 		end
 	end
 
-	-- Окно миниигры дешифровки Координатора
+	-- Окно миниигры «Поймай крота» для Координатора
 	local decryptOpen = data.DecryptOpen == true and role == "Coordinator" and not codeSolved
 	if _decryptOverlay ~= nil then
 		_decryptOverlay.Visible = decryptOpen
 	end
 	if decryptOpen then
 		local decProgress = tonumber(data.DecryptProgress) or 0
-		local decReq = tonumber(data.DecryptRequired) or 4
-		local decTarget = tonumber(data.DecryptTarget) or 1
+		local decReq = tonumber(data.DecryptRequired) or 5
+		local greenCell = tonumber(data.DecryptGreen) or 0
+		local redSet: { [number]: boolean } = {}
+		if typeof(data.DecryptReds) == "table" then
+			for _, cellIdx in ipairs(data.DecryptReds :: { number }) do
+				if typeof(cellIdx) == "number" then
+					redSet[cellIdx] = true
+				end
+			end
+		end
 		if _decryptProgressLabel ~= nil then
 			_decryptProgressLabel.Text =
-				string.format("ПРОГРЕСС: %d / %d", decProgress, decReq)
+				string.format("ПОЙМАНО: %d / %d", decProgress, decReq)
 		end
-		for ch = 1, 4 do
+		for ch = 1, #_decryptChannelButtons do
 			local btn = _decryptChannelButtons[ch]
 			if btn ~= nil then
-				local isTarget = ch == decTarget
-				btn.BackgroundColor3 = if isTarget
-					then PALETTE.PineGreen
-					else Color3.fromRGB(52, 46, 40)
-				btn.Text = if isTarget
-					then string.format("КАНАЛ %d\n[ НАЖМИ ]", ch)
-					else string.format("КАНАЛ %d", ch)
+				btn.Text = ""
+				if greenCell > 0 and ch == greenCell then
+					btn.BackgroundColor3 = Color3.fromRGB(46, 185, 78)
+				elseif redSet[ch] then
+					btn.BackgroundColor3 = Color3.fromRGB(210, 42, 38)
+				else
+					btn.BackgroundColor3 = Color3.fromRGB(246, 246, 246)
+				end
 			end
 		end
 	end
@@ -2048,6 +2117,9 @@ function WarehouseMinigameController.Start()
 					cam.CFrame = targetCf
 					if _cctvIrPart ~= nil then
 						_cctvIrPart.CFrame = targetCf
+					end
+					if #_hiddenCamParts == 0 then
+						hideCameraAssembly(_activeCameraIdx)
 					end
 				end
 			end
