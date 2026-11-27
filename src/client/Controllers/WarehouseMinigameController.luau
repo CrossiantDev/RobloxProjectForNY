@@ -4,6 +4,7 @@ local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
@@ -46,8 +47,8 @@ local CAMERA_SPECS: { { Id: number, Short: string, Title: string, Pos: Vector3, 
 			Id = 1,
 			Short = "К1",
 			Title = "КАМ-1 • Сектор А (Лифт)",
-			Pos = Vector3.new(-178, 22, -320),
-			Look = Vector3.new(-180, 10, -580),
+			Pos = Vector3.new(-178, 23, -288.5),
+			Look = Vector3.new(-176, 9, -490),
 		},
 		[2] = {
 			Id = 2,
@@ -60,14 +61,14 @@ local CAMERA_SPECS: { { Id: number, Short: string, Title: string, Pos: Vector3, 
 			Id = 3,
 			Short = "К3",
 			Title = "КАМ-3 • Сектор Б",
-			Pos = Vector3.new(48, 22, -320),
+			Pos = Vector3.new(48, 23, -288.5),
 			Look = Vector3.new(48, 10, -610),
 		},
 		[4] = {
 			Id = 4,
 			Short = "К4",
 			Title = "КАМ-4 • Сектор В",
-			Pos = Vector3.new(-180, 22, -1010),
+			Pos = Vector3.new(-180, 23, -1041.5),
 			Look = Vector3.new(-180, 10, -730),
 		},
 		[5] = {
@@ -81,7 +82,7 @@ local CAMERA_SPECS: { { Id: number, Short: string, Title: string, Pos: Vector3, 
 			Id = 6,
 			Short = "К6",
 			Title = "КАМ-6 • Сектор Г",
-			Pos = Vector3.new(48, 22, -1010),
+			Pos = Vector3.new(48, 23, -1041.5),
 			Look = Vector3.new(48, 10, -720),
 		},
 	}
@@ -95,11 +96,23 @@ local _roleHeader: TextLabel? = nil
 local _roleBody: TextLabel? = nil
 local _toggleTabletBtn: TextButton? = nil
 local _openCctvBtn: TextButton? = nil
+local _openDecryptBtn: TextButton? = nil
 local _debugRolesRow: Frame? = nil
 local _noticeLabel: TextLabel? = nil
-local _deliveryBanner: Frame? = nil
-local _deliveryCountLabel: TextLabel? = nil
-local _deliveryNextLabel: TextLabel? = nil
+
+-- Кинематографичный переход смены ролей на чёрном экране
+local _transitionGui: ScreenGui? = nil
+local _transitionCurtain: Frame? = nil
+local _transitionTextBox: Frame? = nil
+local _transitionCountLabel: TextLabel? = nil
+local _transitionNextLabel: TextLabel? = nil
+local _transitionRoleLabel: TextLabel? = nil
+local _transitionTween: Tween? = nil
+
+-- Миниигра дешифровки кода Координатора
+local _decryptOverlay: Frame? = nil
+local _decryptProgressLabel: TextLabel? = nil
+local _decryptChannelButtons: { TextButton } = {}
 
 -- Камеры видеонаблюдения Диспетчера
 local _cctvOverlay: Frame? = nil
@@ -142,7 +155,7 @@ local _zoneWidth = 0.24
 local _lockpickVisible = false
 local _codeSolved = false
 local _noticeSeq = 0
-local _deliverySeq = 0
+local _inRoleTransition = false
 local _tacticalExpanded = true
 local _lastRole = ""
 local _lastState: { [string]: any }? = nil
@@ -199,20 +212,128 @@ local function showNotice(text: string, isAlert: boolean?)
 	end)
 end
 
-local function showDeliveryBanner(delivered: number, total: number, nextRunnerName: string)
-	if _deliveryBanner == nil or _deliveryCountLabel == nil or _deliveryNextLabel == nil then
+local function stopTransitionTween()
+	if _transitionTween ~= nil then
+		_transitionTween:Cancel()
+		_transitionTween = nil
+	end
+end
+
+local function setTransitionTextAlpha(alpha: number)
+	if _transitionCountLabel ~= nil then
+		_transitionCountLabel.TextTransparency = alpha
+	end
+	if _transitionNextLabel ~= nil then
+		_transitionNextLabel.TextTransparency = alpha
+	end
+	if _transitionRoleLabel ~= nil then
+		_transitionRoleLabel.TextTransparency = alpha
+	end
+end
+
+local function tweenTransitionLabels(targetAlpha: number, duration: number)
+	local info = TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	for _, lbl in ipairs({ _transitionCountLabel, _transitionNextLabel, _transitionRoleLabel }) do
+		if lbl ~= nil then
+			TweenService:Create(lbl, info, { TextTransparency = targetAlpha }):Play()
+		end
+	end
+end
+
+local function playTransitionPhase(phase: string, data: { [string]: any })
+	stopTransitionTween()
+	if _transitionGui == nil or _transitionCurtain == nil or _transitionTextBox == nil then
 		return
 	end
-	_deliverySeq += 1
-	local seq = _deliverySeq
-	_deliveryCountLabel.Text = string.format("%d / %d", delivered, total)
-	_deliveryNextLabel.Text = string.format("Следующий бегун: %s", nextRunnerName)
-	_deliveryBanner.Visible = true
-	task.delay(4.2, function()
-		if _deliverySeq == seq and _deliveryBanner ~= nil then
-			_deliveryBanner.Visible = false
+
+	if phase == "FadeIn" then
+		_inRoleTransition = true
+		_transitionGui.Enabled = true
+		_transitionTextBox.Visible = false
+		setTransitionTextAlpha(1)
+		_transitionCurtain.Visible = true
+		local tween = TweenService:Create(
+			_transitionCurtain,
+			TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ BackgroundTransparency = 0 }
+		)
+		_transitionTween = tween
+		tween:Play()
+	elseif phase == "ShowText" then
+		_inRoleTransition = true
+		_transitionGui.Enabled = true
+		_transitionCurtain.Visible = true
+		_transitionCurtain.BackgroundTransparency = 0
+
+		local banner = data.TransitionBanner :: {
+			Delivered: number?,
+			Total: number?,
+			NextRunner: string?,
+		}?
+		local delivered = if banner ~= nil
+			then (tonumber(banner.Delivered) or 1)
+			else (tonumber(data.Delivered) or 1)
+		local total = if banner ~= nil
+			then (tonumber(banner.Total) or 3)
+			else (tonumber(data.TargetDeliveries) or 3)
+		local nextRunner = if banner ~= nil then tostring(banner.NextRunner or "?") else "?"
+
+		local role = tostring(data.Role or "Spectator")
+		local roleText = if role == "Runner"
+			then "Твоя роль: БЕГУН"
+			elseif role == "Dispatcher" then "Твоя роль: ДИСПЕТЧЕР"
+			elseif role == "Coordinator" then "Твоя роль: КООРДИНАТОР"
+			else "НАБЛЮДАТЕЛЬ"
+
+		if _transitionCountLabel ~= nil then
+			_transitionCountLabel.Text = string.format("%d / %d", delivered, total)
 		end
-	end)
+		if _transitionNextLabel ~= nil then
+			_transitionNextLabel.Text =
+				string.format("Следующий бегун: %s", nextRunner)
+		end
+		if _transitionRoleLabel ~= nil then
+			_transitionRoleLabel.Text = roleText
+		end
+
+		setTransitionTextAlpha(1)
+		_transitionTextBox.Visible = true
+		tweenTransitionLabels(0, 0.35)
+	elseif phase == "FadeOut" then
+		_inRoleTransition = false
+		_transitionGui.Enabled = true
+		_transitionCurtain.Visible = true
+		tweenTransitionLabels(1, 0.25)
+
+		local tween = TweenService:Create(
+			_transitionCurtain,
+			TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
+			{ BackgroundTransparency = 1 }
+		)
+		_transitionTween = tween
+		tween.Completed:Connect(function()
+			if _transitionTween == tween and not _inRoleTransition then
+				_transitionTween = nil
+				if _transitionTextBox ~= nil then
+					_transitionTextBox.Visible = false
+				end
+				if _transitionCurtain ~= nil then
+					_transitionCurtain.Visible = false
+				end
+				if _transitionGui ~= nil then
+					_transitionGui.Enabled = false
+				end
+			end
+		end)
+		tween:Play()
+	elseif phase == "Reset" then
+		_inRoleTransition = false
+		_transitionTextBox.Visible = false
+		setTransitionTextAlpha(1)
+		_transitionCurtain.BackgroundTransparency = 1
+		_transitionCurtain.Visible = false
+		_transitionGui.Enabled = false
+	end
 end
 
 local function getCameraTargetCFrame(camIdx: number): CFrame
@@ -663,6 +784,43 @@ local function rebuildTacticalControls(role: string, data: { [string]: any })
 	end
 
 	if role == "Coordinator" then
+		local canSeeCode = data.CanSeeCode == true
+		local codeSolved = data.CodeSolved == true
+		local codeLeft = tonumber(data.CodeTimeLeft) or 0
+		local decryptBtn = Instance.new("TextButton")
+		decryptBtn.Name = "TacticalDecryptBtn"
+		decryptBtn.Size = UDim2.fromScale(1, 0.23)
+		decryptBtn.Position = UDim2.fromScale(0, 0)
+		decryptBtn.Font = Enum.Font.GothamBold
+		decryptBtn.TextScaled = true
+		decryptBtn.Modal = true
+		if codeSolved then
+			decryptBtn.BackgroundColor3 = Color3.fromRGB(78, 72, 66)
+			decryptBtn.TextColor3 = PALETTE.CreamText
+			decryptBtn.Text = "ПЛОМБА ЯЩИКА УЖЕ СНЯТА"
+		elseif canSeeCode and codeLeft > 0 then
+			decryptBtn.BackgroundColor3 = PALETTE.PineGreen
+			decryptBtn.TextColor3 = PALETTE.CreamText
+			decryptBtn.Text = string.format(
+				"КОД %s АКТИВЕН (%dс)",
+				tostring(data.CrateCode or "---"),
+				codeLeft
+			)
+		else
+			decryptBtn.BackgroundColor3 = PALETTE.Amber
+			decryptBtn.TextColor3 = PALETTE.Ink
+			decryptBtn.Text = "РАСШИФРОВАТЬ КОД (10с)"
+		end
+		decryptBtn.Parent = _tacticalButtonsBox
+		addCorner(decryptBtn, 8)
+		addStroke(decryptBtn, PALETTE.Paper, 1.5)
+		addTextConstraint(decryptBtn, 12, 20)
+		decryptBtn.Activated:Connect(function()
+			if not codeSolved then
+				sendAction({ Action = "OpenDecrypt" })
+			end
+		end)
+
 		local cds = data.DecoyCooldowns :: { number }?
 		local sectors = {
 			{ Id = 1, Title = "ВКЛЮЧИТЬ СИРЕНУ В СЕКТОРЕ Б" },
@@ -673,8 +831,8 @@ local function rebuildTacticalControls(role: string, data: { [string]: any })
 			local cd = if cds ~= nil then (cds[spec.Id] or 0) else 0
 			local btn = Instance.new("TextButton")
 			btn.Name = "TacticalDecoy_" .. spec.Id
-			btn.Size = UDim2.fromScale(1, 0.30)
-			btn.Position = UDim2.fromScale(0, (idx - 1) * 0.34)
+			btn.Size = UDim2.fromScale(1, 0.22)
+			btn.Position = UDim2.fromScale(0, 0.26 + (idx - 1) * 0.25)
 			btn.BackgroundColor3 = if cd <= 0 then PALETTE.Amber else Color3.fromRGB(78, 72, 66)
 			btn.TextColor3 = if cd <= 0 then PALETTE.Ink else PALETTE.CreamText
 			btn.Font = Enum.Font.GothamBold
@@ -684,7 +842,7 @@ local function rebuildTacticalControls(role: string, data: { [string]: any })
 			btn.Parent = _tacticalButtonsBox
 			addCorner(btn, 8)
 			addStroke(btn, PALETTE.Paper, 1.5)
-			addTextConstraint(btn, 12, 20)
+			addTextConstraint(btn, 11, 18)
 			btn.Activated:Connect(function()
 				if cd <= 0 then
 					sendAction({ Action = "TriggerDecoy", DecoyIndex = spec.Id })
@@ -841,6 +999,27 @@ local function buildUi()
 		end
 	end)
 
+	local openDecryptBtn = Instance.new("TextButton")
+	openDecryptBtn.Name = "OpenDecryptBtn"
+	openDecryptBtn.Visible = false
+	openDecryptBtn.Size = UDim2.fromScale(0.45, 0.24)
+	openDecryptBtn.Position = UDim2.fromScale(0.52, 0.72)
+	openDecryptBtn.BackgroundColor3 = PALETTE.Amber
+	openDecryptBtn.TextColor3 = PALETTE.Ink
+	openDecryptBtn.Font = Enum.Font.GothamBold
+	openDecryptBtn.TextScaled = true
+	openDecryptBtn.Modal = true
+	openDecryptBtn.Text = "КОД (10с)"
+	openDecryptBtn.Parent = rolePanel
+	addCorner(openDecryptBtn, 6)
+	addStroke(openDecryptBtn, PALETTE.DarkWood, 1.5)
+	addTextConstraint(openDecryptBtn, 10, 16)
+	_openDecryptBtn = openDecryptBtn
+
+	openDecryptBtn.Activated:Connect(function()
+		sendAction({ Action = "OpenDecrypt" })
+	end)
+
 	-- Кнопки быстрого переключения ролей для соло-теста в Studio
 	local debugRow = Instance.new("Frame")
 	debugRow.Name = "DebugRolesRow"
@@ -893,45 +1072,83 @@ local function buildUi()
 	addTextConstraint(notice, 13, 22)
 	_noticeLabel = notice
 
-	-- 2б. Баннер смены ролей после доставки коробки (1/3 + Следующий бегун)
-	local deliveryBanner = Instance.new("Frame")
-	deliveryBanner.Name = "DeliveryBanner"
-	deliveryBanner.Visible = false
-	deliveryBanner.AnchorPoint = Vector2.new(0, 0)
-	deliveryBanner.Position = UDim2.fromScale(0.36, 0.18)
-	deliveryBanner.Size = UDim2.fromScale(0.42, 0.16)
-	deliveryBanner.BackgroundColor3 = PALETTE.PanelBg
-	deliveryBanner.BackgroundTransparency = 0.06
-	deliveryBanner.Parent = gui
-	addCorner(deliveryBanner, 12)
-	addStroke(deliveryBanner, PALETTE.Amber, 3)
-	_deliveryBanner = deliveryBanner
+	-- 2б. Полноэкранная чёрная шторка смены ролей после доставки коробки
+	local oldTrans = playerGui:FindFirstChild("WarehouseTransitionUI")
+	if oldTrans ~= nil then
+		oldTrans:Destroy()
+	end
+	local transitionGui = Instance.new("ScreenGui")
+	transitionGui.Name = "WarehouseTransitionUI"
+	transitionGui.ResetOnSpawn = false
+	transitionGui.ScreenInsets = Enum.ScreenInsets.None
+	transitionGui.IgnoreGuiInset = true
+	transitionGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	transitionGui.DisplayOrder = 50
+	transitionGui.Enabled = false
+	transitionGui.Parent = playerGui
+	_trove:Add(transitionGui)
+	_transitionGui = transitionGui
 
-	local dCount = Instance.new("TextLabel")
-	dCount.Name = "CountLabel"
-	dCount.Size = UDim2.fromScale(0.94, 0.56)
-	dCount.Position = UDim2.fromScale(0.03, 0.04)
-	dCount.BackgroundTransparency = 1
-	dCount.TextColor3 = PALETTE.Amber
-	dCount.Font = Enum.Font.Code
-	dCount.TextScaled = true
-	dCount.Text = "1 / 3"
-	dCount.Parent = deliveryBanner
-	addTextConstraint(dCount, 24, 46)
-	_deliveryCountLabel = dCount
+	local curtain = Instance.new("Frame")
+	curtain.Name = "Curtain"
+	curtain.Visible = false
+	curtain.Size = UDim2.fromScale(1, 1)
+	curtain.BackgroundColor3 = Color3.new(0, 0, 0)
+	curtain.BackgroundTransparency = 1
+	curtain.BorderSizePixel = 0
+	curtain.Parent = transitionGui
+	_transitionCurtain = curtain
 
-	local dNext = Instance.new("TextLabel")
-	dNext.Name = "NextRunnerLabel"
-	dNext.Size = UDim2.fromScale(0.94, 0.34)
-	dNext.Position = UDim2.fromScale(0.03, 0.62)
-	dNext.BackgroundTransparency = 1
-	dNext.TextColor3 = PALETTE.CreamText
-	dNext.Font = Enum.Font.GothamBold
-	dNext.TextScaled = true
-	dNext.Text = "Следующий бегун: —"
-	dNext.Parent = deliveryBanner
-	addTextConstraint(dNext, 13, 24)
-	_deliveryNextLabel = dNext
+	local centerBox = Instance.new("Frame")
+	centerBox.Name = "CenterBox"
+	centerBox.Visible = false
+	centerBox.Size = UDim2.fromScale(0.76, 0.34)
+	centerBox.Position = UDim2.fromScale(0.12, 0.33)
+	centerBox.BackgroundTransparency = 1
+	centerBox.Parent = curtain
+	_transitionTextBox = centerBox
+
+	local tCount = Instance.new("TextLabel")
+	tCount.Name = "CountLabel"
+	tCount.Size = UDim2.fromScale(1, 0.44)
+	tCount.Position = UDim2.fromScale(0, 0)
+	tCount.BackgroundTransparency = 1
+	tCount.TextColor3 = PALETTE.Amber
+	tCount.TextTransparency = 1
+	tCount.Font = Enum.Font.Code
+	tCount.TextScaled = true
+	tCount.Text = "1 / 3"
+	tCount.Parent = centerBox
+	addTextConstraint(tCount, 32, 68)
+	_transitionCountLabel = tCount
+
+	local tNext = Instance.new("TextLabel")
+	tNext.Name = "NextRunnerLabel"
+	tNext.Size = UDim2.fromScale(1, 0.28)
+	tNext.Position = UDim2.fromScale(0, 0.48)
+	tNext.BackgroundTransparency = 1
+	tNext.TextColor3 = PALETTE.CreamText
+	tNext.TextTransparency = 1
+	tNext.Font = Enum.Font.GothamBold
+	tNext.TextScaled = true
+	tNext.Text = "Следующий бегун: —"
+	tNext.Parent = centerBox
+	addTextConstraint(tNext, 18, 34)
+	_transitionNextLabel = tNext
+
+	local tRole = Instance.new("TextLabel")
+	tRole.Name = "RoleLabel"
+	tRole.Size = UDim2.fromScale(1, 0.20)
+	tRole.Position = UDim2.fromScale(0, 0.80)
+	tRole.BackgroundTransparency = 1
+	tRole.TextColor3 = PALETTE.Paper
+	tRole.TextTransparency = 1
+	tRole.Font = Enum.Font.GothamMedium
+	tRole.TextScaled = true
+	tRole.Text = "Твоя роль: —"
+	tRole.Parent = centerBox
+	addTextConstraint(tRole, 14, 24)
+	_transitionRoleLabel = tRole
 
 	-- 2в. Полноэкранный режим CCTV-камер Диспетчера
 	local cctv = Instance.new("Frame")
@@ -1296,6 +1513,109 @@ local function buildUi()
 		_lockpickVisible = false
 		sendAction({ Action = "CloseLockpick" })
 	end)
+
+	-- 5. Миниигра дешифровки кода Координатора (4 шага -> код действует 10с)
+	local decrypt = Instance.new("Frame")
+	decrypt.Name = "DecryptPanel"
+	decrypt.Visible = false
+	decrypt.Size = UDim2.fromScale(0.44, 0.54)
+	decrypt.Position = UDim2.fromScale(0.28, 0.23)
+	decrypt.BackgroundColor3 = PALETTE.PanelBg
+	decrypt.BackgroundTransparency = 0.04
+	decrypt.Parent = gui
+	addCorner(decrypt, 12)
+	addStroke(decrypt, PALETTE.Amber, 3)
+	_decryptOverlay = decrypt
+
+	local decTitle = Instance.new("TextLabel")
+	decTitle.Name = "Title"
+	decTitle.Size = UDim2.fromScale(1, 0.14)
+	decTitle.BackgroundColor3 = PALETTE.SovietRed
+	decTitle.TextColor3 = PALETTE.CreamText
+	decTitle.Font = Enum.Font.GothamBold
+	decTitle.TextScaled = true
+	decTitle.Text = "ДЕШИФРАТОР КОДА (10с)"
+	decTitle.Parent = decrypt
+	addCorner(decTitle, 10)
+	addTextConstraint(decTitle, 13, 22)
+
+	local decHint = Instance.new("TextLabel")
+	decHint.Name = "HintLabel"
+	decHint.Size = UDim2.fromScale(0.92, 0.11)
+	decHint.Position = UDim2.fromScale(0.04, 0.16)
+	decHint.BackgroundTransparency = 1
+	decHint.TextColor3 = PALETTE.Paper
+	decHint.Font = Enum.Font.GothamMedium
+	decHint.TextWrapped = true
+	decHint.TextScaled = true
+	decHint.Text = "Нажми подсвеченный зелёным канал связи"
+	decHint.Parent = decrypt
+	addTextConstraint(decHint, 11, 18)
+
+	local decProg = Instance.new("TextLabel")
+	decProg.Name = "ProgressLabel"
+	decProg.Size = UDim2.fromScale(0.92, 0.09)
+	decProg.Position = UDim2.fromScale(0.04, 0.28)
+	decProg.BackgroundTransparency = 1
+	decProg.TextColor3 = PALETTE.Amber
+	decProg.Font = Enum.Font.Code
+	decProg.TextScaled = true
+	decProg.Text = "ПРОГРЕСС: 0 / 4"
+	decProg.Parent = decrypt
+	addTextConstraint(decProg, 14, 24)
+	_decryptProgressLabel = decProg
+
+	local channelsBox = Instance.new("Frame")
+	channelsBox.Name = "ChannelsBox"
+	channelsBox.Size = UDim2.fromScale(0.92, 0.44)
+	channelsBox.Position = UDim2.fromScale(0.04, 0.39)
+	channelsBox.BackgroundTransparency = 1
+	channelsBox.Parent = decrypt
+
+	table.clear(_decryptChannelButtons)
+	for ch = 1, 4 do
+		local col = (ch - 1) % 2
+		local row = math.floor((ch - 1) / 2)
+		local chBtn = Instance.new("TextButton")
+		chBtn.Name = "Channel_" .. ch
+		chBtn.Size = UDim2.fromScale(0.48, 0.46)
+		chBtn.Position = UDim2.fromScale(col * 0.52, row * 0.54)
+		chBtn.BackgroundColor3 = Color3.fromRGB(52, 46, 40)
+		chBtn.TextColor3 = PALETTE.CreamText
+		chBtn.Font = Enum.Font.GothamBold
+		chBtn.TextWrapped = true
+		chBtn.TextScaled = true
+		chBtn.Modal = true
+		chBtn.Text = "КАНАЛ " .. ch
+		chBtn.Parent = channelsBox
+		addCorner(chBtn, 10)
+		addStroke(chBtn, PALETTE.Paper, 2)
+		addTextConstraint(chBtn, 14, 24)
+		chBtn.Activated:Connect(function()
+			sendAction({ Action = "DecryptTap", Channel = ch })
+		end)
+		_decryptChannelButtons[ch] = chBtn
+	end
+
+	local closeDecBtn = Instance.new("TextButton")
+	closeDecBtn.Name = "CloseDecryptBtn"
+	closeDecBtn.Size = UDim2.fromScale(0.92, 0.11)
+	closeDecBtn.Position = UDim2.fromScale(0.04, 0.86)
+	closeDecBtn.BackgroundColor3 = PALETTE.SovietRed
+	closeDecBtn.TextColor3 = PALETTE.CreamText
+	closeDecBtn.Font = Enum.Font.GothamBold
+	closeDecBtn.TextScaled = true
+	closeDecBtn.Modal = true
+	closeDecBtn.Text = "ЗАКРЫТЬ"
+	closeDecBtn.Parent = decrypt
+	addCorner(closeDecBtn, 8)
+	addTextConstraint(closeDecBtn, 13, 20)
+	closeDecBtn.Activated:Connect(function()
+		if _decryptOverlay ~= nil then
+			_decryptOverlay.Visible = false
+		end
+		sendAction({ Action = "CloseDecrypt" })
+	end)
 end
 
 local function applyState(data: { [string]: any })
@@ -1305,40 +1625,82 @@ local function applyState(data: { [string]: any })
 	end
 
 	local active = data.Active == true
-	if _rolePanel ~= nil then
-		_rolePanel.Visible = active
+	if typeof(data.TransitionPhase) == "string" then
+		playTransitionPhase(data.TransitionPhase, data)
 	end
 
-	if typeof(data.DeliveryBanner) == "table" then
-		local db =
-			data.DeliveryBanner :: { Delivered: number?, Total: number?, NextRunner: string? }
-		showDeliveryBanner(
-			tonumber(db.Delivered) or 0,
-			tonumber(db.Total) or 3,
-			tostring(db.NextRunner or "?")
+	if
+		data.TransitionPhase ~= "FadeOut"
+		and data.TransitionPhase ~= "Reset"
+		and (
+			data.RoleTransitionHold == true
+			or data.TransitionPhase == "FadeIn"
+			or data.TransitionPhase == "ShowText"
 		)
-	end
-
-	if typeof(data.Notice) == "string" and data.Notice ~= "" then
-		local isAlert = data.Feedback == "CodeFail" or data.Feedback == "ClampFail"
-		showNotice(data.Notice, isAlert)
+	then
+		_inRoleTransition = true
+	elseif
+		data.TransitionPhase == "FadeOut"
+		or data.TransitionPhase == "Reset"
+		or data.RoleTransitionHold == false
+	then
+		_inRoleTransition = false
 	end
 
 	if not active then
+		playTransitionPhase("Reset", data)
 		disableCctvView()
-		if _deliveryBanner ~= nil then
-			_deliveryBanner.Visible = false
+		if _rolePanel ~= nil then
+			_rolePanel.Visible = false
 		end
 		if _lockpickOverlay ~= nil then
 			_lockpickOverlay.Visible = false
 		end
+		if _decryptOverlay ~= nil then
+			_decryptOverlay.Visible = false
+		end
 		if _tacticalPanel ~= nil then
 			_tacticalPanel.Visible = false
+		end
+		if typeof(data.Notice) == "string" and data.Notice ~= "" then
+			showNotice(data.Notice, false)
 		end
 		_lockpickVisible = false
 		_enteredDigits = ""
 		_lastRole = ""
 		return
+	end
+
+	if _inRoleTransition then
+		disableCctvView()
+		if _rolePanel ~= nil then
+			_rolePanel.Visible = false
+		end
+		if _tacticalPanel ~= nil then
+			_tacticalPanel.Visible = false
+		end
+		if _lockpickOverlay ~= nil then
+			_lockpickOverlay.Visible = false
+		end
+		if _decryptOverlay ~= nil then
+			_decryptOverlay.Visible = false
+		end
+		if _noticeLabel ~= nil then
+			_noticeLabel.Visible = false
+		end
+		_lockpickVisible = false
+		return
+	end
+
+	if _rolePanel ~= nil then
+		_rolePanel.Visible = true
+	end
+
+	if typeof(data.Notice) == "string" and data.Notice ~= "" then
+		local isAlert = data.Feedback == "CodeFail"
+			or data.Feedback == "ClampFail"
+			or data.Feedback == "DecryptFail"
+		showNotice(data.Notice, isAlert)
 	end
 
 	local role = tostring(data.Role or "Spectator")
@@ -1359,7 +1721,9 @@ local function applyState(data: { [string]: any })
 	local crateSector = tostring(data.CrateSector or "?")
 	local crateIndex = tonumber(data.CrateIndex) or 0
 	local crateCode = tostring(data.CrateCode or "???")
-	local canSeeCode = data.CanSeeCode == true
+	local canSeeCode = data.CanSeeCode == true and role == "Coordinator"
+	local codeTimeLeft = tonumber(data.CodeTimeLeft) or 0
+	local codeSolved = data.CodeSolved == true
 	local clampsDone = tonumber(data.ClampsDone) or 0
 	local clampsReq = tonumber(data.ClampsRequired) or 3
 	local runnerSector = tostring(data.RunnerSector or "?")
@@ -1368,25 +1732,29 @@ local function applyState(data: { [string]: any })
 
 	if _roleBody ~= nil then
 		if role == "Runner" then
-			local codeHint = if data.HasCoordinator == true
-				then "Узнай 3-значный код у Координатора!"
-				else "Узнай 3-значный код у Диспетчера!"
 			local taskLine = if data.Carrying == true
 				then "НЕСИ ПОСЫЛКУ К ЛИФТУ (Сектор А)!"
 				else string.format(
-					"Цель: Сектор %s • Ящик №%d\n%s",
+					"Цель: Сектор %s • Ящик №%d\nУзнай 3-значный код у Координатора!",
 					crateSector,
-					crateIndex,
-					codeHint
+					crateIndex
 				)
 			_roleBody.Text =
 				string.format("Посылки: %d/%d\n%s", delivered, targetDel, taskLine)
 		elseif role == "Coordinator" then
+			local codeDisplay = if codeSolved
+				then "СНЯТ"
+				elseif canSeeCode and codeTimeLeft > 0 then string.format(
+					"%s (%dс)",
+					crateCode,
+					codeTimeLeft
+				)
+				else "СКРЫТ (ДЕШИФРУЙ)"
 			_roleBody.Text = string.format(
 				"Посылки: %d/%d | КОД: %s\nЯщик №%d (Сектор %s) • Зажимы %d/%d\nБегун: Сектор %s (%s)",
 				delivered,
 				targetDel,
-				crateCode,
+				codeDisplay,
 				crateIndex,
 				crateSector,
 				clampsDone,
@@ -1395,28 +1763,15 @@ local function applyState(data: { [string]: any })
 				runnerStatus
 			)
 		elseif role == "Dispatcher" then
-			if canSeeCode then
-				_roleBody.Text = string.format(
-					"Посылки: %d/%d | КОД: %s\nЯщик №%d (%s) • Бегун: %s\nМонстр: Сектор %s",
-					delivered,
-					targetDel,
-					crateCode,
-					crateIndex,
-					crateSector,
-					runnerSector,
-					monsterSector
-				)
-			else
-				_roleBody.Text = string.format(
-					"Посылки: %d/%d | Груз: Сектор %s\nБегун: Сектор %s (%s)\nМонстр: Сектор %s",
-					delivered,
-					targetDel,
-					crateSector,
-					runnerSector,
-					runnerStatus,
-					monsterSector
-				)
-			end
+			_roleBody.Text = string.format(
+				"Посылки: %d/%d | Груз: Сектор %s\nБегун: Сектор %s (%s)\nМонстр: Сектор %s",
+				delivered,
+				targetDel,
+				crateSector,
+				runnerSector,
+				runnerStatus,
+				monsterSector
+			)
 		else
 			_roleBody.Text = string.format(
 				"Посылки: %d/%d | Бегун: %s",
@@ -1461,9 +1816,25 @@ local function applyState(data: { [string]: any })
 		_openCctvBtn.Visible = role == "Dispatcher"
 		_openCctvBtn.Text = if _activeCameraIdx > 0 then "ЗАКР. КАМ" else "КАМЕРЫ"
 	end
+	if _openDecryptBtn ~= nil then
+		_openDecryptBtn.Visible = role == "Coordinator"
+		if codeSolved then
+			_openDecryptBtn.Text = "ПЛОМБА СНЯТА"
+			_openDecryptBtn.BackgroundColor3 = Color3.fromRGB(78, 72, 66)
+			_openDecryptBtn.TextColor3 = PALETTE.CreamText
+		elseif canSeeCode and codeTimeLeft > 0 then
+			_openDecryptBtn.Text = string.format("КОД %dс", codeTimeLeft)
+			_openDecryptBtn.BackgroundColor3 = PALETTE.PineGreen
+			_openDecryptBtn.TextColor3 = PALETTE.CreamText
+		else
+			_openDecryptBtn.Text = "КОД (10с)"
+			_openDecryptBtn.BackgroundColor3 = PALETTE.Amber
+			_openDecryptBtn.TextColor3 = PALETTE.Ink
+		end
+	end
 	if _toggleTabletBtn ~= nil then
 		_toggleTabletBtn.Visible = hasTablet
-		_toggleTabletBtn.Size = if role == "Dispatcher"
+		_toggleTabletBtn.Size = if hasTablet
 			then UDim2.fromScale(0.45, 0.24)
 			else UDim2.fromScale(0.94, 0.24)
 		_toggleTabletBtn.Text = if _tacticalExpanded and _activeCameraIdx == 0
@@ -1515,10 +1886,20 @@ local function applyState(data: { [string]: any })
 		end
 
 		if _tacticalCodeLabel ~= nil then
-			local showCodeBox = role == "Coordinator" or canSeeCode
+			local showCodeBox = role == "Coordinator"
 			_tacticalCodeLabel.Visible = showCodeBox
 			if showCodeBox then
-				_tacticalCodeLabel.Text = string.format("КОД ПЛОМБЫ: %s", crateCode)
+				if codeSolved then
+					_tacticalCodeLabel.Text = "ПЛОМБА ЯЩИКА ВСКРЫТА"
+					_tacticalCodeLabel.TextColor3 = Color3.fromRGB(130, 255, 165)
+				elseif canSeeCode and codeTimeLeft > 0 then
+					_tacticalCodeLabel.Text =
+						string.format("КОД ПЛОМБЫ: %s (%dс)", crateCode, codeTimeLeft)
+					_tacticalCodeLabel.TextColor3 = Color3.fromRGB(130, 255, 165)
+				else
+					_tacticalCodeLabel.Text = "КОД СКРЫТ — РАСШИФРУЙ НИЖЕ"
+					_tacticalCodeLabel.TextColor3 = PALETTE.Amber
+				end
 			end
 		end
 
@@ -1567,11 +1948,38 @@ local function applyState(data: { [string]: any })
 		end
 	end
 
+	-- Окно миниигры дешифровки Координатора
+	local decryptOpen = data.DecryptOpen == true and role == "Coordinator" and not codeSolved
+	if _decryptOverlay ~= nil then
+		_decryptOverlay.Visible = decryptOpen
+	end
+	if decryptOpen then
+		local decProgress = tonumber(data.DecryptProgress) or 0
+		local decReq = tonumber(data.DecryptRequired) or 4
+		local decTarget = tonumber(data.DecryptTarget) or 1
+		if _decryptProgressLabel ~= nil then
+			_decryptProgressLabel.Text =
+				string.format("ПРОГРЕСС: %d / %d", decProgress, decReq)
+		end
+		for ch = 1, 4 do
+			local btn = _decryptChannelButtons[ch]
+			if btn ~= nil then
+				local isTarget = ch == decTarget
+				btn.BackgroundColor3 = if isTarget
+					then PALETTE.PineGreen
+					else Color3.fromRGB(52, 46, 40)
+				btn.Text = if isTarget
+					then string.format("КАНАЛ %d\n[ НАЖМИ ]", ch)
+					else string.format("КАНАЛ %d", ch)
+			end
+		end
+	end
+
 	-- Состояние окна взлома пломбы Бегуна
 	local shouldOpen = data.LockpickOpen == true and role == "Runner"
 	local wasOpen = _lockpickVisible
 	_lockpickVisible = shouldOpen
-	_codeSolved = data.CodeSolved == true
+	_codeSolved = codeSolved
 
 	if _lockpickOverlay ~= nil then
 		_lockpickOverlay.Visible = shouldOpen
@@ -1666,6 +2074,7 @@ function WarehouseMinigameController.GetLastState(): { [string]: any }?
 end
 
 function WarehouseMinigameController.Destroy()
+	stopTransitionTween()
 	disableCctvView()
 	_trove:Clean()
 end

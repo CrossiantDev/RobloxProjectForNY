@@ -55,6 +55,7 @@ local _activeCrateIndex = 0
 local _activeCrateSector = "А"
 local _activeCrateCode = "123"
 local _activeCrateCodeSolved = false
+local _codeRevealedUntil = 0
 local _activeCrateClampsDone = 0
 local _activeCrateModel: Model? = nil
 local _activeCrateAnchor: BasePart? = nil
@@ -69,6 +70,11 @@ local _lastGateToggle: { [Player]: number } = {}
 local _lastActionTime: { [Player]: number } = {}
 local _hidingState: { [Player]: { Locker: BasePart, ExitCFrame: CFrame } } = {}
 local _lockpickOpenFor: Player? = nil
+local _decryptOpenFor: Player? = nil
+local _decryptProgress = 0
+local _decryptTargetChannel = 1
+local _roleTransitionHold = false
+local _transitionSeq = 0
 local _rotationOrder: { Player } = {}
 local _activeCameras: { [Player]: number } = {}
 
@@ -333,7 +339,11 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		math.max(0, math.ceil(_decoyReadyAt[3] - now)),
 	}
 
-	local canSeeCode = isCoordinator or (isDispatcher and not hasCoordinator)
+	local codeActive = _codeRevealedUntil > 0
+		and now < _codeRevealedUntil
+		and not _activeCrateCodeSolved
+	local codeTimeLeft = if codeActive then math.max(0, math.ceil(_codeRevealedUntil - now)) else 0
+	local canSeeCode = isCoordinator and codeActive
 	local gatesCopy = { _gateStates[1], _gateStates[2], _gateStates[3], _gateStates[4] }
 	local activeCam = if isDispatcher then (_activeCameras[player] or 0) else 0
 
@@ -347,6 +357,7 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		CrateSector = _activeCrateSector,
 		CrateCode = if canSeeCode then _activeCrateCode else "???",
 		CanSeeCode = canSeeCode,
+		CodeTimeLeft = codeTimeLeft,
 		CrateNormX = crateNormX,
 		CrateNormY = crateNormY,
 		CodeSolved = _activeCrateCodeSolved,
@@ -365,6 +376,11 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		HasCoordinator = hasCoordinator,
 		ActiveCamera = activeCam,
 		LockpickOpen = _lockpickOpenFor == player,
+		DecryptOpen = (_decryptOpenFor == player and isCoordinator and not _activeCrateCodeSolved),
+		DecryptProgress = _decryptProgress,
+		DecryptRequired = WH_CFG.DecryptTapsRequired or 4,
+		DecryptTarget = _decryptTargetChannel,
+		RoleTransitionHold = _roleTransitionHold,
 		CanDebugSwitchRoles = RunService:IsStudio(),
 	}
 end
@@ -415,13 +431,26 @@ local function updateManifestSurface()
 		if not _active then
 			lbl.Text = "НАКЛАДНАЯ #66\nОЖИДАНИЕ СМЕНЫ"
 		else
+			local now = os.clock()
+			local codeText: string
+			if _activeCrateCodeSolved then
+				codeText = "ВЗЛОМАН"
+			elseif _codeRevealedUntil > 0 and now < _codeRevealedUntil then
+				codeText = string.format(
+					"%s (%dс)",
+					_activeCrateCode,
+					math.ceil(_codeRevealedUntil - now)
+				)
+			else
+				codeText = "ЗАШИФРОВАН"
+			end
 			lbl.Text = string.format(
 				"НАКЛАДНАЯ #66 (%d/%d)\nСЕКТОР: %s | ЯЩИК №%d\nКОД ПЛОМБЫ: %s\nЗАЖИМЫ: %d/%d",
 				_deliveredCount,
 				WH_CFG.TargetDeliveries,
 				_activeCrateSector,
 				_activeCrateIndex,
-				_activeCrateCode,
+				codeText,
 				_activeCrateClampsDone,
 				WH_CFG.ClampsRequired
 			)
@@ -467,6 +496,10 @@ end
 local function spawnNextCargoCrate(suppressNotice: boolean?)
 	destroyActiveCrate()
 	_activeCrateCodeSolved = false
+	_codeRevealedUntil = 0
+	_decryptOpenFor = nil
+	_decryptProgress = 0
+	_decryptTargetChannel = math.random(1, 4)
 	_activeCrateClampsDone = 0
 	_lockpickOpenFor = nil
 
@@ -637,6 +670,9 @@ local function assignRolesForCycle(stepIndex: number): Player?
 		unhidePlayer(player)
 	end
 	_lockpickOpenFor = nil
+	_decryptOpenFor = nil
+	_decryptProgress = 0
+	_codeRevealedUntil = 0
 	for _, p in ipairs(_participants) do
 		clearPlayerCamera(p)
 	end
@@ -664,7 +700,7 @@ local function assignRolesForCycle(stepIndex: number): Player?
 	if n == 1 then
 		pool = { "Runner" }
 	elseif n == 2 then
-		pool = { "Runner", "Dispatcher" }
+		pool = { "Runner", "Coordinator" }
 	elseif n == 3 then
 		pool = { "Runner", "Dispatcher", "Coordinator" }
 	else
@@ -735,7 +771,12 @@ local function finishRound(success: boolean, reason: string)
 		return
 	end
 	_active = false
+	_transitionSeq += 1
+	_roleTransitionHold = false
 	_lockpickOpenFor = nil
+	_decryptOpenFor = nil
+	_decryptProgress = 0
+	_codeRevealedUntil = 0
 
 	for player in pairs(_hidingState) do
 		unhidePlayer(player)
@@ -801,6 +842,8 @@ local function finishRound(success: boolean, reason: string)
 	updateManifestSurface()
 	broadcastState({
 		Active = false,
+		RoleTransitionHold = false,
+		TransitionPhase = "Reset",
 		Result = if success then "Victory" else "Aborted",
 		Notice = reason,
 	})
@@ -849,10 +892,102 @@ local function handleClientAction(player: Player, payload: unknown)
 	local data = payload :: { [string]: any }
 	local action = data.Action
 
+	if _roleTransitionHold and action ~= "DebugSwitchRole" then
+		return
+	end
+
 	if action == "CloseLockpick" then
 		if _lockpickOpenFor == player then
 			_lockpickOpenFor = nil
 			broadcastState(nil)
+		end
+		return
+	end
+
+	if action == "OpenDecrypt" then
+		if
+			_roles[player] ~= "Coordinator"
+			or ReviveService.IsDowned(player)
+			or _activeCrateCodeSolved
+		then
+			return
+		end
+		if _codeRevealedUntil > 0 and now < _codeRevealedUntil then
+			broadcastState({
+				Notice = string.format(
+					"Код уже расшифрован: %s (осталось %dс)",
+					_activeCrateCode,
+					math.max(1, math.ceil(_codeRevealedUntil - now))
+				),
+			})
+			return
+		end
+		_decryptOpenFor = player
+		_decryptProgress = 0
+		_decryptTargetChannel = math.random(1, 4)
+		broadcastState(nil)
+		return
+	end
+
+	if action == "CloseDecrypt" then
+		if _decryptOpenFor == player then
+			_decryptOpenFor = nil
+			_decryptProgress = 0
+			broadcastState(nil)
+		end
+		return
+	end
+
+	if action == "DecryptTap" then
+		if
+			_roles[player] ~= "Coordinator"
+			or _decryptOpenFor ~= player
+			or _activeCrateCodeSolved
+			or ReviveService.IsDowned(player)
+		then
+			return
+		end
+		local rawCh = tonumber(data.Channel)
+		if rawCh == nil then
+			return
+		end
+		local ch = math.floor(rawCh)
+		local req = WH_CFG.DecryptTapsRequired or 4
+		if ch == _decryptTargetChannel then
+			_decryptProgress += 1
+			if _decryptProgress >= req then
+				local ttl = WH_CFG.CodeVisibleSeconds or 10
+				_decryptOpenFor = nil
+				_decryptProgress = 0
+				_activeCrateCode = generateCode()
+				_codeRevealedUntil = now + ttl
+				updateManifestSurface()
+				broadcastState({
+					Feedback = "DecryptOk",
+					Notice = string.format(
+						"Код %s расшифрован! Передай Бегуну за %dс!",
+						_activeCrateCode,
+						ttl
+					),
+				})
+			else
+				_decryptTargetChannel = ((_decryptTargetChannel - 1 + math.random(1, 3)) % 4) + 1
+				broadcastState({
+					Feedback = "DecryptStep",
+				})
+			end
+		else
+			_decryptProgress = 0
+			_decryptTargetChannel = math.random(1, 4)
+			local char = player.Character
+			local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+			if root ~= nil and root:IsA("BasePart") then
+				NoiseService.AddNoise(8, root.Position)
+			end
+			broadcastState({
+				Feedback = "DecryptFail",
+				Notice = "Сбой канала связи! Дешифровка сброшена.",
+			})
 		end
 		return
 	end
@@ -866,9 +1001,17 @@ local function handleClientAction(player: Player, payload: unknown)
 			broadcastState(nil)
 			return
 		end
+		if _codeRevealedUntil <= 0 or now >= _codeRevealedUntil then
+			broadcastState({
+				Feedback = "CodeFail",
+				Notice = "Код не расшифрован или время истекло! Запроси у Координатора!",
+			})
+			return
+		end
 		local submitted = tostring(data.Code or "")
 		if submitted == _activeCrateCode then
 			_activeCrateCodeSolved = true
+			_codeRevealedUntil = 0
 			updateManifestSurface()
 			broadcastState({
 				Feedback = "CodeOk",
@@ -985,6 +1128,10 @@ local function handleClientAction(player: Player, payload: unknown)
 		if _lockpickOpenFor == player and targetRole ~= "Runner" then
 			_lockpickOpenFor = nil
 		end
+		if _decryptOpenFor == player and targetRole ~= "Coordinator" then
+			_decryptOpenFor = nil
+			_decryptProgress = 0
+		end
 		_roles[player] = targetRole :: WarehouseRole
 		player:SetAttribute("WarehouseRole", targetRole)
 
@@ -1028,26 +1175,62 @@ local function handleDropoff(player: Player)
 			)
 		)
 	else
-		for i = 1, 4 do
-			setGateOpen(i, true)
+		_transitionSeq += 1
+		local seq = _transitionSeq
+		_roleTransitionHold = true
+		_lockpickOpenFor = nil
+		_decryptOpenFor = nil
+		_decryptProgress = 0
+		_codeRevealedUntil = 0
+
+		for hPlayer in pairs(_hidingState) do
+			unhidePlayer(hPlayer)
+		end
+		for _, p in ipairs(_participants) do
+			clearPlayerCamera(p)
 		end
 		MonsterService.ResetToFarWaypoint()
-		local nextRunner = assignRolesForCycle(_deliveredCount)
-		local nextRunnerName = if nextRunner ~= nil then nextRunner.DisplayName else "?"
-		spawnNextCargoCrate(true)
+
 		broadcastState({
-			DeliveryBanner = {
-				Delivered = _deliveredCount,
-				Total = WH_CFG.TargetDeliveries,
-				NextRunner = nextRunnerName,
-			},
-			Notice = string.format(
-				"%d/%d • Следующий бегун: %s",
-				_deliveredCount,
-				WH_CFG.TargetDeliveries,
-				nextRunnerName
-			),
+			TransitionPhase = "FadeIn",
+			RoleTransitionHold = true,
 		})
+
+		if _roundTrove ~= nil then
+			_roundTrove:Add(task.spawn(function()
+				task.wait(0.55)
+				if not _active or _transitionSeq ~= seq then
+					return
+				end
+				for i = 1, 4 do
+					setGateOpen(i, true)
+				end
+				MonsterService.ResetToFarWaypoint()
+				local nextRunner = assignRolesForCycle(_deliveredCount)
+				local nextRunnerName = if nextRunner ~= nil then nextRunner.DisplayName else "?"
+				spawnNextCargoCrate(true)
+				broadcastState({
+					TransitionPhase = "ShowText",
+					RoleTransitionHold = true,
+					TransitionBanner = {
+						Delivered = _deliveredCount,
+						Total = WH_CFG.TargetDeliveries,
+						NextRunner = nextRunnerName,
+					},
+				})
+				task.wait(2.35)
+				if not _active or _transitionSeq ~= seq then
+					return
+				end
+				_roleTransitionHold = false
+				broadcastState({
+					TransitionPhase = "FadeOut",
+					RoleTransitionHold = false,
+				})
+			end))
+		else
+			_roleTransitionHold = false
+		end
 	end
 end
 
@@ -1066,6 +1249,10 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 	end
 	if _lockpickOpenFor == leavingPlayer then
 		_lockpickOpenFor = nil
+	end
+	if _decryptOpenFor == leavingPlayer then
+		_decryptOpenFor = nil
+		_decryptProgress = 0
 	end
 
 	local remaining: { Player } = {}
@@ -1106,6 +1293,26 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 		end
 		if _activeCrateModel == nil then
 			spawnNextCargoCrate(false)
+		end
+	end
+
+	if #remaining >= 2 and getRoleHolder("Coordinator") == nil then
+		for _, candidate in ipairs(remaining) do
+			if _roles[candidate] ~= "Runner" then
+				clearPlayerCamera(candidate)
+				_roles[candidate] = "Coordinator"
+				candidate:SetAttribute("WarehouseRole", "Coordinator")
+				local spawnCoord = Workspace:FindFirstChild("Spawns")
+					and Workspace.Spawns:FindFirstChild("Warehouse_Spawn_Coordinator")
+				if
+					spawnCoord ~= nil
+					and spawnCoord:IsA("BasePart")
+					and candidate.Character ~= nil
+				then
+					candidate.Character:PivotTo(spawnCoord.CFrame + Vector3.new(0, 3, 0))
+				end
+				break
+			end
 		end
 	end
 
@@ -1151,6 +1358,12 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	_deliveredCount = 0
 	_carryingPlayer = nil
 	_lockpickOpenFor = nil
+	_decryptOpenFor = nil
+	_decryptProgress = 0
+	_decryptTargetChannel = math.random(1, 4)
+	_codeRevealedUntil = 0
+	_roleTransitionHold = false
+	_transitionSeq += 1
 	_lastCrateSector = ""
 	table.clear(_roles)
 	table.clear(_usedCrateIndices)
@@ -1175,7 +1388,7 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	MonsterService.SetWarehouseMode(true)
 	spawnNextCargoCrate(false)
 
-	-- Обновляем тактическую карту (маркер Бегуна) и следим за состоянием камер каждые 0.35с
+	-- Обновляем тактическую карту (маркер Бегуна), проверяем 10с таймер кода и камеры каждые 0.35с
 	_roundTrove:Add(task.spawn(function()
 		while _active do
 			task.wait(0.35)
@@ -1189,7 +1402,27 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 						clearPlayerCamera(p)
 					end
 				end
-				broadcastState(nil)
+
+				local now = os.clock()
+				local codeExpiredNow = false
+				if _codeRevealedUntil > 0 then
+					if now >= _codeRevealedUntil then
+						_codeRevealedUntil = 0
+						if not _activeCrateCodeSolved then
+							_activeCrateCode = generateCode()
+							codeExpiredNow = true
+						end
+					end
+					updateManifestSurface()
+				end
+
+				if codeExpiredNow then
+					broadcastState({
+						Notice = "Время кода истекло! Координатор должен расшифровать заново.",
+					})
+				else
+					broadcastState(nil)
+				end
 			end
 		end
 	end))
@@ -1286,31 +1519,37 @@ function WarehouseMinigameService.Start()
 			end
 		end
 
-		-- Терминал накладных Координатора
+		-- Терминал накладных и дешифратор Координатора
 		local term = whInt:FindFirstChild("ManifestTerminal")
 		local termPrompt = if term ~= nil
 			then term:FindFirstChildOfClass("ProximityPrompt")
 			else nil
 		if termPrompt ~= nil then
-			termPrompt.ActionText = "Открыть карту и накладную"
+			termPrompt.ActionText = "Терминал и дешифровка кода"
 			termPrompt.ClickablePrompt = true
 			_serviceTrove:Connect(termPrompt.Triggered, function(player: Player)
 				if
 					_active
-					and (
-						_roles[player] == "Coordinator"
-						or (_roles[player] == "Dispatcher" and getRoleHolder("Coordinator") == nil)
-					)
+					and not _roleTransitionHold
+					and _roles[player] == "Coordinator"
+					and not ReviveService.IsDowned(player)
 				then
-					broadcastState({
-						OpenTactical = true,
-						Notice = string.format(
-							"Сектор %s | Ящик №%d | Код: %s",
-							_activeCrateSector,
-							_activeCrateIndex,
-							_activeCrateCode
-						),
-					})
+					if
+						_activeCrateCodeSolved
+						or (_codeRevealedUntil > 0 and os.clock() < _codeRevealedUntil)
+					then
+						broadcastState({
+							OpenTactical = true,
+						})
+					else
+						_decryptOpenFor = player
+						_decryptProgress = 0
+						_decryptTargetChannel = math.random(1, 4)
+						broadcastState({
+							OpenTactical = true,
+							Notice = "Нажимай на активный канал связи (4/4), чтобы получить код на 10с!",
+						})
+					end
 				end
 			end)
 		end
