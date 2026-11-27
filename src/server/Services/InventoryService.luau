@@ -110,6 +110,7 @@ local function advanceStoryForProgressItem(itemId: string)
 		event:FireAllClients({
 			Act = GameStateService.GetCurrentAct(),
 			Phase = GameStateService.GetCurrentPhase(),
+			CompletedStages = GameStateService.GetCompletedStages(),
 		})
 	end
 end

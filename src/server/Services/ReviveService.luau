@@ -111,6 +111,10 @@ function ReviveService.IsDowned(player: Player): boolean
 	return _downed[player] == true
 end
 
+function ReviveService.IsAllDownedPending(): boolean
+	return _resetPending
+end
+
 function ReviveService.IsImmune(player: Player): boolean
 	return os.clock() < (_immuneUntil[player] or 0)
 end

@@ -31,6 +31,7 @@ local _cardsById: { [string]: { Item: ShopCatalog.ShopItem, Button: TextButton }
 
 local _currentBalance = GameConfig.STARTING_TOKENS
 local _currentAct: GameTypes.ActId = 1
+local _completedStages: { [number]: boolean } = {}
 local _inventory: { [string]: number } = {}
 local _purchaseInFlight = false
 
@@ -52,6 +53,7 @@ local function refreshCards()
 			else string.format("КАССА: %d", _currentBalance)
 	end
 
+	local isUnlimited = Players.LocalPlayer:GetAttribute("UnlimitedTokens") == true
 	for itemId, entry in pairs(_cardsById) do
 		local item = entry.Item
 		local button = entry.Button
@@ -61,13 +63,20 @@ local function refreshCards()
 			button.Text = string.format("АКТ %d", item.RequiredAct)
 			button.BackgroundColor3 = Color3.fromRGB(92, 84, 73)
 			button.Active = false
+		elseif
+			item.RequiredCompletedStage ~= nil
+			and _completedStages[item.RequiredCompletedStage] ~= true
+		then
+			button.Text = string.format("ПРОЙДИ ЭТАП %d", item.RequiredCompletedStage)
+			button.BackgroundColor3 = Color3.fromRGB(92, 84, 73)
+			button.Active = false
 		elseif item.MaxOwned ~= nil and owned >= item.MaxOwned then
 			button.Text = if item.MaxOwned == 1
 				then "ПОЛУЧЕНО"
 				else string.format("МАКС (%d)", owned)
 			button.BackgroundColor3 = Color3.fromRGB(27, 58, 107)
 			button.Active = false
-		elseif _currentBalance < item.Price then
+		elseif not isUnlimited and _currentBalance < item.Price then
 			button.Text = string.format("НУЖНО %d ЖЕТ.", item.Price)
 			button.BackgroundColor3 = Color3.fromRGB(98, 72, 66)
 			button.Active = true
@@ -289,11 +298,14 @@ function ShopController.Start()
 	if matchEvent ~= nil then
 		_trove:Connect(matchEvent.OnClientEvent, function(payload: unknown)
 			if typeof(payload) == "table" then
-				local data = payload :: { Act: number? }
+				local data = payload :: { Act: number?, CompletedStages: { [number]: boolean }? }
 				if data.Act ~= nil then
 					_currentAct = data.Act
-					refreshCards()
 				end
+				if typeof(data.CompletedStages) == "table" then
+					_completedStages = data.CompletedStages
+				end
+				refreshCards()
 			end
 		end)
 	end
@@ -321,11 +333,15 @@ function ShopController.Start()
 		if ok and typeof(state) == "table" then
 			local data = state :: {
 				Act: number?,
+				CompletedStages: { [number]: boolean }?,
 				Tokens: number?,
 				Inventory: { [string]: number }?,
 			}
 			if data.Act ~= nil then
 				_currentAct = data.Act
+			end
+			if typeof(data.CompletedStages) == "table" then
+				_completedStages = data.CompletedStages
 			end
 			if data.Tokens ~= nil then
 				_currentBalance = data.Tokens

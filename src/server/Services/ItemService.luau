@@ -272,6 +272,19 @@ local function useFirecracker(player: Player): (boolean, string)
 		then
 			stunActiveMonster(GameConfig.PETARD_STUN_DURATION)
 			stunned = true
+			if player.Parent ~= nil then
+				local feedbackEvt = RemoteNames.GetEvent(RemoteNames.Events.ShopFeedback)
+				if feedbackEvt ~= nil then
+					feedbackEvt:FireClient(player, {
+						Success = true,
+						ItemId = "Firecracker",
+						Message = string.format(
+							"Петарда! Дежурный оглушён на %dс",
+							GameConfig.PETARD_STUN_DURATION
+						),
+					})
+				end
+			end
 		end
 		broadcastItemEffect({
 			Kind = "FirecrackerBlast",
@@ -280,18 +293,6 @@ local function useFirecracker(player: Player): (boolean, string)
 		})
 	end)
 
-	local currentDist = nil
-	local mPos = getActiveMonsterPosition()
-	if mPos ~= nil then
-		currentDist = (mPos - targetPos).Magnitude
-	end
-	if currentDist ~= nil and currentDist <= GameConfig.FIRECRACKER_STUN_RANGE then
-		return true,
-			string.format(
-				"Петарда! Дежурный оглушён на %dс",
-				GameConfig.PETARD_STUN_DURATION
-			)
-	end
 	return true, "Новогодняя петарда запущена!"
 end
 

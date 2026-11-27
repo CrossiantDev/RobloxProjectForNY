@@ -27,12 +27,14 @@ local _initialized = false
 local _gui: ScreenGui? = nil
 local _panel: Frame? = nil
 local _timerLabel: TextLabel? = nil
+local _radioStatusLabel: TextLabel? = nil
 local _heatTrack: Frame? = nil
 local _heatTrackDefaultColor: Color3? = nil
 local _heatFill: Frame? = nil
 local _heatLabel: TextLabel? = nil
 local _woodLabel: TextLabel? = nil
 local _windowsRow: Frame? = nil
+local _windowsGrid: UIGridLayout? = nil
 local _windowBadges: { TextLabel } = {}
 local _noticeLabel: TextLabel? = nil
 local _noticeSeq = 0
@@ -101,7 +103,7 @@ local function buildGui(playerGui: PlayerGui)
 	panel.Name = "DefensePanel"
 	panel.Visible = false
 	panel.Position = UDim2.fromScale(0.015, 0.21)
-	panel.Size = UDim2.fromScale(0.24, 0.25)
+	panel.Size = UDim2.fromScale(0.28, 0.30)
 	panel.BackgroundColor3 = PALETTE.Paper
 	panel.BorderSizePixel = 0
 	panel.Parent = gui
@@ -111,22 +113,37 @@ local function buildGui(playerGui: PlayerGui)
 
 	local header = Instance.new("TextLabel")
 	header.Name = "TimerLabel"
-	header.Position = UDim2.fromScale(0.04, 0.05)
-	header.Size = UDim2.fromScale(0.92, 0.22)
+	header.Position = UDim2.fromScale(0.04, 0.04)
+	header.Size = UDim2.fromScale(0.92, 0.17)
 	header.BackgroundColor3 = PALETTE.DarkWood
 	header.Font = Enum.Font.Code
 	header.TextScaled = true
 	header.TextColor3 = PALETTE.CreamText
-	header.Text = "ОБОРОНА • 01:35"
+	header.Text = "ОБОРОНА • 02:00"
 	header.Parent = panel
 	addCorner(header, 6)
 	addTextConstraint(header, 10, 18)
 	_timerLabel = header
 
+	local radioLbl = Instance.new("TextLabel")
+	radioLbl.Name = "RadioStatusLabel"
+	radioLbl.Visible = false
+	radioLbl.Position = UDim2.fromScale(0.04, 0.23)
+	radioLbl.Size = UDim2.fromScale(0.92, 0.12)
+	radioLbl.BackgroundColor3 = PALETTE.SovietRed
+	radioLbl.Font = Enum.Font.GothamBold
+	radioLbl.TextScaled = true
+	radioLbl.TextColor3 = PALETTE.CreamText
+	radioLbl.Text = "РАЦИЯ (2 ЭТ.) СЛОМАНА • x0.2"
+	radioLbl.Parent = panel
+	addCorner(radioLbl, 5)
+	addTextConstraint(radioLbl, 8, 13)
+	_radioStatusLabel = radioLbl
+
 	local heatTrack = Instance.new("Frame")
 	heatTrack.Name = "HeatTrack"
-	heatTrack.Position = UDim2.fromScale(0.04, 0.32)
-	heatTrack.Size = UDim2.fromScale(0.92, 0.16)
+	heatTrack.Position = UDim2.fromScale(0.04, 0.37)
+	heatTrack.Size = UDim2.fromScale(0.92, 0.14)
 	_heatTrack = heatTrack
 	heatTrack.BackgroundColor3 = Color3.fromRGB(64, 54, 46)
 	heatTrack.BorderSizePixel = 0
@@ -149,26 +166,28 @@ local function buildGui(playerGui: PlayerGui)
 	heatLbl.Font = Enum.Font.GothamBold
 	heatLbl.TextScaled = true
 	heatLbl.TextColor3 = PALETTE.CreamText
-	heatLbl.Text = "ПЕЧЬ: 75%"
+	heatLbl.Text = "ПЕЧЬ: 60%"
 	heatLbl.Parent = heatTrack
 	addTextConstraint(heatLbl, 9, 14)
 	_heatLabel = heatLbl
 
 	local winRow = Instance.new("Frame")
 	winRow.Name = "WindowsRow"
-	winRow.Position = UDim2.fromScale(0.04, 0.52)
-	winRow.Size = UDim2.fromScale(0.92, 0.22)
+	winRow.Position = UDim2.fromScale(0.04, 0.53)
+	winRow.Size = UDim2.fromScale(0.92, 0.28)
 	winRow.BackgroundTransparency = 1
 	winRow.Parent = panel
 	_windowsRow = winRow
 
-	local layout = Instance.new("UIListLayout")
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.FillDirection = Enum.FillDirection.Horizontal
-	layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	layout.VerticalAlignment = Enum.VerticalAlignment.Center
-	layout.Padding = UDim.new(0.02, 0)
-	layout.Parent = winRow
+	local grid = Instance.new("UIGridLayout")
+	grid.SortOrder = Enum.SortOrder.LayoutOrder
+	grid.FillDirection = Enum.FillDirection.Horizontal
+	grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	grid.VerticalAlignment = Enum.VerticalAlignment.Center
+	grid.CellSize = UDim2.fromScale(0.31, 0.45)
+	grid.CellPadding = UDim2.fromScale(0.03, 0.08)
+	grid.Parent = winRow
+	_windowsGrid = grid
 
 	table.clear(_windowBadges)
 	for i = 1, 6 do
@@ -176,7 +195,6 @@ local function buildGui(playerGui: PlayerGui)
 		badge.Name = "Win_" .. i
 		badge.LayoutOrder = i
 		badge.Visible = false
-		badge.Size = UDim2.fromScale(0.15, 0.92)
 		badge.BackgroundColor3 = PALETTE.PineGreen
 		badge.Font = Enum.Font.Code
 		badge.TextScaled = true
@@ -184,19 +202,19 @@ local function buildGui(playerGui: PlayerGui)
 		badge.Text = "О" .. i
 		badge.Parent = winRow
 		addCorner(badge, 5)
-		addTextConstraint(badge, 8, 13)
+		addTextConstraint(badge, 9, 14)
 		table.insert(_windowBadges, badge)
 	end
 
 	local woodLbl = Instance.new("TextLabel")
 	woodLbl.Name = "WoodLabel"
-	woodLbl.Position = UDim2.fromScale(0.04, 0.77)
-	woodLbl.Size = UDim2.fromScale(0.92, 0.18)
+	woodLbl.Position = UDim2.fromScale(0.04, 0.83)
+	woodLbl.Size = UDim2.fromScale(0.92, 0.14)
 	woodLbl.BackgroundColor3 = Color3.fromRGB(220, 208, 182)
 	woodLbl.Font = Enum.Font.GothamBold
 	woodLbl.TextScaled = true
 	woodLbl.TextColor3 = PALETTE.Ink
-	woodLbl.Text = "Запас дров"
+	woodLbl.Text = "Запас бревен"
 	woodLbl.Parent = panel
 	addCorner(woodLbl, 6)
 	addTextConstraint(woodLbl, 8, 14)
@@ -205,9 +223,9 @@ local function buildGui(playerGui: PlayerGui)
 	local notice = Instance.new("TextLabel")
 	notice.Name = "CabinNotice"
 	notice.Visible = false
-	notice.AnchorPoint = Vector2.new(0.5, 0)
-	notice.Position = UDim2.fromScale(0.5, 0.19)
-	notice.Size = UDim2.fromScale(0.46, 0.055)
+	notice.AnchorPoint = Vector2.new(0.5, 1)
+	notice.Position = UDim2.fromScale(0.5, 0.94)
+	notice.Size = UDim2.fromScale(0.46, 0.06)
 	notice.BackgroundColor3 = PALETTE.DarkWood
 	notice.Font = Enum.Font.GothamBold
 	notice.TextScaled = true
@@ -239,18 +257,37 @@ local function applyState(data: { [string]: any })
 	end
 
 	local rem = if typeof(data.RemainingSeconds) == "number" then data.RemainingSeconds else 0
+	local radioOnline = data.RadioOnline ~= false
 	local timerSlowed = data.TimerSlowed == true
+	local furnaceOut = data.FurnaceOut == true
+		or (typeof(data.FurnaceHeat) == "number" and data.FurnaceHeat <= 0)
 	if _timerLabel ~= nil then
-		_timerLabel.Text = string.format("ОБОРОНА • %s", formatSeconds(rem))
+		local suffix = if not radioOnline then " [x0.2]" elseif furnaceOut then " [x0.5]" else ""
+		_timerLabel.Text = string.format("ОБОРОНА • %s%s", formatSeconds(rem), suffix)
 		_timerLabel.BackgroundColor3 = if timerSlowed
 			then Color3.fromRGB(115, 58, 28)
 			else PALETTE.DarkWood
+	end
+	if _radioStatusLabel ~= nil then
+		_radioStatusLabel.Visible = not radioOnline
+	end
+	if _heatTrack ~= nil then
+		_heatTrack.Position = if radioOnline
+			then UDim2.fromScale(0.04, 0.25)
+			else UDim2.fromScale(0.04, 0.37)
+	end
+	if _windowsRow ~= nil then
+		_windowsRow.Position = if radioOnline
+			then UDim2.fromScale(0.04, 0.43)
+			else UDim2.fromScale(0.04, 0.53)
+		_windowsRow.Size = if radioOnline
+			then UDim2.fromScale(0.92, 0.36)
+			else UDim2.fromScale(0.92, 0.28)
 	end
 
 	local heat = if typeof(data.FurnaceHeat) == "number"
 		then math.clamp(data.FurnaceHeat, 0, 100)
 		else 0
-	local furnaceOut = data.FurnaceOut == true or heat <= 0
 	if _heatTrack ~= nil then
 		if _heatTrackDefaultColor == nil then
 			_heatTrackDefaultColor = _heatTrack.BackgroundColor3
@@ -291,10 +328,17 @@ local function applyState(data: { [string]: any })
 	end
 
 	if typeof(data.Windows) == "table" then
+		local winList = data.Windows :: { { Index: number, Boards: number } }
+		if _windowsGrid ~= nil then
+			local singleRow = #winList <= 3
+			_windowsGrid.CellSize = if singleRow
+				then UDim2.fromScale(0.31, 0.80)
+				else UDim2.fromScale(0.31, 0.45)
+		end
 		for _, badge in ipairs(_windowBadges) do
 			badge.Visible = false
 		end
-		for idx, win in ipairs(data.Windows :: { { Index: number, Boards: number } }) do
+		for idx, win in ipairs(winList) do
 			local badge = _windowBadges[idx]
 			if badge ~= nil then
 				badge.Visible = true

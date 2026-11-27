@@ -13,6 +13,7 @@ export type ShopItem = {
 	Category: ShopCategory,
 	Price: number,
 	RequiredAct: ActId,
+	RequiredCompletedStage: number?,
 	Icon: string,
 	MaxOwned: number?,
 	IsConsumable: boolean,

@@ -9,6 +9,8 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local EconomyService = require(script.Parent.EconomyService)
+local GameStateService = require(script.Parent.GameStateService)
+local InventoryService = require(script.Parent.InventoryService)
 local CabinMonsterService = require(script.Parent.CabinMonsterService)
 local ReviveService = require(script.Parent.ReviveService)
 
@@ -96,6 +98,18 @@ local function isPointInsidePart(part: BasePart, worldPos: Vector3): boolean
 		and math.abs(localPos.Z) <= half.Z
 end
 
+local function isPositionInsideCabin(worldPos: Vector3): boolean
+	if #_indoorZones == 0 then
+		return true
+	end
+	for _, zone in ipairs(_indoorZones) do
+		if isPointInsidePart(zone, worldPos) then
+			return true
+		end
+	end
+	return false
+end
+
 local function isPlayerInsideCabin(player: Player): boolean
 	if #_indoorZones == 0 then
 		return true
@@ -105,12 +119,7 @@ local function isPlayerInsideCabin(player: Player): boolean
 	if root == nil or not root:IsA("BasePart") then
 		return true
 	end
-	for _, zone in ipairs(_indoorZones) do
-		if isPointInsidePart(zone, root.Position) then
-			return true
-		end
-	end
-	return false
+	return isPositionInsideCabin(root.Position)
 end
 
 local function isParticipant(player: Player): boolean
@@ -122,12 +131,7 @@ local function isParticipant(player: Player): boolean
 	return false
 end
 
-local function broadcastState(extra: { [string]: any }?)
-	local evt = RemoteNames.GetEvent(RemoteNames.Events.CabinStateChanged)
-	if evt == nil then
-		return
-	end
-
+local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 	local winSummary: { { Index: number, Boards: number, Active: boolean } } = {}
 	for _, w in ipairs(_windows) do
 		if w.Active then
@@ -158,6 +162,30 @@ local function broadcastState(extra: { [string]: any }?)
 			payload[k] = v
 		end
 	end
+	return payload
+end
+
+local function sendPlayerNotice(player: Player, notice: string)
+	if player.Parent == nil then
+		return
+	end
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.CabinStateChanged)
+	if evt == nil then
+		return
+	end
+	local perPlayer = buildStatePayload({ Notice = notice })
+	perPlayer.CarryingWood = _carryingWood[player] == true
+	perPlayer.CarryingDryWood = _carryingDryWood[player] == true
+	evt:FireClient(player, perPlayer)
+end
+
+local function broadcastState(extra: { [string]: any }?)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.CabinStateChanged)
+	if evt == nil then
+		return
+	end
+
+	local payload = buildStatePayload(extra)
 
 	for _, player in ipairs(_participants) do
 		if player.Parent ~= nil then
@@ -345,6 +373,11 @@ local function buildWindowPlanks(win: WindowState, propsFolder: Folder)
 	local baseCf = if alongZ
 		then win.Frame.CFrame * CFrame.Angles(0, math.rad(90), 0)
 		else win.Frame.CFrame
+	local outVec = win.OutsidePoint.Position - win.Frame.Position
+	local flatOut = Vector3.new(outVec.X, 0, outVec.Z)
+	if flatOut.Magnitude > 0.05 and baseCf.LookVector:Dot(flatOut.Unit) < 0 then
+		baseCf = baseCf * CFrame.Angles(0, math.pi, 0)
+	end
 	local spanWidth = math.max(if alongZ then fSize.Z else fSize.X, 4.8)
 
 	if not win.Active then
@@ -363,14 +396,14 @@ local function buildWindowPlanks(win: WindowState, propsFolder: Folder)
 		return
 	end
 
-	-- 4 горизонтальные доски внутри проёма + 2 диагональные крест-накрест спереди (отваливаются сверху/спереди назад)
+	-- 4 горизонтальные доски внутри проёма + 2 диагональные крест-накрест снаружи (отваливаются наружу)
 	local plankSpecs = {
 		{ x = 0, y = -2.15, z = 0.05, len = spanWidth + 0.35, h = 1.05, rotDeg = -1.5 },
 		{ x = 0, y = -0.72, z = -0.05, len = spanWidth + 0.4, h = 1.05, rotDeg = 2.0 },
 		{ x = 0, y = 0.72, z = 0.05, len = spanWidth + 0.35, h = 1.05, rotDeg = -2.0 },
 		{ x = 0, y = 2.15, z = -0.05, len = spanWidth + 0.4, h = 1.05, rotDeg = 1.5 },
-		{ x = 0, y = 0, z = -0.35, len = spanWidth * 1.28, h = 1.1, rotDeg = 40 },
-		{ x = 0, y = 0, z = -0.62, len = spanWidth * 1.28, h = 1.1, rotDeg = -40 },
+		{ x = 0, y = 0, z = -0.32, len = spanWidth * 1.12, h = 1.05, rotDeg = 38 },
+		{ x = 0, y = 0, z = -0.58, len = spanWidth * 1.12, h = 1.05, rotDeg = -38 },
 	}
 	for i, spec in ipairs(plankSpecs) do
 		local board = Instance.new("Part")
@@ -552,7 +585,7 @@ local function getNearestAliveParticipant(fromPos: Vector3): Player?
 	return best
 end
 
-local function finishRound(success: boolean, reason: string)
+local function finishRound(success: boolean, reason: string, skipTeleport: boolean?)
 	if not _active then
 		return
 	end
@@ -565,13 +598,19 @@ local function finishRound(success: boolean, reason: string)
 		math.min(_actionsDone * CABIN_CFG.LossTokensPerAction, CABIN_CFG.LossActionBonusCap)
 	local lossTotal = CABIN_CFG.LossBaseTokens + timeTokens + actionTokens
 
-	local returnPos = Vector3.new(60, 9.5, -4)
-	local interactables = Workspace:FindFirstChild("Interactables")
-	local startBoiler = if interactables ~= nil
-		then interactables:FindFirstChild("Start_Boiler")
-		else nil
-	if startBoiler ~= nil and startBoiler:IsA("BasePart") then
-		returnPos = startBoiler.Position + Vector3.new(-4, 3.5, 0)
+	local hubSpawns: { BasePart } = {}
+	local spawnsFolder = Workspace:FindFirstChild("Spawns")
+	if spawnsFolder ~= nil then
+		for _, child in ipairs(spawnsFolder:GetChildren()) do
+			if child:IsA("SpawnLocation") and child.Enabled then
+				table.insert(hubSpawns, child)
+			end
+		end
+	end
+	local fallbackReturnPos = Vector3.new(0, 9.5, 0)
+
+	if success then
+		GameStateService.MarkStageCompleted(2)
 	end
 
 	for idx, player in ipairs(_participants) do
@@ -585,9 +624,18 @@ local function finishRound(success: boolean, reason: string)
 			else
 				EconomyService.AddTokens(player, lossTotal)
 			end
-			local char = player.Character
-			if char ~= nil then
-				char:PivotTo(CFrame.new(returnPos + Vector3.new(0, 0, (idx - 2) * 3)))
+			if skipTeleport ~= true then
+				local char = player.Character
+				if char ~= nil then
+					if #hubSpawns > 0 then
+						local sp = hubSpawns[((idx - 1) % #hubSpawns) + 1]
+						char:PivotTo(sp.CFrame + Vector3.new(0, 3, 0))
+					else
+						char:PivotTo(
+							CFrame.new(fallbackReturnPos + Vector3.new((idx - 2) * 3, 0, 0))
+						)
+					end
+				end
 			end
 		end
 	end
@@ -706,6 +754,16 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	if _active then
 		return false, "Миниигра в доме уже идёт"
 	end
+	if Workspace:GetAttribute("WarehouseMinigameActive") == true then
+		return false, "Сначала завершите смену на складе"
+	end
+	if
+		initiator ~= nil
+		and GameStateService.GetCurrentAct() < 2
+		and not InventoryService.HasItem(initiator, "BoilerPass")
+	then
+		return false, "Нужен пропуск в Котельную (купи в Киоске)"
+	end
 
 	local okArena, errMsg, spawns, arena = collectArenaGeometry()
 	if not okArena or arena == nil then
@@ -815,8 +873,14 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 						not _active
 						or not isParticipant(player)
 						or ReviveService.IsDowned(player)
-						or _carryingWood[player] ~= true
 					then
+						return
+					end
+					if _carryingWood[player] ~= true then
+						sendPlayerNotice(
+							player,
+							"Возьми полено, чтобы забить окно!"
+						)
 						return
 					end
 					if winState.BoardsCount >= CABIN_CFG.MaxWindowBoards then
@@ -874,12 +938,11 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		_roundTrove:Add(fPrompt)
 
 		_roundTrove:Connect(fPrompt.Triggered, function(player: Player)
-			if
-				not _active
-				or not isParticipant(player)
-				or ReviveService.IsDowned(player)
-				or _carryingWood[player] ~= true
-			then
+			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+				return
+			end
+			if _carryingWood[player] ~= true then
+				sendPlayerNotice(player, "Возьми полено из поленницы!")
 				return
 			end
 			local isDry = _carryingDryWood[player] == true
@@ -976,12 +1039,11 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		_atticPrompt = aPrompt
 
 		_roundTrove:Connect(aPrompt.Triggered, function(player: Player)
-			if
-				not _active
-				or not isParticipant(player)
-				or ReviveService.IsDowned(player)
-				or _carryingWood[player] == true
-			then
+			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+				return
+			end
+			if _carryingWood[player] == true then
+				sendPlayerNotice(player, "Ты уже несёшь полено!")
 				return
 			end
 			if os.clock() < _atticCooldownUntil then
@@ -1017,18 +1079,18 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		refreshIndoorWoodPrompt()
 
 		_roundTrove:Connect(iPrompt.Triggered, function(player: Player)
-			if
-				not _active
-				or not isParticipant(player)
-				or ReviveService.IsDowned(player)
-				or _carryingWood[player] == true
-			then
+			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+				return
+			end
+			if _carryingWood[player] == true then
+				sendPlayerNotice(player, "Ты уже несёшь полено!")
 				return
 			end
 			if _indoorWoodLeft <= 0 then
-				broadcastState({
-					Notice = "Стартовый запас пуст — неси дрова со двора!",
-				})
+				sendPlayerNotice(
+					player,
+					"Запас пуст — бери дрова во дворе или на 2-м этаже!"
+				)
 				return
 			end
 			_indoorWoodLeft -= 1
@@ -1057,18 +1119,23 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 
 			local cooldownUntil = 0
 			_roundTrove:Connect(sPrompt.Triggered, function(player: Player)
-				if
-					not _active
-					or not isParticipant(player)
-					or ReviveService.IsDowned(player)
-					or _carryingWood[player] == true
-				then
+				if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+					return
+				end
+				if _carryingWood[player] == true then
+					sendPlayerNotice(player, "Ты уже несёшь полено!")
 					return
 				end
 				if os.clock() < cooldownUntil then
 					return
 				end
 				cooldownUntil = os.clock() + 3.5
+				sPrompt.Enabled = false
+				task.delay(3.5, function()
+					if _active and sPrompt.Parent ~= nil then
+						sPrompt.Enabled = true
+					end
+				end)
 				setCarryingWood(player, true)
 				broadcastState({
 					Notice = string.format(
@@ -1187,6 +1254,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			local coldRateMult = if furnaceOut then CABIN_CFG.FurnaceOutColdRateMult else 1
 			for _, player in ipairs(_participants) do
 				if player.Parent ~= nil then
+					if _carryingWood[player] == true and ReviveService.IsDowned(player) then
+						setCarryingWood(player, false)
+					end
 					local freezing = (not isPlayerInsideCabin(player))
 						or (_furnaceHeat <= CABIN_CFG.ColdHeatThreshold)
 					player:SetAttribute("CabinColdActive", freezing)
@@ -1194,7 +1264,11 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				end
 			end
 
-			if _remainingSeconds <= 0 then
+			if
+				_remainingSeconds <= 0
+				and not ReviveService.IsAllDownedPending()
+				and getNearestAliveParticipant(Vector3.zero) ~= nil
+			then
 				finishRound(
 					true,
 					"Дом устоял до рассвета! Печь согрела станцию"
@@ -1207,6 +1281,29 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			local mPos = CabinMonsterService.GetPosition()
 
 			if mState ~= "Stunned" then
+				if _breached then
+					-- Если монстр выбежал во двор, а все окна успели заколотить — сбрасываем пролом
+					if mPos ~= nil and not isPositionInsideCabin(mPos) then
+						local anyOpenWindow = false
+						for _, w in ipairs(_windows) do
+							if w.Active and w.BoardsCount <= 0 then
+								anyOpenWindow = true
+								break
+							end
+						end
+						if not anyOpenWindow then
+							_breached = false
+							_breachAt = 0
+							CabinMonsterService.SetAllowDoors(false)
+							CabinMonsterService.SetWaypoints(_yardWaypoints)
+							local nextWin = pickSmartTargetWindow(nil, mPos)
+							if nextWin ~= nil then
+								assignTargetWindow(nextWin, false)
+							end
+						end
+					end
+				end
+
 				if _breached then
 					-- Внутри дома активно преследуем живых участников
 					if mState == "Patrol" and now >= _nextBreachChaseAt and mPos ~= nil then
@@ -1270,13 +1367,12 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 								elseif now >= _breachAt then
 									_breachAt = 0
 									_breached = true
-									CabinMonsterService.PlayWindowStrike(win.Frame.Position)
 									CabinMonsterService.SetAllowDoors(true)
 									CabinMonsterService.SetTeleportYardOnUnstun(true)
 									CabinMonsterService.SetScriptedMoveGoal(nil, nil)
 									CabinMonsterService.SetWaypoints(_indoorWaypoints)
 									CabinMonsterService.TeleportTo(
-										win.InsidePoint.CFrame + Vector3.new(0, 3.5, 0)
+										win.InsidePoint.CFrame + Vector3.new(0, 4.3, 0)
 									)
 									local prey =
 										getNearestAliveParticipant(win.InsidePoint.Position)
@@ -1296,7 +1392,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							)
 							if
 								mState == "Patrol"
-								and distToWindow > 8.0
+								and distToWindow > 6.5
 								and _strikesDoneOnWindow == 0
 								and (now - _targetAssignedAt)
 									>= CABIN_CFG.WindowApproachTimeoutSeconds
@@ -1415,7 +1511,8 @@ function CabinMinigameService.Start()
 		if _active then
 			finishRound(
 				false,
-				"Все игроки упали! Оборона дома провалена"
+				"Все игроки упали! Оборона дома провалена",
+				true
 			)
 		end
 	end)

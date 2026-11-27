@@ -10,6 +10,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local EconomyService = require(script.Parent.EconomyService)
+local GameStateService = require(script.Parent.GameStateService)
 local MonsterService = require(script.Parent.MonsterService)
 local NoiseService = require(script.Parent.NoiseService)
 local ReviveService = require(script.Parent.ReviveService)
@@ -888,6 +889,7 @@ local function finishRound(success: boolean, reason: string)
 		return
 	end
 	_active = false
+	Workspace:SetAttribute("WarehouseMinigameActive", false)
 	_transitionSeq += 1
 	_roleTransitionHold = false
 	_lockpickOpenFor = nil
@@ -926,6 +928,10 @@ local function finishRound(success: boolean, reason: string)
 		returnPos = lift.Position + Vector3.new(0, 3.5, 6)
 	elseif lift ~= nil and lift:IsA("Model") then
 		returnPos = lift:GetPivot().Position + Vector3.new(0, 3.5, 6)
+	end
+
+	if success then
+		GameStateService.MarkStageCompleted(1)
 	end
 
 	local lossBonus = WH_CFG.LossBaseTokens + _deliveredCount * WH_CFG.LossTokensPerDelivery
@@ -1464,6 +1470,7 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	end
 
 	_active = true
+	Workspace:SetAttribute("WarehouseMinigameActive", true)
 	_deliveredCount = 0
 	_carryingPlayer = nil
 	_lockpickOpenFor = nil

@@ -191,6 +191,22 @@ function EconomyService.Start()
 				}
 			end
 
+			if
+				item.RequiredCompletedStage ~= nil
+				and not GameStateService.IsStageCompleted(item.RequiredCompletedStage)
+			then
+				local msg = string.format(
+					"Сначала пройди Этап %d",
+					item.RequiredCompletedStage
+				)
+				sendShopFeedback(player, false, item.Id, msg)
+				return {
+					Success = false,
+					Message = msg,
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
 			local canAdd, limitReason = InventoryService.CanAddItem(player, item)
 			if not canAdd then
 				local msg = limitReason or "Уже куплено"
@@ -246,6 +262,7 @@ function EconomyService.Start()
 			return {
 				Act = GameStateService.GetCurrentAct(),
 				Phase = GameStateService.GetCurrentPhase(),
+				CompletedStages = GameStateService.GetCompletedStages(),
 				Tokens = EconomyService.GetBalance(player),
 				Inventory = InventoryService.GetInventory(player),
 			}
