@@ -101,6 +101,7 @@ end
 
 local function addStroke(parent: Instance, color: Color3, thickness: number): UIStroke
 	local s = Instance.new("UIStroke")
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	s.Color = color
 	s.Thickness = thickness
 	s.Parent = parent

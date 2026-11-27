@@ -124,6 +124,7 @@ local _cctvIrPart: Part? = nil
 local _cctvIrLight: SpotLight? = nil
 local _cctvColorFx: ColorCorrectionEffect? = nil
 local _activeCameraIdx = 0
+local _cctvPanTime = 0
 local _hiddenCamParts: { BasePart } = {}
 local _hiddenExternalGuiEnabled: { [string]: boolean } = {}
 
@@ -177,6 +178,7 @@ end
 
 local function addStroke(parent: Instance, color: Color3, thickness: number)
 	local stroke = Instance.new("UIStroke")
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.Color = color
 	stroke.Thickness = thickness
 	stroke.Parent = parent
@@ -394,18 +396,20 @@ local function setExternalHudsSuppressed(suppress: boolean)
 	end
 end
 
-local function getCameraTargetCFrame(camIdx: number): CFrame
+local function getCameraTargetCFrame(camIdx: number, panTime: number?): CFrame
 	local spec = CAMERA_SPECS[camIdx]
+	local yaw = math.sin((panTime or 0) * 0.45) * math.rad(26)
 	local map = Workspace:FindFirstChild("Map")
 	local wh = if map ~= nil then map:FindFirstChild("Warehouse") else nil
 	local cams = if wh ~= nil then wh:FindFirstChild("SecurityCameras") else nil
 	local camPart = if cams ~= nil then cams:FindFirstChild("SecurityCam_" .. camIdx) else nil
 	if camPart ~= nil and camPart:IsA("BasePart") then
-		-- Выносим виртуальную точку камеры вперёд за козырёк и линзу, чтобы LensGlass не перекрывал центр кадра
-		return camPart.CFrame * CFrame.new(0, 0, -2.5)
+		-- Поворачиваем камеру влево-вправо и выносим точку обзора вперёд за козырёк и линзу
+		return (camPart.CFrame * CFrame.Angles(0, yaw, 0)) * CFrame.new(0, 0, -2.5)
 	end
 	if spec ~= nil then
-		return CFrame.lookAt(spec.Pos, spec.Look) * CFrame.new(0, 0, -2.5)
+		return (CFrame.lookAt(spec.Pos, spec.Look) * CFrame.Angles(0, yaw, 0))
+			* CFrame.new(0, 0, -2.5)
 	end
 	return CFrame.new(0, 22, -450)
 end
@@ -455,6 +459,7 @@ end
 local function disableCctvView()
 	restoreHiddenCameraParts()
 	setExternalHudsSuppressed(false)
+	_cctvPanTime = 0
 	if _activeCameraIdx == 0 and (_cctvOverlay == nil or not _cctvOverlay.Visible) then
 		return
 	end
@@ -483,8 +488,12 @@ local function applyCctvView(camIndex: number)
 		return
 	end
 	ensureCctvEffects()
+	local cameraChanged = _activeCameraIdx ~= camIndex
 	_activeCameraIdx = camIndex
-	hideCameraAssembly(camIndex)
+	if cameraChanged then
+		_cctvPanTime = 0
+		hideCameraAssembly(camIndex)
+	end
 	setExternalHudsSuppressed(true)
 
 	if _cctvIrLight ~= nil then
@@ -542,7 +551,7 @@ local function makeMapLabel(
 	lbl.TextScaled = true
 	lbl.Text = text
 	lbl.Parent = parent
-	addTextConstraint(lbl, 9, 18)
+	addTextConstraint(lbl, 7, 16)
 	return lbl
 end
 
@@ -550,8 +559,8 @@ local function buildTacticalPanel(gui: ScreenGui)
 	local panel = Instance.new("Frame")
 	panel.Name = "TacticalPanel"
 	panel.Visible = false
-	panel.Size = UDim2.fromScale(0.60, 0.69)
-	panel.Position = UDim2.fromScale(0.37, 0.22)
+	panel.Size = UDim2.fromScale(0.62, 0.72)
+	panel.Position = UDim2.fromScale(0.36, 0.17)
 	panel.BackgroundColor3 = PALETTE.PanelBg
 	panel.BackgroundTransparency = 0.04
 	panel.Parent = gui
@@ -800,7 +809,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	codeBox.Parent = rightCol
 	addCorner(codeBox, 8)
 	addStroke(codeBox, PALETTE.PineGreen, 2)
-	addTextConstraint(codeBox, 16, 28)
+	addTextConstraint(codeBox, 9, 22)
 	_tacticalCodeLabel = codeBox
 
 	local infoBox = Instance.new("TextLabel")
@@ -818,7 +827,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	infoBox.Parent = rightCol
 	addCorner(infoBox, 8)
 	addStroke(infoBox, PALETTE.DarkWood, 2)
-	addTextConstraint(infoBox, 11, 15)
+	addTextConstraint(infoBox, 8, 16)
 	local pad = Instance.new("UIPadding")
 	pad.PaddingLeft = UDim.new(0.03, 0)
 	pad.PaddingRight = UDim.new(0.03, 0)
@@ -877,7 +886,7 @@ local function rebuildTacticalControls(role: string, data: { [string]: any })
 		decryptBtn.Parent = _tacticalButtonsBox
 		addCorner(decryptBtn, 8)
 		addStroke(decryptBtn, PALETTE.Paper, 1.5)
-		addTextConstraint(decryptBtn, 12, 20)
+		addTextConstraint(decryptBtn, 9, 18)
 		decryptBtn.Activated:Connect(function()
 			if not codeSolved then
 				sendAction({ Action = "OpenDecrypt" })
@@ -905,7 +914,7 @@ local function rebuildTacticalControls(role: string, data: { [string]: any })
 			btn.Parent = _tacticalButtonsBox
 			addCorner(btn, 8)
 			addStroke(btn, PALETTE.Paper, 1.5)
-			addTextConstraint(btn, 11, 18)
+			addTextConstraint(btn, 9, 17)
 			btn.Activated:Connect(function()
 				if cd <= 0 then
 					sendAction({ Action = "TriggerDecoy", DecoyIndex = spec.Id })
@@ -933,7 +942,7 @@ local function rebuildTacticalControls(role: string, data: { [string]: any })
 			btn.Parent = _tacticalButtonsBox
 			addCorner(btn, 8)
 			addStroke(btn, PALETTE.Paper, 1.5)
-			addTextConstraint(btn, 12, 20)
+			addTextConstraint(btn, 9, 18)
 			btn.Activated:Connect(function()
 				sendAction({ Action = "ToggleGate", GateIndex = i })
 			end)
@@ -966,7 +975,7 @@ local function buildUi()
 	local rolePanel = Instance.new("Frame")
 	rolePanel.Name = "RolePanel"
 	rolePanel.Visible = false
-	rolePanel.Size = UDim2.fromScale(0.32, 0.23)
+	rolePanel.Size = UDim2.fromScale(0.32, 0.25)
 	rolePanel.Position = UDim2.fromScale(0.02, 0.14)
 	rolePanel.BackgroundColor3 = PALETTE.Paper
 	rolePanel.BackgroundTransparency = 0.05
@@ -1001,7 +1010,7 @@ local function buildUi()
 	roleBody.TextScaled = true
 	roleBody.Text = ""
 	roleBody.Parent = rolePanel
-	addTextConstraint(roleBody, 11, 18)
+	addTextConstraint(roleBody, 9, 17)
 	_roleBody = roleBody
 
 	-- Кнопки открытия/сворачивания тактического планшета и камер видеонаблюдения
@@ -1019,7 +1028,7 @@ local function buildUi()
 	toggleTablet.Parent = rolePanel
 	addCorner(toggleTablet, 6)
 	addStroke(toggleTablet, PALETTE.DarkWood, 1.5)
-	addTextConstraint(toggleTablet, 10, 16)
+	addTextConstraint(toggleTablet, 9, 16)
 	_toggleTabletBtn = toggleTablet
 
 	toggleTablet.Activated:Connect(function()
@@ -1051,7 +1060,7 @@ local function buildUi()
 	openCctvBtn.Parent = rolePanel
 	addCorner(openCctvBtn, 6)
 	addStroke(openCctvBtn, PALETTE.DarkWood, 1.5)
-	addTextConstraint(openCctvBtn, 10, 16)
+	addTextConstraint(openCctvBtn, 9, 16)
 	_openCctvBtn = openCctvBtn
 
 	openCctvBtn.Activated:Connect(function()
@@ -1112,7 +1121,7 @@ local function buildUi()
 		rBtn.Parent = debugRow
 		addCorner(rBtn, 6)
 		addStroke(rBtn, PALETTE.Amber, 1)
-		addTextConstraint(rBtn, 10, 15)
+		addTextConstraint(rBtn, 9, 15)
 		rBtn.Activated:Connect(function()
 			sendAction({ Action = "DebugSwitchRole", Role = spec.Id })
 		end)
@@ -1607,12 +1616,12 @@ local function buildUi()
 	decHint.Size = UDim2.fromScale(0.92, 0.09)
 	decHint.Position = UDim2.fromScale(0.04, 0.13)
 	decHint.BackgroundTransparency = 1
-	decHint.TextColor3 = PALETTE.Paper
-	decHint.Font = Enum.Font.GothamMedium
+	decHint.TextColor3 = PALETTE.CreamText
+	decHint.Font = Enum.Font.GothamBold
 	decHint.TextWrapped = true
 	decHint.TextScaled = true
 	decHint.Text =
-		"Жми на зелёную! Красная сбрасывает прогресс."
+		"Жми только на ЗЕЛЁНУЮ, пока горит! Красная сбрасывает."
 	decHint.Parent = decrypt
 	addTextConstraint(decHint, 10, 17)
 
@@ -1965,6 +1974,8 @@ local function applyState(data: { [string]: any })
 
 		if _tacticalInfoLabel ~= nil then
 			if role == "Coordinator" then
+				_tacticalInfoLabel.Position = UDim2.fromScale(0, 0.20)
+				_tacticalInfoLabel.Size = UDim2.fromScale(1, 0.24)
 				_tacticalInfoLabel.Text = string.format(
 					"Доставлено: %d / %d\nЦель: Ящик №%d (Сектор %s) • Зажимы: %d/%d\nБегун: Сектор %s — %s",
 					delivered,
@@ -1977,8 +1988,10 @@ local function applyState(data: { [string]: any })
 					runnerStatus
 				)
 			else
+				_tacticalInfoLabel.Position = UDim2.fromScale(0, 0)
+				_tacticalInfoLabel.Size = UDim2.fromScale(1, 0.44)
 				_tacticalInfoLabel.Text = string.format(
-					"Доставлено: %d / %d\nБегун: Сектор %s (%s)\nМонстр: Сектор %s (%s)\nУправляй воротами В1–В4 ниже:",
+					"Доставлено: %d / %d\nБегун: Сектор %s (%s)\nМонстр: Сектор %s (%s)",
 					delivered,
 					targetDel,
 					runnerSector,
@@ -2113,7 +2126,8 @@ function WarehouseMinigameController.Start()
 						cam.CameraType = Enum.CameraType.Scriptable
 					end
 					cam.FieldOfView = 78
-					local targetCf = getCameraTargetCFrame(_activeCameraIdx)
+					_cctvPanTime += dt
+					local targetCf = getCameraTargetCFrame(_activeCameraIdx, _cctvPanTime)
 					cam.CFrame = targetCf
 					if _cctvIrPart ~= nil then
 						_cctvIrPart.CFrame = targetCf

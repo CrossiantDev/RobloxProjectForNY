@@ -76,6 +76,7 @@ local _decryptGreenCell = 0
 local _decryptLastGreenCell = 0
 local _decryptRedCells: { [number]: boolean } = {}
 local _decryptNextWaveAt = 0
+local _decryptPhase = "Pause"
 local _decryptSessionSeq = 0
 local _roleTransitionHold = false
 local _transitionSeq = 0
@@ -423,37 +424,42 @@ local function stopDecryptSession()
 	_decryptProgress = 0
 	_decryptGreenCell = 0
 	_decryptLastGreenCell = 0
+	_decryptPhase = "Pause"
 	table.clear(_decryptRedCells)
 	_decryptNextWaveAt = 0
 end
 
-local function rollDecryptMoleWave(forceGreen: boolean?, avoidTapCell: number?)
+local function enterDecryptPause(durationSeconds: number)
+	_decryptPhase = "Pause"
+	_decryptGreenCell = 0
+	table.clear(_decryptRedCells)
+	_decryptNextWaveAt = os.clock() + durationSeconds
+end
+
+local function enterDecryptLitWave(forceGreen: boolean?)
 	table.clear(_decryptRedCells)
 	local gridSize = WH_CFG.DecryptGridSize or 9
-	local req = WH_CFG.DecryptTapsRequired or 5
-	local progressRatio = math.clamp(_decryptProgress / math.max(1, req - 1), 0, 1)
-	local minWin = WH_CFG.DecryptMoleWindowMin or 0.58
-	local maxWin = WH_CFG.DecryptMoleWindowMax or 0.84
-	local window = maxWin - (maxWin - minWin) * progressRatio + math.random() * 0.10
+	local redChance = WH_CFG.DecryptRedChance or 0.35
+	local isRedOnly = (not forceGreen) and _decryptProgress >= 1 and math.random() < redChance
 
-	local redChance = WH_CFG.DecryptRedChance or 0.25
-	local isTrapWave = (not forceGreen) and _decryptProgress >= 1 and math.random() < redChance
-
-	if isTrapWave then
+	if isRedOnly then
 		_decryptGreenCell = 0
-		window = 0.52 + math.random() * 0.14
-		if _decryptLastGreenCell >= 1 and _decryptLastGreenCell ~= avoidTapCell then
+		local trapCount = math.random(1, 2)
+		if _decryptLastGreenCell >= 1 and math.random() < 0.55 then
 			_decryptRedCells[_decryptLastGreenCell] = true
 		end
-		local extraReds = math.random(2, 3)
 		local pool: { number } = {}
 		for i = 1, gridSize do
-			if not _decryptRedCells[i] and i ~= avoidTapCell then
+			if not _decryptRedCells[i] then
 				table.insert(pool, i)
 			end
 		end
-		for _ = 1, extraReds do
-			if #pool == 0 then
+		while true do
+			local currentCount = 0
+			for _ in pairs(_decryptRedCells) do
+				currentCount += 1
+			end
+			if currentCount >= trapCount or #pool == 0 then
 				break
 			end
 			local pickIdx = math.random(1, #pool)
@@ -464,55 +470,49 @@ local function rollDecryptMoleWave(forceGreen: boolean?, avoidTapCell: number?)
 	else
 		local greenCandidates: { number } = {}
 		for i = 1, gridSize do
-			if i ~= _decryptLastGreenCell and i ~= avoidTapCell then
+			if i ~= _decryptLastGreenCell then
 				table.insert(greenCandidates, i)
-			end
-		end
-		if #greenCandidates == 0 then
-			for i = 1, gridSize do
-				if i ~= avoidTapCell then
-					table.insert(greenCandidates, i)
-				end
 			end
 		end
 		local chosenGreen = if #greenCandidates > 0
 			then greenCandidates[math.random(1, #greenCandidates)]
-			else 1
+			else math.random(1, gridSize)
 		_decryptGreenCell = chosenGreen
 		_decryptLastGreenCell = chosenGreen
 
-		local redCount = if _decryptProgress >= 2 then 2 else math.random(1, 2)
-		local redCandidates: { number } = {}
-		for i = 1, gridSize do
-			if i ~= chosenGreen and i ~= avoidTapCell then
-				table.insert(redCandidates, i)
+		-- С шансом ~40% после первого попадания зажигаем рядом 1 красную кнопку
+		if _decryptProgress >= 1 and math.random() < 0.40 then
+			local redPool: { number } = {}
+			for i = 1, gridSize do
+				if i ~= chosenGreen then
+					table.insert(redPool, i)
+				end
 			end
-		end
-		for _ = 1, redCount do
-			if #redCandidates == 0 then
-				break
+			if #redPool > 0 then
+				_decryptRedCells[redPool[math.random(1, #redPool)]] = true
 			end
-			local pickIdx = math.random(1, #redCandidates)
-			local chosenRed = redCandidates[pickIdx]
-			table.remove(redCandidates, pickIdx)
-			_decryptRedCells[chosenRed] = true
 		end
 	end
 
-	_decryptNextWaveAt = os.clock() + window
+	_decryptPhase = "Lit"
+	_decryptNextWaveAt = os.clock() + (WH_CFG.DecryptLitSeconds or 1.0)
 end
 
 local function startDecryptSession(player: Player)
 	stopDecryptSession()
 	_decryptOpenFor = player
 	local seq = _decryptSessionSeq
-	rollDecryptMoleWave(true, nil)
+	enterDecryptLitWave(true)
 
 	if _roundTrove ~= nil then
 		_roundTrove:Add(task.spawn(function()
 			while _active and _decryptOpenFor == player and _decryptSessionSeq == seq do
 				if os.clock() >= _decryptNextWaveAt then
-					rollDecryptMoleWave(false, nil)
+					if _decryptPhase == "Lit" then
+						enterDecryptPause(WH_CFG.DecryptOffSeconds or 0.28)
+					else
+						enterDecryptLitWave(false)
+					end
 					broadcastState(nil)
 				end
 				task.wait(0.08)
@@ -1083,7 +1083,7 @@ local function handleClientAction(player: Player, payload: unknown)
 					),
 				})
 			else
-				rollDecryptMoleWave(true, cell)
+				enterDecryptPause(WH_CFG.DecryptOffSeconds or 0.28)
 				broadcastState({
 					Feedback = "DecryptStep",
 				})
@@ -1095,7 +1095,7 @@ local function handleClientAction(player: Player, payload: unknown)
 			if root ~= nil and root:IsA("BasePart") then
 				NoiseService.AddNoise(8, root.Position)
 			end
-			rollDecryptMoleWave(true, cell)
+			enterDecryptPause(0.35)
 			broadcastState({
 				Feedback = "DecryptFail",
 				Notice = "Красная кнопка! Прогресс сброшен, начинай заново!",
