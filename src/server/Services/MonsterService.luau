@@ -24,7 +24,9 @@ export type MonsterState = "Patrol" | "Investigate" | "Chase" | "Attacking" | "F
 local MonsterService = {}
 MonsterService.Stunned = Signal.new()
 
-local STUCK_TIME_LIMIT = 2.6
+local STUCK_TIME_LIMIT = 1.25
+local DIRECT_CHASE_MAX_DIST = 26
+local DIRECT_BLOCK_AFTER_STUCK = 2.4
 local GATE_BREACH_RANGE = 15
 local GATE_BREACH_SECONDS = 2.0
 local HEARING_RANGE = 34
@@ -44,6 +46,7 @@ local _investigateTarget: Vector3? = nil
 local _chaseTarget: Player? = nil
 local _lastKnownTargetPos: Vector3? = nil
 local _lastSeenTime = 0
+local _directMoveBlockedUntil = 0
 local _stunUntil = 0
 local _lastAttackTime = 0
 local _tracks: { [string]: AnimationTrack } = {}
@@ -291,13 +294,10 @@ local function tryBreachClosedWarehouseGate()
 	end
 end
 
-local function canSeeTarget(origin: Vector3, targetChar: Model, targetPos: Vector3): boolean
-	local direction = targetPos - origin
-	if direction.Magnitude > GameConfig.MONSTER_VISION_RANGE then
-		return false
-	end
+local function buildObstacleRaycastParams(extraExclude: Instance?): RaycastParams
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.RespectCanCollide = true
 	local excludes: { Instance } = {}
 	if _monsterModel ~= nil then
 		table.insert(excludes, _monsterModel)
@@ -310,11 +310,58 @@ local function canSeeTarget(origin: Vector3, targetChar: Model, targetPos: Vecto
 	if wpFolder ~= nil then
 		table.insert(excludes, wpFolder)
 	end
-	table.insert(excludes, targetChar)
+	if extraExclude ~= nil then
+		table.insert(excludes, extraExclude)
+	end
 	params.FilterDescendantsInstances = excludes
+	return params
+end
 
-	local result = Workspace:Raycast(origin + Vector3.new(0, 2.2, 0), direction, params)
+local function canSeeTarget(origin: Vector3, targetChar: Model, targetPos: Vector3): boolean
+	local eyeOrigin = origin + Vector3.new(0, 1.8, 0)
+	local targetAim = targetPos + Vector3.new(0, 0.8, 0)
+	local direction = targetAim - eyeOrigin
+	if direction.Magnitude > GameConfig.MONSTER_VISION_RANGE then
+		return false
+	end
+	local params = buildObstacleRaycastParams(targetChar)
+	local result = Workspace:Raycast(eyeOrigin, direction, params)
 	return result == nil
+end
+
+local function hasClearWalkCorridor(origin: Vector3, targetChar: Model, targetPos: Vector3): boolean
+	local flatDelta = Vector3.new(targetPos.X - origin.X, 0, targetPos.Z - origin.Z)
+	local flatDist = flatDelta.Magnitude
+	if flatDist < 1.2 then
+		return true
+	end
+	if flatDist > DIRECT_CHASE_MAX_DIST or math.abs(targetPos.Y - origin.Y) > 4.2 then
+		return false
+	end
+
+	local dir = flatDelta.Unit
+	local side = dir:Cross(Vector3.yAxis)
+	local params = buildObstacleRaycastParams(targetChar)
+	local sweepDist = math.max(0.5, flatDist - 1.2)
+	local sweepVec = dir * sweepDist
+
+	-- Проверяем корпус монстра (ширина ±1.45) на уровне бочек/паллет и груди, чтобы он не бежал в них лбом
+	for _, yOffset in ipairs({ -2.3, -0.2 }) do
+		for _, lateral in ipairs({ -1.45, 0, 1.45 }) do
+			local rayStart = Vector3.new(origin.X, origin.Y + yOffset, origin.Z) + side * lateral
+			if Workspace:Raycast(rayStart, sweepVec, params) ~= nil then
+				return false
+			end
+		end
+	end
+
+	-- Проверяем, что на середине прямого отрезка под ногами есть пол
+	local midAbove = Vector3.new(origin.X, origin.Y + 1.0, origin.Z) + dir * (flatDist * 0.5)
+	if Workspace:Raycast(midAbove, Vector3.new(0, -8.5, 0), params) == nil then
+		return false
+	end
+
+	return true
 end
 
 local function findNearestVisibleTarget(): Player?
@@ -628,10 +675,175 @@ local function performFinisher(target: Player)
 	end
 end
 
+local function isSpaceClearAt(pos: Vector3, ignoreFloor: BasePart?): boolean
+	local ovParams = OverlapParams.new()
+	ovParams.FilterType = Enum.RaycastFilterType.Exclude
+	ovParams.RespectCanCollide = true
+	local excludes: { Instance } = {}
+	if _monsterModel ~= nil then
+		table.insert(excludes, _monsterModel)
+	end
+	if ignoreFloor ~= nil then
+		table.insert(excludes, ignoreFloor)
+	end
+	local zonesFolder = Workspace:FindFirstChild("Zones")
+	if zonesFolder ~= nil then
+		table.insert(excludes, zonesFolder)
+	end
+	local wpFolder = Workspace:FindFirstChild("MonsterWaypoints")
+	if wpFolder ~= nil then
+		table.insert(excludes, wpFolder)
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character ~= nil then
+			table.insert(excludes, p.Character)
+		end
+	end
+	ovParams.FilterDescendantsInstances = excludes
+
+	local hits = Workspace:GetPartBoundsInBox(
+		CFrame.new(pos.X, pos.Y + 0.3, pos.Z),
+		Vector3.new(3.0, 4.2, 3.0),
+		ovParams
+	)
+	return #hits == 0
+end
+
+local function findFreeNearbyFloorPos(
+	centerPos: Vector3,
+	minRadius: number,
+	maxRadius: number,
+	preferredFloorY: number?
+): Vector3?
+	local params = buildObstacleRaycastParams(nil)
+	local baseFloorY = centerPos.Y - 4.9
+	local bestCandidate: Vector3? = nil
+	local bestScore = math.huge
+	local midRadius = (minRadius + maxRadius) * 0.5
+
+	for _, radius in ipairs({ minRadius, midRadius, maxRadius }) do
+		for step = 0, 7 do
+			local angle = (step / 8) * math.pi * 2
+			local offset = Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+			local probe =
+				Vector3.new(centerPos.X + offset.X, centerPos.Y + 4.0, centerPos.Z + offset.Z)
+			local floorHit = Workspace:Raycast(probe, Vector3.new(0, -22.0, 0), params)
+			if floorHit ~= nil then
+				local floorY = floorHit.Position.Y
+				if floorY <= baseFloorY + 2.5 and floorY >= baseFloorY - 16.0 then
+					local rootCand = Vector3.new(probe.X, floorY + 4.9, probe.Z)
+					if isSpaceClearAt(rootCand, floorHit.Instance) then
+						local hitSize = floorHit.Instance.Size
+						local isWideFloor = hitSize.X >= 10 and hitSize.Z >= 10
+						local heightCost = if preferredFloorY ~= nil
+							then math.abs(floorY - preferredFloorY) * 2.0
+							else floorY * 2.0
+						local score = heightCost + radius * 0.25 + (if isWideFloor then -30 else 0)
+						if score < bestScore then
+							bestScore = score
+							bestCandidate = rootCand
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return bestCandidate
+end
+
+local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Vector3?)
+	_directMoveBlockedUntil = os.clock() + DIRECT_BLOCK_AFTER_STUCK
+	local startPos = mRoot.Position
+	local prefFloorY = if avoidGoalPos ~= nil then avoidGoalPos.Y - 3.0 else nil
+	local escapePos = findFreeNearbyFloorPos(startPos, 5.0, 10.5, prefFloorY)
+	if escapePos == nil then
+		return
+	end
+
+	hum:MoveTo(escapePos)
+	task.wait(0.22)
+
+	if _state == "Stunned" or _combatLock or mRoot.Parent == nil then
+		return
+	end
+
+	local stuckOnProp = distXZ(mRoot.Position, startPos) < 0.8
+		or (mRoot.Position.Y - escapePos.Y) > 1.8
+	if stuckOnProp and _monsterModel ~= nil then
+		mRoot.AssemblyLinearVelocity = Vector3.zero
+		local lookTarget = if avoidGoalPos ~= nil
+			then Vector3.new(avoidGoalPos.X, escapePos.Y, avoidGoalPos.Z)
+			else escapePos + mRoot.CFrame.LookVector
+		if (lookTarget - escapePos).Magnitude > 0.1 then
+			_monsterModel:PivotTo(CFrame.lookAt(escapePos, lookTarget))
+		else
+			_monsterModel:PivotTo(CFrame.new(escapePos))
+		end
+		hum:MoveTo(escapePos)
+	end
+end
+
+local function computePathWaypoints(startPos: Vector3, destination: Vector3): { Vector3 }?
+	local function runCompute(fromPos: Vector3, toPos: Vector3, radius: number): { Vector3 }?
+		local path = PathfindingService:CreatePath({
+			AgentRadius = radius,
+			AgentHeight = 8.0,
+			AgentCanJump = false,
+			WaypointSpacing = 4,
+			Costs = {
+				WarehouseGate = 4.0,
+			},
+		})
+		local ok = pcall(function()
+			path:ComputeAsync(fromPos, toPos)
+		end)
+		if ok and path.Status == Enum.PathStatus.Success then
+			local rawWps = path:GetWaypoints()
+			local pts: { Vector3 } = {}
+			for idx = 2, #rawWps do
+				table.insert(pts, rawWps[idx].Position)
+			end
+			if #pts > 0 then
+				return pts
+			end
+		end
+		return nil
+	end
+
+	local directPts = runCompute(startPos, destination, 2.5)
+	if directPts ~= nil then
+		return directPts
+	end
+
+	-- Если цель или старт прижаты к бочкам/стеллажу и NavMesh не зацепился — сдвигаем точку на ближайший чистый пол
+	local prefFloorY = destination.Y - 3.0
+	local altGoal = findFreeNearbyFloorPos(destination, 3.5, 6.5, prefFloorY)
+	if altGoal ~= nil then
+		local pts = runCompute(startPos, altGoal, 2.5)
+		if pts ~= nil then
+			return pts
+		end
+	end
+
+	local altStart = findFreeNearbyFloorPos(startPos, 4.0, 8.5, prefFloorY)
+	if altStart ~= nil then
+		local targetPt = altGoal or destination
+		local pts = runCompute(altStart, targetPt, 2.3)
+		if pts ~= nil then
+			table.insert(pts, 1, altStart)
+			return pts
+		end
+	end
+
+	return runCompute(startPos, altGoal or destination, 2.1)
+end
+
 local function moveAlongPath(
 	destination: Vector3,
 	maxStepSeconds: number,
-	breakOnDirectSight: boolean
+	breakOnDirectSight: boolean,
+	expectedState: MonsterState?
 ): boolean
 	local mRoot = _monsterRoot
 	local hum = _monsterHumanoid
@@ -639,50 +851,52 @@ local function moveAlongPath(
 		return false
 	end
 
-	local path = PathfindingService:CreatePath({
-		AgentRadius = 2.0,
-		AgentHeight = 9.5,
-		AgentCanJump = false,
-		WaypointSpacing = 6,
-		Costs = {
-			WarehouseGate = 4.0,
-		},
-	})
-	local ok = pcall(function()
-		path:ComputeAsync(mRoot.Position, destination)
-	end)
-
-	local points: { Vector3 } = {}
-	if ok and path.Status == Enum.PathStatus.Success then
-		local rawWps = path:GetWaypoints()
-		-- Пропускаем 1-ю точку (она совпадает со стартом mRoot.Position)
-		for idx = 2, #rawWps do
-			table.insert(points, rawWps[idx].Position)
-		end
+	if
+		distXZ(mRoot.Position, destination) <= 3.2
+		and math.abs(mRoot.Position.Y - destination.Y) <= 5.0
+	then
+		return true
 	end
-	if #points == 0 then
-		if distXZ(mRoot.Position, destination) > 3.5 then
-			table.insert(points, destination)
-		else
-			return true
-		end
+
+	local points = computePathWaypoints(mRoot.Position, destination)
+	if points == nil then
+		recoverFromStuck(hum, mRoot, destination)
+		return false
 	end
 
 	local startTime = os.clock()
-	for _, pt in ipairs(points) do
-		if _state == "Stunned" or _combatLock or os.clock() - startTime > maxStepSeconds then
+	local totalPoints = #points
+	for wpIdx, pt in ipairs(points) do
+		if
+			_state == "Stunned"
+			or _combatLock
+			or os.clock() - startTime > maxStepSeconds
+			or (expectedState ~= nil and _state ~= expectedState)
+		then
 			return false
 		end
 		tryBreachClosedWarehouseGate()
 		hum:MoveTo(pt)
+		local lastMoveToAt = os.clock()
 		local lastPos = mRoot.Position
 		local lastMoveTime = os.clock()
+		local reachRadius = if wpIdx < totalPoints then 3.2 else 2.6
+
 		-- ВАЖНО: проверяем плоскую XZ-дистанцию и порог по Y для многоэтажных лестниц
-		while distXZ(mRoot.Position, pt) > 3.2 or math.abs(mRoot.Position.Y - pt.Y) > 7.5 do
-			if _state == "Stunned" or _combatLock or os.clock() - startTime > maxStepSeconds then
+		while distXZ(mRoot.Position, pt) > reachRadius or math.abs(mRoot.Position.Y - pt.Y) > 7.5 do
+			if
+				_state == "Stunned"
+				or _combatLock
+				or os.clock() - startTime > maxStepSeconds
+				or (expectedState ~= nil and _state ~= expectedState)
+			then
 				return false
 			end
 			tryBreachClosedWarehouseGate()
+			if os.clock() - lastMoveToAt >= 1.0 then
+				hum:MoveTo(pt)
+				lastMoveToAt = os.clock()
+			end
 			if breakOnDirectSight then
 				if _state ~= "Chase" and findNearestVisibleTarget() ~= nil then
 					return false
@@ -694,24 +908,31 @@ local function moveAlongPath(
 						else nil
 					if tRoot ~= nil and tRoot:IsA("BasePart") then
 						local dy = math.abs(tRoot.Position.Y - mRoot.Position.Y)
+						local inStrikeRange = distXZ(tRoot.Position, mRoot.Position)
+								<= GameConfig.MONSTER_ATTACK_RANGE
+							and dy <= 7.0
 						if
-							(
-								distXZ(tRoot.Position, mRoot.Position)
-									<= GameConfig.MONSTER_ATTACK_RANGE
-								and dy <= 7.0
+							inStrikeRange
+							or (
+								os.clock() >= _directMoveBlockedUntil
+								and hasClearWalkCorridor(
+									mRoot.Position,
+									char :: Model,
+									tRoot.Position
+								)
 							)
-							or canSeeTarget(mRoot.Position, char :: Model, tRoot.Position)
 						then
 							return false
 						end
 					end
 				end
 			end
-			task.wait(0.18)
-			if distXZ(mRoot.Position, lastPos) > 0.85 then
+			task.wait(0.16)
+			if distXZ(mRoot.Position, lastPos) > 0.75 then
 				lastPos = mRoot.Position
 				lastMoveTime = os.clock()
 			elseif os.clock() - lastMoveTime > STUCK_TIME_LIMIT then
+				recoverFromStuck(hum, mRoot, pt)
 				return false
 			end
 		end
@@ -790,10 +1011,12 @@ function MonsterService.ResetToFarWaypoint()
 		return
 	end
 	_combatLock = false
+	_directMoveBlockedUntil = 0
 	setState("Patrol")
 	_chaseTarget = nil
 	_investigateTarget = nil
 	_lastKnownTargetPos = nil
+	mRoot.AssemblyLinearVelocity = Vector3.zero
 	local farPos = getFarthestWaypointPos(Vector3.zero)
 	if farPos ~= nil then
 		mModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
@@ -968,9 +1191,8 @@ function MonsterService.Start()
 				local char = if target ~= nil then target.Character else nil
 				local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
 				if tRoot ~= nil and tRoot:IsA("BasePart") and char ~= nil then
-					local directSight = canSeeTarget(mRoot.Position, char, tRoot.Position)
 					local stuck = false
-					if (mRoot.Position - lastChasePos).Magnitude > 0.9 then
+					if (mRoot.Position - lastChasePos).Magnitude > 0.85 then
 						lastChasePos = mRoot.Position
 						chaseStuckSince = os.clock()
 					elseif os.clock() - chaseStuckSince > 0.75 then
@@ -978,13 +1200,24 @@ function MonsterService.Start()
 						chaseStuckSince = os.clock()
 					end
 
-					if directSight and not stuck then
+					if stuck then
+						recoverFromStuck(hum, mRoot, tRoot.Position)
+					end
+
+					if canSeeTarget(mRoot.Position, char, tRoot.Position) then
 						_lastKnownTargetPos = tRoot.Position
+					end
+
+					local canDirectWalk = not stuck
+						and os.clock() >= _directMoveBlockedUntil
+						and hasClearWalkCorridor(mRoot.Position, char, tRoot.Position)
+
+					if canDirectWalk then
 						hum:MoveTo(tRoot.Position)
 						task.wait(0.2)
 					else
 						local goal = _lastKnownTargetPos or tRoot.Position
-						moveAlongPath(goal, 2.5, true)
+						moveAlongPath(goal, 2.2, true, "Chase")
 					end
 				else
 					task.wait(0.2)
@@ -996,7 +1229,7 @@ function MonsterService.Start()
 				local targetPos = _investigateTarget
 				_investigateTarget = nil
 				local investigateMaxSeconds = if _warehouseMode then 18 else 8
-				moveAlongPath(targetPos, investigateMaxSeconds, true)
+				moveAlongPath(targetPos, investigateMaxSeconds, true, "Investigate")
 				if _state == "Investigate" then
 					setState("Patrol")
 				end
@@ -1008,7 +1241,7 @@ function MonsterService.Start()
 				if targetWp ~= nil then
 					lastVisitedWp = targetWp
 					local patrolMaxSeconds = if _warehouseMode then 24 else 9
-					moveAlongPath(targetWp.Position, patrolMaxSeconds, true)
+					moveAlongPath(targetWp.Position, patrolMaxSeconds, true, "Patrol")
 				else
 					setLocomotionTrack(nil)
 					task.wait(1)
