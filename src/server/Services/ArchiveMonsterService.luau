@@ -86,10 +86,19 @@ local function loadArchiveAnimations(hum: Humanoid)
 	}
 
 	for _, spec in ipairs(specs) do
-		local kfs = animFolder:FindFirstChild(spec.Name)
-		if kfs ~= nil and kfs:IsA("KeyframeSequence") then
+		local entry = animFolder:FindFirstChild(spec.Name)
+		if entry ~= nil and entry:IsA("Animation") and entry.AnimationId ~= "" then
+			local okLoad, track = pcall(function()
+				return (animator :: Animator):LoadAnimation(entry :: Animation)
+			end)
+			if okLoad and track ~= nil then
+				track.Looped = spec.Loop
+				track.Priority = spec.Priority
+				_tracks[spec.Name] = track
+			end
+		elseif entry ~= nil and entry:IsA("KeyframeSequence") then
 			local okHash, hashId = pcall(function()
-				return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs :: KeyframeSequence)
+				return KeyframeSequenceProvider:RegisterKeyframeSequence(entry :: KeyframeSequence)
 			end)
 			if okHash and type(hashId) == "string" and hashId ~= "" then
 				local anim = Instance.new("Animation")
