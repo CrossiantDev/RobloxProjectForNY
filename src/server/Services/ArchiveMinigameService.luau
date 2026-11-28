@@ -12,6 +12,7 @@ local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
+local RagdollService = require(script.Parent.RagdollService)
 local ReviveService = require(script.Parent.ReviveService)
 
 type LockerState = {
@@ -35,6 +36,7 @@ local _initialized = false
 local _active = false
 local _participants: { Player } = {}
 local _deadPlayers: { [Player]: boolean } = {}
+local _allyBotModel: Model? = nil
 local _codeDigits: { number } = {}
 local _codeString = ""
 local _foundDigits: { [number]: number? } = {}
@@ -91,6 +93,7 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 	for _, p in ipairs(getAliveParticipants()) do
 		table.insert(aliveIds, p.UserId)
 	end
+	local hasAllyBot = _allyBotModel ~= nil and _allyBotModel.Parent ~= nil
 	local mState = ArchiveMonsterService.GetState()
 	local payload: { [string]: any } = {
 		Active = _active,
@@ -98,6 +101,7 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 		TotalClues = ARCH_CFG.CluesCount,
 		FoundSlots = slots,
 		AliveUserIds = aliveIds,
+		HasAllyBot = hasAllyBot,
 		MonsterAlert = mState == "Investigate" or mState == "Hunt",
 		MonsterState = mState,
 	}
@@ -298,11 +302,20 @@ local function finishRound(
 	for idx, player in ipairs(_participants) do
 		if player.Parent ~= nil then
 			exitLocker(player, true, nil)
+			RagdollService.Unragdoll(player)
 			_deadPlayers[player] = nil
 			player:SetAttribute("ArchiveDead", false)
 			player:SetAttribute("IsCrouching", false)
 			player:SetAttribute("IsHiding", false)
 			player:SetAttribute("InArchiveMinigame", false)
+
+			local combatEvt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+			if combatEvt ~= nil then
+				combatEvt:FireClient(player, {
+					Kind = "RagdollEnd",
+					TargetUserId = player.UserId,
+				})
+			end
 
 			if success then
 				EconomyService.AddTokens(player, ARCH_CFG.RewardTokens)
@@ -360,6 +373,7 @@ local function finishRound(
 	table.clear(_playerLocker)
 	table.clear(_hideEnteredAt)
 	table.clear(_foundDigits)
+	_allyBotModel = nil
 	_exitPrompt = nil
 
 	if _roundTrove ~= nil then
@@ -376,24 +390,36 @@ local function killArchivePlayer(player: Player)
 	player:SetAttribute("ArchiveDead", true)
 	player:SetAttribute("IsCrouching", false)
 	exitLocker(player, true, nil)
+	RagdollService.Unragdoll(player)
+
+	local combatEvt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+	if combatEvt ~= nil then
+		combatEvt:FireClient(player, {
+			Kind = "RagdollEnd",
+			TargetUserId = player.UserId,
+		})
+	end
 
 	local char = player.Character
 	if char ~= nil then
 		local root = char:FindFirstChild("HumanoidRootPart")
 		local hum = char:FindFirstChildOfClass("Humanoid")
 		if hum ~= nil then
+			hum.PlatformStand = false
 			hum.WalkSpeed = 0
 			hum.JumpPower = 0
 		end
 		if root ~= nil and root:IsA("BasePart") then
 			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
 			char:PivotTo(CFrame.new(21, 9.5, -34))
 			root.Anchored = true
 		end
 	end
 
 	local alive = getAliveParticipants()
-	if #alive == 0 then
+	local hasBot = _allyBotModel ~= nil and _allyBotModel.Parent ~= nil
+	if #alive == 0 and not hasBot then
 		broadcastState({
 			Notice = string.format(
 				"%s погиб! Команда потеряна в Архиве.",
@@ -403,6 +429,21 @@ local function killArchivePlayer(player: Player)
 		task.delay(1.1, function()
 			if _active then
 				finishRound(false, "Все игроки погибли в Архиве!")
+			end
+		end)
+	elseif #alive == 0 and hasBot then
+		broadcastState({
+			Notice = string.format(
+				"%s погиб! Наблюдение за ботом-напарником (тест 12с).",
+				player.DisplayName
+			),
+		})
+		task.delay(12.0, function()
+			if _active then
+				finishRound(
+					false,
+					"Тест наблюдения завершён — возврат команды в хаб"
+				)
 			end
 		end)
 	else
@@ -587,6 +628,14 @@ local function handleClientAction(player: Player, payload: unknown)
 		end
 		local nextCrouch = player:GetAttribute("IsCrouching") ~= true
 		player:SetAttribute("IsCrouching", nextCrouch)
+		local char = player.Character
+		local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+		if hum ~= nil then
+			local multRaw = player:GetAttribute("SpeedMultiplier")
+			local mult = if typeof(multRaw) == "number" then multRaw else 1
+			local base = if nextCrouch then ARCH_CFG.CrouchWalkSpeed else ARCH_CFG.NormalWalkSpeed
+			hum.WalkSpeed = base * mult
+		end
 		sendPlayerState(player, nil)
 	elseif kind == "ExitLocker" then
 		if _playerLocker[player] ~= nil then
@@ -599,7 +648,79 @@ function ArchiveMinigameService.IsActive(): boolean
 	return _active
 end
 
-function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string?)
+local function spawnSoloTestAllyBot(
+	spawns: { BasePart },
+	waypoints: { BasePart },
+	propsFolder: Folder
+)
+	local bot = Instance.new("Model")
+	bot.Name = "ArchiveAllyBot"
+
+	local hrp = Instance.new("Part")
+	hrp.Name = "HumanoidRootPart"
+	hrp.Size = Vector3.new(2, 2, 1)
+	hrp.Transparency = 1
+	hrp.CanCollide = false
+	hrp.Anchored = false
+	hrp.Parent = bot
+
+	local torso = Instance.new("Part")
+	torso.Name = "Torso"
+	torso.Size = Vector3.new(2, 2, 1)
+	torso.Color = Color3.fromRGB(54, 128, 78)
+	torso.Material = Enum.Material.SmoothPlastic
+	torso.CanCollide = false
+	torso.Parent = bot
+
+	local head = Instance.new("Part")
+	head.Name = "Head"
+	head.Size = Vector3.new(1.4, 1.4, 1.4)
+	head.Color = Color3.fromRGB(235, 200, 165)
+	head.Material = Enum.Material.SmoothPlastic
+	head.CanCollide = false
+	head.Parent = bot
+
+	local function weld(a: BasePart, b: BasePart, offset: CFrame)
+		b.CFrame = a.CFrame * offset
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = a
+		w.Part1 = b
+		w.Parent = b
+	end
+	weld(hrp, torso, CFrame.new(0, 0, 0))
+	weld(torso, head, CFrame.new(0, 1.7, 0))
+
+	local hum = Instance.new("Humanoid")
+	hum.HipHeight = 2.0
+	hum.WalkSpeed = ARCH_CFG.CrouchWalkSpeed
+	hum.DisplayName = "Напарник (Бот)"
+	hum.Parent = bot
+	bot.PrimaryPart = hrp
+
+	local startCf = if #spawns > 0
+		then spawns[#spawns].CFrame + Vector3.new(4, 3, 0)
+		else CFrame.new(624, 9, 80)
+	bot:PivotTo(startCf)
+	bot.Parent = propsFolder
+	_allyBotModel = bot
+	if _roundTrove ~= nil then
+		_roundTrove:Add(bot)
+		_roundTrove:Add(task.spawn(function()
+			while _active and bot.Parent ~= nil do
+				if #waypoints > 0 then
+					local wp = waypoints[math.random(1, #waypoints)]
+					hum:MoveTo(wp.Position)
+				end
+				task.wait(3.2)
+			end
+		end))
+	end
+end
+
+function ArchiveMinigameService.StartRound(
+	initiator: Player?,
+	spawnTestAlly: boolean?
+): (boolean, string?)
 	if _active then
 		return false, "Миниигра в Архиве уже идёт"
 	end
@@ -865,6 +986,10 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 		return isParticipant(player) and _deadPlayers[player] ~= true
 	end, killArchivePlayer)
 
+	if spawnTestAlly == true then
+		spawnSoloTestAllyBot(spawns, waypoints, propsFolder)
+	end
+
 	broadcastState({
 		Notice = "Найдите 4 части кода Радиовышки (на 1-м и 2-м этажах) и выходите через дверь! Уйти можно в любой момент.",
 	})
@@ -913,6 +1038,30 @@ function ArchiveMinigameService.Init()
 end
 
 function ArchiveMinigameService.Start()
+	local ServerScriptService = game:GetService("ServerScriptService")
+	local bridge = ServerScriptService:FindFirstChild("_ArchiveRoundBridge")
+	if bridge == nil or not bridge:IsA("BindableFunction") then
+		local bf = Instance.new("BindableFunction")
+		bf.Name = "_ArchiveRoundBridge"
+		bf.Parent = ServerScriptService
+		_serviceTrove:Add(bf)
+		bridge = bf
+	end
+	(bridge :: BindableFunction).OnInvoke = function(action: string, arg1: any, arg2: any)
+		if action == "Start" then
+			return ArchiveMinigameService.StartRound(arg1, arg2)
+		elseif action == "Abort" then
+			ArchiveMinigameService.Abort()
+			return true
+		end
+		return false
+	end
+
+	local actionEvt = RemoteNames.GetEvent(RemoteNames.Events.ArchiveAction)
+	if actionEvt ~= nil then
+		_serviceTrove:Connect(actionEvt.OnServerEvent, handleClientAction)
+	end
+
 	local inter = Workspace:FindFirstChild("Interactables")
 	local startArchive = if inter ~= nil then inter:FindFirstChild("Start_Archive") else nil
 	if startArchive ~= nil then
@@ -979,11 +1128,6 @@ function ArchiveMinigameService.Start()
 				end
 			end)
 		end
-	end
-
-	local actionEvt = RemoteNames.GetEvent(RemoteNames.Events.ArchiveAction)
-	if actionEvt ~= nil then
-		_serviceTrove:Connect(actionEvt.OnServerEvent, handleClientAction)
 	end
 
 	_serviceTrove:Connect(ReviveService.AllPlayersDowned, function()

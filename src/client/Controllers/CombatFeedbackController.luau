@@ -96,9 +96,9 @@ local function applyLocalKnockback(knockbackVelocity: Vector3)
 	end
 end
 
-local function recoverLocalFromRagdoll()
+local function recoverLocalFromRagdoll(force: boolean?)
 	local localPlayer = Players.LocalPlayer
-	if localPlayer:GetAttribute("IsDowned") == true then
+	if force ~= true and localPlayer:GetAttribute("IsDowned") == true then
 		return
 	end
 	local char = localPlayer.Character
@@ -213,7 +213,7 @@ function CombatFeedbackController.Start()
 			triggerFlash(Color3.fromRGB(190, 28, 28), 0.42, 0.55)
 			shakeCamera(0.4, 0.7)
 		elseif kind == "RagdollEnd" then
-			recoverLocalFromRagdoll()
+			recoverLocalFromRagdoll(true)
 		elseif kind == "FinisherStart" then
 			local mRoot = payload.MonsterRoot
 			local impactDelay = if type(payload.ImpactDelay) == "number"
@@ -223,11 +223,19 @@ function CombatFeedbackController.Start()
 				playFinisherCamera(mRoot, impactDelay)
 			end
 		elseif kind == "FinisherImpact" then
-			local vel = payload.KnockbackVelocity
-			if typeof(vel) == "Vector3" then
-				applyLocalKnockback(vel)
+			if payload.Instakill ~= true then
+				local vel = payload.KnockbackVelocity
+				if typeof(vel) == "Vector3" then
+					applyLocalKnockback(vel)
+				end
 			end
-			triggerFlash(Color3.fromRGB(145, 220, 255), 0.25, 1.2)
+			triggerFlash(
+				if payload.Instakill == true
+					then Color3.fromRGB(185, 22, 22)
+					else Color3.fromRGB(145, 220, 255),
+				0.25,
+				1.2
+			)
 			shakeCamera(0.65, 1.2)
 		end
 	end)

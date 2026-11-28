@@ -30,9 +30,17 @@ local _isActive = false
 local _isCrouching = false
 local _isHiding = false
 local _isDead = false
+local _hasAllyBot = false
 local _crouchBound = false
+local _crouchPoseApplied = false
+local _lastCrouchToggleAt = 0
 local _aliveUserIds: { number } = {}
 local _spectateIndex = 1
+local _origC0: { [Motor6D]: CFrame } = {}
+local _crouchTracksChar: Model? = nil
+local _crouchIdleTrack: AnimationTrack? = nil
+local _crouchWalkTrack: AnimationTrack? = nil
+local _crouchMoveConn: RBXScriptConnection? = nil
 
 local _gui: ScreenGui? = nil
 local _panel: Frame? = nil
@@ -81,12 +89,190 @@ local function sendAction(payload: { [string]: any })
 	end
 end
 
-local function applyLocalCrouchCamera(crouching: boolean)
+local function restoreOriginalC0()
+	for motor, orig in pairs(_origC0) do
+		if motor.Parent ~= nil then
+			motor.C0 = orig
+		end
+	end
+	table.clear(_origC0)
+end
+
+local function stopCrouchTracks()
+	if _crouchMoveConn ~= nil then
+		_crouchMoveConn:Disconnect()
+		_crouchMoveConn = nil
+	end
+	if _crouchIdleTrack ~= nil and _crouchIdleTrack.IsPlaying then
+		_crouchIdleTrack:Stop(0.15)
+	end
+	if _crouchWalkTrack ~= nil and _crouchWalkTrack.IsPlaying then
+		_crouchWalkTrack:Stop(0.15)
+	end
+end
+
+local function ensureCrouchTracks(char: Model, hum: Humanoid)
+	if _crouchTracksChar == char and (_crouchIdleTrack ~= nil or _crouchWalkTrack ~= nil) then
+		return
+	end
+	stopCrouchTracks()
+	_crouchTracksChar = char
+	_crouchIdleTrack = nil
+	_crouchWalkTrack = nil
+
+	local animator = hum:FindFirstChildOfClass("Animator")
+	if animator == nil then
+		animator = Instance.new("Animator")
+		animator.Parent = hum
+	end
+
+	local folder = ReplicatedStorage:FindFirstChild("ArchivePlayerAnimations")
+	if folder == nil then
+		return
+	end
+
+	local idleAnim = folder:FindFirstChild("CrouchIdle")
+	if idleAnim ~= nil and idleAnim:IsA("Animation") and idleAnim.AnimationId ~= "" then
+		local ok, tr = pcall(function()
+			return (animator :: Animator):LoadAnimation(idleAnim)
+		end)
+		if ok and tr ~= nil then
+			tr.Looped = true
+			tr.Priority = Enum.AnimationPriority.Action2
+			_crouchIdleTrack = tr
+		end
+	end
+
+	local walkAnim = folder:FindFirstChild("CrouchWalk")
+	if walkAnim ~= nil and walkAnim:IsA("Animation") and walkAnim.AnimationId ~= "" then
+		local ok, tr = pcall(function()
+			return (animator :: Animator):LoadAnimation(walkAnim)
+		end)
+		if ok and tr ~= nil then
+			tr.Looped = true
+			tr.Priority = Enum.AnimationPriority.Action2
+			_crouchWalkTrack = tr
+		end
+	end
+end
+
+local function syncCrouchTrackMotion(speed: number)
+	if not _crouchPoseApplied then
+		return
+	end
+	local moving = speed > 0.6
+	if moving then
+		if _crouchIdleTrack ~= nil and _crouchIdleTrack.IsPlaying then
+			_crouchIdleTrack:Stop(0.12)
+		end
+		if _crouchWalkTrack ~= nil and not _crouchWalkTrack.IsPlaying then
+			_crouchWalkTrack:Play(0.12)
+		end
+	else
+		if _crouchWalkTrack ~= nil and _crouchWalkTrack.IsPlaying then
+			_crouchWalkTrack:Stop(0.12)
+		end
+		if _crouchIdleTrack ~= nil and not _crouchIdleTrack.IsPlaying then
+			_crouchIdleTrack:Play(0.12)
+		end
+	end
+end
+
+local function applyCrouchPose(crouching: boolean)
 	local char = Players.LocalPlayer.Character
 	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 	if hum ~= nil then
-		hum.CameraOffset = if crouching then Vector3.new(0, -1.35, 0) else Vector3.zero
+		hum.CameraOffset = if crouching then Vector3.new(0, -1.4, 0) else Vector3.zero
 	end
+
+	if not crouching then
+		if _crouchPoseApplied then
+			_crouchPoseApplied = false
+			stopCrouchTracks()
+			restoreOriginalC0()
+		end
+		return
+	end
+
+	if char == nil or hum == nil then
+		return
+	end
+
+	if _crouchPoseApplied then
+		return
+	end
+	_crouchPoseApplied = true
+
+	if hum.RigType == Enum.HumanoidRigType.R15 then
+		ensureCrouchTracks(char, hum)
+		if _crouchIdleTrack ~= nil or _crouchWalkTrack ~= nil then
+			local root = char:FindFirstChild("HumanoidRootPart")
+			local curSpeed = if root ~= nil and root:IsA("BasePart")
+				then Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude
+				else 0
+			syncCrouchTrackMotion(curSpeed)
+			if _crouchMoveConn ~= nil then
+				_crouchMoveConn:Disconnect()
+			end
+			_crouchMoveConn = hum.Running:Connect(function(speed: number)
+				syncCrouchTrackMotion(speed)
+			end)
+			return
+		end
+	end
+
+	-- Фолбэк для классического R6
+	local offsets: { [string]: CFrame } = {
+		RootJoint = CFrame.new(0, -1.2, 0) * CFrame.Angles(math.rad(-22), 0, 0),
+		["Left Hip"] = CFrame.new(0, 0.9, -0.5) * CFrame.Angles(math.rad(55), 0, 0),
+		["Right Hip"] = CFrame.new(0, 0.9, -0.5) * CFrame.Angles(math.rad(55), 0, 0),
+		Neck = CFrame.Angles(math.rad(18), 0, 0),
+	}
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("Motor6D") then
+			local delta = offsets[desc.Name]
+			if delta ~= nil then
+				if _origC0[desc] == nil then
+					_origC0[desc] = desc.C0
+				end
+				desc.C0 = delta * _origC0[desc]
+			end
+		end
+	end
+end
+
+local function toggleCrouchLocal()
+	if not _isActive or _isHiding or _isDead then
+		return
+	end
+	local now = os.clock()
+	if now - _lastCrouchToggleAt < 0.18 then
+		return
+	end
+	_lastCrouchToggleAt = now
+	sendAction({ Kind = "ToggleCrouch" })
+end
+
+local function getSpectateTargets(): { { Name: string, Humanoid: Humanoid } }
+	local targets: { { Name: string, Humanoid: Humanoid } } = {}
+	for _, uid in ipairs(_aliveUserIds) do
+		local p = Players:GetPlayerByUserId(uid)
+		if p ~= nil and p.Character ~= nil then
+			local hum = p.Character:FindFirstChildOfClass("Humanoid")
+			if hum ~= nil then
+				table.insert(targets, { Name = p.DisplayName, Humanoid = hum })
+			end
+		end
+	end
+	if #targets == 0 and _hasAllyBot then
+		local props = Workspace:FindFirstChild("ActiveMinigameProps")
+		local bot = if props ~= nil then props:FindFirstChild("ArchiveAllyBot") else nil
+		local bHum = if bot ~= nil then bot:FindFirstChildOfClass("Humanoid") else nil
+		if bHum ~= nil then
+			table.insert(targets, { Name = "Напарник (Бот)", Humanoid = bHum })
+		end
+	end
+	return targets
 end
 
 local function updateSpectatorCamera()
@@ -94,7 +280,8 @@ local function updateSpectatorCamera()
 	if cam == nil then
 		return
 	end
-	if not _isDead or not _isActive or #_aliveUserIds == 0 then
+	local targets = if _isDead and _isActive then getSpectateTargets() else {}
+	if #targets == 0 then
 		if cam.CameraType == Enum.CameraType.Custom then
 			local localChar = Players.LocalPlayer.Character
 			local localHum = if localChar ~= nil
@@ -107,25 +294,16 @@ local function updateSpectatorCamera()
 		return
 	end
 
-	if _spectateIndex > #_aliveUserIds or _spectateIndex < 1 then
+	if _spectateIndex > #targets or _spectateIndex < 1 then
 		_spectateIndex = 1
 	end
-	local targetId = _aliveUserIds[_spectateIndex]
-	local targetPlayer = Players:GetPlayerByUserId(targetId)
-	local targetName = if targetPlayer ~= nil then targetPlayer.DisplayName else "Выживший"
+	local chosen = targets[_spectateIndex]
 	if _spectateLabel ~= nil then
 		_spectateLabel.Text =
-			string.format("ВЫ ПОГИБЛИ • НАБЛЮДЕНИЕ: %s", targetName)
+			string.format("ВЫ ПОГИБЛИ • НАБЛЮДЕНИЕ: %s", chosen.Name)
 	end
-	if
-		cam.CameraType == Enum.CameraType.Custom
-		and targetPlayer ~= nil
-		and targetPlayer.Character ~= nil
-	then
-		local tHum = targetPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if tHum ~= nil and cam.CameraSubject ~= tHum then
-			cam.CameraSubject = tHum
-		end
+	if cam.CameraType == Enum.CameraType.Custom and cam.CameraSubject ~= chosen.Humanoid then
+		cam.CameraSubject = chosen.Humanoid
 	end
 end
 
@@ -185,11 +363,11 @@ local function bindCrouchKey(shouldBind: boolean)
 	if shouldBind then
 		ContextActionService:BindAction(CROUCH_ACTION, function(_name, inputState)
 			if inputState == Enum.UserInputState.Begin and _isActive and not _isHiding then
-				sendAction({ Kind = "ToggleCrouch" })
+				toggleCrouchLocal()
 				return Enum.ContextActionResult.Sink
 			end
 			return Enum.ContextActionResult.Pass
-		end, false, Enum.KeyCode.C, Enum.KeyCode.LeftShift)
+		end, false, Enum.KeyCode.C, Enum.KeyCode.LeftShift, Enum.KeyCode.LeftControl)
 	else
 		ContextActionService:UnbindAction(CROUCH_ACTION)
 	end
@@ -206,7 +384,7 @@ local function buildGui(playerGui: PlayerGui)
 	gui.ResetOnSpawn = false
 	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.DisplayOrder = 7
+	gui.DisplayOrder = 15
 	gui.Parent = playerGui
 	_trove:Add(gui)
 	_gui = gui
@@ -283,12 +461,13 @@ local function buildGui(playerGui: PlayerGui)
 	addTextConstraint(statusLbl, 9, 15)
 	_statusLabel = statusLbl
 
-	-- Крупная сенсорная кнопка приседания справа (не мешает кнопке прыжка)
+	-- Крупная сенсорная кнопка приседания справа выше кнопки прыжка
 	local crouchBtn = Instance.new("TextButton")
 	crouchBtn.Name = "CrouchButton"
 	crouchBtn.Visible = false
-	crouchBtn.Position = UDim2.fromScale(0.74, 0.62)
-	crouchBtn.Size = UDim2.fromScale(0.16, 0.11)
+	crouchBtn.ZIndex = 30
+	crouchBtn.Position = UDim2.fromScale(0.79, 0.44)
+	crouchBtn.Size = UDim2.fromScale(0.18, 0.11)
 	crouchBtn.BackgroundColor3 = PALETTE.DarkWood
 	crouchBtn.Font = Enum.Font.GothamBold
 	crouchBtn.TextScaled = true
@@ -301,9 +480,7 @@ local function buildGui(playerGui: PlayerGui)
 	_crouchBtn = crouchBtn
 
 	_trove:Connect(crouchBtn.Activated, function()
-		if _isActive and not _isHiding then
-			sendAction({ Kind = "ToggleCrouch" })
-		end
+		toggleCrouchLocal()
 	end)
 
 	-- Кнопка выхода из шкафа
@@ -372,8 +549,9 @@ local function buildGui(playerGui: PlayerGui)
 	addTextConstraint(nextBtn, 9, 15)
 
 	_trove:Connect(nextBtn.Activated, function()
-		if _isDead and #_aliveUserIds > 0 then
-			_spectateIndex = (_spectateIndex % #_aliveUserIds) + 1
+		local targets = getSpectateTargets()
+		if _isDead and #targets > 0 then
+			_spectateIndex = (_spectateIndex % #targets) + 1
 			updateSpectatorCamera()
 		end
 	end)
@@ -576,8 +754,9 @@ local function applyState(data: { [string]: any })
 		_isCrouching = false
 		_isHiding = false
 		_isDead = false
+		_hasAllyBot = false
 		table.clear(_aliveUserIds)
-		applyLocalCrouchCamera(false)
+		applyCrouchPose(false)
 		updateSpectatorCamera()
 		if _crouchBtn ~= nil then
 			_crouchBtn.Visible = false
@@ -594,10 +773,11 @@ local function applyState(data: { [string]: any })
 	_isCrouching = data.IsCrouching == true
 	_isHiding = data.IsHiding == true
 	_isDead = data.IsDead == true
+	_hasAllyBot = data.HasAllyBot == true
 	if typeof(data.AliveUserIds) == "table" then
 		_aliveUserIds = data.AliveUserIds :: { number }
 	end
-	applyLocalCrouchCamera(_isCrouching and not _isHiding and not _isDead)
+	applyCrouchPose(_isCrouching and not _isHiding and not _isDead)
 	updateSpectatorCamera()
 
 	if _crouchBtn ~= nil then
@@ -689,7 +869,7 @@ function ArchiveMinigameController.Start()
 
 	_trove:Add(function()
 		bindCrouchKey(false)
-		applyLocalCrouchCamera(false)
+		applyCrouchPose(false)
 	end)
 end
 

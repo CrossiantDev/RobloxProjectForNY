@@ -448,7 +448,7 @@ local function performInstakill(target: Player)
 			Kind = "FinisherImpact",
 			TargetUserId = target.UserId,
 			AttackerPos = mRoot.Position,
-			KnockbackVelocity = dirToVictim * 32 + Vector3.new(0, 14, 0),
+			Instakill = true,
 		})
 
 		if _onPlayerKilled ~= nil then
