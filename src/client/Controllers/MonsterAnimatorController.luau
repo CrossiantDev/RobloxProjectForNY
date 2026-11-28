@@ -47,13 +47,21 @@ local ANIM_FOLDERS = {
 	"ArchiveMonsterAnimations",
 }
 
+local MIXAMO_FLIP_FOLDERS: { [string]: boolean } = {
+	MonsterAnimations = true,
+	CabinMonsterAnimations = true,
+}
+
+local ROOT_HIP_BONE = "mixamorig:Hips"
+local FLIP_Y_180 = CFrame.Angles(0, math.pi, 0)
+
 local _initialized = false
 local _clipCache: { [string]: { [string]: ParsedClip } } = {}
 local _rigs: { [Model]: RigEntry } = {}
 local _watchConns: { RBXScriptConnection } = {}
 local _renderConn: RBXScriptConnection? = nil
 
-local function parseKeyframeSequence(kfs: KeyframeSequence): ParsedClip
+local function parseKeyframeSequence(kfs: KeyframeSequence, flipRootHips: boolean): ParsedClip
 	local rawFrames = kfs:GetKeyframes()
 	table.sort(rawFrames, function(a: Keyframe, b: Keyframe): boolean
 		return a.Time < b.Time
@@ -74,9 +82,13 @@ local function parseKeyframeSequence(kfs: KeyframeSequence): ParsedClip
 					track = {}
 					boneTracks[desc.Name] = track
 				end
+				local cf = desc.CFrame
+				if flipRootHips and desc.Name == ROOT_HIP_BONE then
+					cf = FLIP_Y_180 * cf
+				end
 				table.insert(track, {
 					Time = t,
-					CF = desc.CFrame,
+					CF = cf,
 				})
 			end
 		end
@@ -94,12 +106,13 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 		return cached
 	end
 
+	local flipRootHips = MIXAMO_FLIP_FOLDERS[folderName] == true
 	local map: { [string]: ParsedClip } = {}
 	local folder = ReplicatedStorage:FindFirstChild(folderName)
 	if folder ~= nil then
 		for _, child in ipairs(folder:GetChildren()) do
 			if child:IsA("KeyframeSequence") then
-				map[child.Name] = parseKeyframeSequence(child)
+				map[child.Name] = parseKeyframeSequence(child, flipRootHips)
 			end
 		end
 	end
