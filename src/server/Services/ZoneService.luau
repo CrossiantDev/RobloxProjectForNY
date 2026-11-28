@@ -24,6 +24,7 @@ local TRACKED_ZONES = {
 	"Zone_Finale",
 	"Zone_Warehouse",
 	"Zone_Cabin",
+	"Zone_ArchiveArena",
 }
 
 local _trove = Trove.new()

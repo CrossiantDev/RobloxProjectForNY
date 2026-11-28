@@ -1,5 +1,6 @@
 --!strict
 
+local ArchiveMinigameController = require(script.Controllers.ArchiveMinigameController)
 local BootController = require(script.Controllers.BootController)
 local CabinMinigameController = require(script.Controllers.CabinMinigameController)
 local CombatFeedbackController = require(script.Controllers.CombatFeedbackController)
@@ -20,6 +21,7 @@ local controllers = {
 	CombatFeedbackController,
 	WarehouseMinigameController,
 	CabinMinigameController,
+	ArchiveMinigameController,
 }
 
 for _, controller in ipairs(controllers) do

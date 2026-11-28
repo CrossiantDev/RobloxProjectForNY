@@ -48,7 +48,7 @@ MinigameConfig.Definitions = {
 		WingName = "Wing3_Archive",
 		UnlockedAtAct = 3 :: GameTypes.ActId,
 		DurationSeconds = 90,
-		BaseReward = 130,
+		BaseReward = 110,
 		FailureNoisePenalty = 45,
 		MinPlayersRequired = 1,
 	},
@@ -135,6 +135,27 @@ MinigameConfig.Cabin = {
 	LossTokensPerAction = 3,
 	LossActionBonusCap = 35,
 	MaxInteractDistance = 14,
+}
+
+MinigameConfig.Archive = {
+	CluesCount = 4,
+	SearchHoldSeconds = 0.75,
+	LockerHoldSeconds = 0.35,
+	MaxHideSeconds = 14.0,
+	CrouchWalkSpeed = 8.5,
+	NormalWalkSpeed = 16.0,
+	WalkHearRange = 36,
+	SprintHearRange = 52,
+	ClueNoiseRange = 46,
+	LockerNoiseRange = 28,
+	WrongCodeNoiseRange = 130,
+	BumpDetectRange = 4.6,
+	MonsterPatrolSpeed = 9.8,
+	MonsterInvestigateSpeed = 14.8,
+	MonsterHuntSpeed = 17.2,
+	RewardTokens = 95,
+	LossBaseTokens = 12,
+	LossTokensPerClue = 14,
 }
 
 function MinigameConfig.Get(id: MinigameId): MinigameDefinition?

@@ -590,6 +590,7 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 		return
 	end
 	_active = false
+	Workspace:SetAttribute("CabinMinigameActive", false)
 
 	CabinMonsterService.Deactivate()
 
@@ -757,6 +758,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	if Workspace:GetAttribute("WarehouseMinigameActive") == true then
 		return false, "Сначала завершите смену на складе"
 	end
+	if Workspace:GetAttribute("ArchiveMinigameActive") == true then
+		return false, "Сначала завершите поиск в Архиве"
+	end
 	if
 		initiator ~= nil
 		and GameStateService.GetCurrentAct() < 2
@@ -790,6 +794,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	_roundTrove = Trove.new()
 
 	_active = true
+	Workspace:SetAttribute("CabinMinigameActive", true)
 	_participants = playersList
 	_remainingSeconds = CABIN_CFG.DurationSeconds
 	_elapsedSeconds = 0

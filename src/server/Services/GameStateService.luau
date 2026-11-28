@@ -22,6 +22,8 @@ local _initialized = false
 local _currentAct: ActId = 1
 local _currentPhase: MatchPhase = "Lobby"
 local _completedStages: { [number]: boolean } = {}
+local _radioTowerCode: string? = nil
+local _archiveCompleted = false
 
 function GameStateService.GetCurrentAct(): ActId
 	return _currentAct
@@ -63,6 +65,37 @@ function GameStateService.MarkStageCompleted(stage: number)
 	end
 end
 
+function GameStateService.GetRadioTowerCode(): string?
+	if _radioTowerCode ~= nil then
+		return _radioTowerCode
+	end
+	local attr = Workspace:GetAttribute("RadioTowerCode")
+	if typeof(attr) == "string" and attr ~= "" then
+		return attr
+	end
+	return nil
+end
+
+function GameStateService.IsArchiveCompleted(): boolean
+	return _archiveCompleted or Workspace:GetAttribute("ArchiveCompleted") == true
+end
+
+function GameStateService.SetRadioTowerCode(code: string)
+	_radioTowerCode = code
+	_archiveCompleted = true
+	Workspace:SetAttribute("RadioTowerCode", code)
+	Workspace:SetAttribute("ArchiveCompleted", true)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.MatchStateChanged)
+	if evt ~= nil then
+		evt:FireAllClients({
+			Act = _currentAct,
+			Phase = _currentPhase,
+			CompletedStages = GameStateService.GetCompletedStages(),
+			RadioTowerCode = code,
+		})
+	end
+end
+
 function GameStateService.SetPhase(nextPhase: MatchPhase)
 	if _currentPhase == nextPhase then
 		return
@@ -86,10 +119,14 @@ function GameStateService.Init()
 	_initialized = true
 	_currentAct = 1
 	_currentPhase = "Lobby"
+	_radioTowerCode = nil
+	_archiveCompleted = false
 	table.clear(_completedStages)
 	for stage = 1, 3 do
 		Workspace:SetAttribute("CompletedStage_" .. tostring(stage), false)
 	end
+	Workspace:SetAttribute("RadioTowerCode", "")
+	Workspace:SetAttribute("ArchiveCompleted", false)
 end
 
 function GameStateService.Start()

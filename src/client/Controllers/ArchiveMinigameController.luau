@@ -1,0 +1,582 @@
+--!strict
+
+local ContextActionService = game:GetService("ContextActionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local ArchiveMinigameController = {}
+
+local PALETTE = {
+	Paper = Color3.fromRGB(237, 228, 205),
+	DarkWood = Color3.fromRGB(46, 34, 26),
+	SovietRed = Color3.fromRGB(179, 38, 30),
+	PineGreen = Color3.fromRGB(46, 125, 70),
+	Amber = Color3.fromRGB(214, 152, 42),
+	IceBlue = Color3.fromRGB(64, 132, 196),
+	Ink = Color3.fromRGB(28, 22, 18),
+	CreamText = Color3.fromRGB(244, 236, 214),
+}
+
+local CROUCH_ACTION = "ArchiveToggleCrouch"
+
+local _trove = Trove.new()
+local _initialized = false
+local _isActive = false
+local _isCrouching = false
+local _isHiding = false
+local _crouchBound = false
+
+local _gui: ScreenGui? = nil
+local _panel: Frame? = nil
+local _slotLabels: { TextLabel } = {}
+local _statusLabel: TextLabel? = nil
+local _crouchBtn: TextButton? = nil
+local _exitLockerBtn: TextButton? = nil
+local _noticeLabel: TextLabel? = nil
+local _noticeSeq = 0
+
+local _keypadModal: Frame? = nil
+local _keypadDisplay: TextLabel? = nil
+local _keypadHint: TextLabel? = nil
+local _keypadError: TextLabel? = nil
+local _enteredCode = ""
+local _foundSlots: { number } = { -1, -1, -1, -1 }
+
+local function addCorner(parent: Instance, radius: number)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+end
+
+local function addStroke(parent: Instance, color: Color3, thickness: number)
+	local s = Instance.new("UIStroke")
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Color = color
+	s.Thickness = thickness
+	s.Parent = parent
+end
+
+local function addTextConstraint(obj: TextLabel | TextButton, minSize: number, maxSize: number)
+	local c = Instance.new("UITextSizeConstraint")
+	c.MinTextSize = minSize
+	c.MaxTextSize = maxSize
+	c.Parent = obj
+end
+
+local function sendAction(payload: { [string]: any })
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.ArchiveAction)
+	if evt ~= nil then
+		evt:FireServer(payload)
+	end
+end
+
+local function applyLocalCrouchCamera(crouching: boolean)
+	local char = Players.LocalPlayer.Character
+	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if hum ~= nil then
+		hum.CameraOffset = if crouching then Vector3.new(0, -1.35, 0) else Vector3.zero
+	end
+end
+
+local function showNotice(text: string, isAlert: boolean)
+	if _noticeLabel == nil then
+		return
+	end
+	_noticeSeq += 1
+	local seq = _noticeSeq
+	_noticeLabel.Text = text
+	_noticeLabel.BackgroundColor3 = if isAlert then PALETTE.SovietRed else PALETTE.DarkWood
+	_noticeLabel.Visible = true
+	task.delay(4.0, function()
+		if _noticeSeq == seq and _noticeLabel ~= nil then
+			_noticeLabel.Visible = false
+		end
+	end)
+end
+
+local function refreshKeypadDisplay()
+	if _keypadDisplay ~= nil then
+		local chars: { string } = {}
+		for i = 1, 4 do
+			local ch = string.sub(_enteredCode, i, i)
+			table.insert(chars, if ch ~= "" then ch else "_")
+		end
+		_keypadDisplay.Text = table.concat(chars, "  ")
+	end
+	if _keypadHint ~= nil then
+		local hints: { string } = {}
+		for i = 1, 4 do
+			local v = _foundSlots[i] or -1
+			table.insert(hints, if v >= 0 then tostring(v) else "?")
+		end
+		_keypadHint.Text = "Найдено: " .. table.concat(hints, " ")
+	end
+end
+
+local function setKeypadOpen(open: boolean)
+	if _keypadModal == nil then
+		return
+	end
+	_keypadModal.Visible = open
+	if open then
+		_enteredCode = ""
+		if _keypadError ~= nil then
+			_keypadError.Text = ""
+		end
+		refreshKeypadDisplay()
+	end
+end
+
+local function bindCrouchKey(shouldBind: boolean)
+	if shouldBind == _crouchBound then
+		return
+	end
+	_crouchBound = shouldBind
+	if shouldBind then
+		ContextActionService:BindAction(CROUCH_ACTION, function(_name, inputState)
+			if inputState == Enum.UserInputState.Begin and _isActive and not _isHiding then
+				sendAction({ Kind = "ToggleCrouch" })
+				return Enum.ContextActionResult.Sink
+			end
+			return Enum.ContextActionResult.Pass
+		end, false, Enum.KeyCode.C, Enum.KeyCode.LeftShift)
+	else
+		ContextActionService:UnbindAction(CROUCH_ACTION)
+	end
+end
+
+local function buildGui(playerGui: PlayerGui)
+	local existing = playerGui:FindFirstChild("ArchiveMinigameUI")
+	if existing ~= nil then
+		existing:Destroy()
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "ArchiveMinigameUI"
+	gui.ResetOnSpawn = false
+	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.DisplayOrder = 7
+	gui.Parent = playerGui
+	_trove:Add(gui)
+	_gui = gui
+
+	-- Компактная панель шифра и скрытности слева сверху
+	local panel = Instance.new("Frame")
+	panel.Name = "ArchivePanel"
+	panel.Visible = false
+	panel.Position = UDim2.fromScale(0.015, 0.21)
+	panel.Size = UDim2.fromScale(0.27, 0.24)
+	panel.BackgroundColor3 = PALETTE.Paper
+	panel.BorderSizePixel = 0
+	panel.Parent = gui
+	addCorner(panel, 10)
+	addStroke(panel, PALETTE.DarkWood, 2.5)
+	_panel = panel
+
+	local header = Instance.new("TextLabel")
+	header.Name = "HeaderLabel"
+	header.Position = UDim2.fromScale(0.04, 0.05)
+	header.Size = UDim2.fromScale(0.92, 0.21)
+	header.BackgroundColor3 = PALETTE.DarkWood
+	header.Font = Enum.Font.Code
+	header.TextScaled = true
+	header.TextColor3 = PALETTE.CreamText
+	header.Text = "АРХИВ • КОД ВЫШКИ"
+	header.Parent = panel
+	addCorner(header, 6)
+	addTextConstraint(header, 10, 17)
+
+	local slotsRow = Instance.new("Frame")
+	slotsRow.Name = "SlotsRow"
+	slotsRow.Position = UDim2.fromScale(0.04, 0.30)
+	slotsRow.Size = UDim2.fromScale(0.92, 0.38)
+	slotsRow.BackgroundTransparency = 1
+	slotsRow.Parent = panel
+
+	local grid = Instance.new("UIGridLayout")
+	grid.SortOrder = Enum.SortOrder.LayoutOrder
+	grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	grid.VerticalAlignment = Enum.VerticalAlignment.Center
+	grid.CellSize = UDim2.fromScale(0.22, 0.90)
+	grid.CellPadding = UDim2.fromScale(0.03, 0)
+	grid.Parent = slotsRow
+
+	table.clear(_slotLabels)
+	for i = 1, 4 do
+		local slot = Instance.new("TextLabel")
+		slot.Name = "Slot_" .. i
+		slot.LayoutOrder = i
+		slot.BackgroundColor3 = Color3.fromRGB(64, 54, 46)
+		slot.Font = Enum.Font.Code
+		slot.TextScaled = true
+		slot.TextColor3 = PALETTE.CreamText
+		slot.Text = "?"
+		slot.Parent = slotsRow
+		addCorner(slot, 6)
+		addStroke(slot, PALETTE.DarkWood, 1.5)
+		addTextConstraint(slot, 12, 22)
+		table.insert(_slotLabels, slot)
+	end
+
+	local statusLbl = Instance.new("TextLabel")
+	statusLbl.Name = "StatusLabel"
+	statusLbl.Position = UDim2.fromScale(0.04, 0.72)
+	statusLbl.Size = UDim2.fromScale(0.92, 0.22)
+	statusLbl.BackgroundColor3 = PALETTE.Amber
+	statusLbl.Font = Enum.Font.GothamBold
+	statusLbl.TextScaled = true
+	statusLbl.TextColor3 = PALETTE.CreamText
+	statusLbl.Text = "ШУМНО • ПРИСЯДЬ"
+	statusLbl.Parent = panel
+	addCorner(statusLbl, 6)
+	addTextConstraint(statusLbl, 9, 15)
+	_statusLabel = statusLbl
+
+	-- Крупная сенсорная кнопка приседания справа (не мешает кнопке прыжка)
+	local crouchBtn = Instance.new("TextButton")
+	crouchBtn.Name = "CrouchButton"
+	crouchBtn.Visible = false
+	crouchBtn.Position = UDim2.fromScale(0.74, 0.62)
+	crouchBtn.Size = UDim2.fromScale(0.16, 0.11)
+	crouchBtn.BackgroundColor3 = PALETTE.DarkWood
+	crouchBtn.Font = Enum.Font.GothamBold
+	crouchBtn.TextScaled = true
+	crouchBtn.TextColor3 = PALETTE.CreamText
+	crouchBtn.Text = "ПРИСЕСТЬ (ТИХО)"
+	crouchBtn.Parent = gui
+	addCorner(crouchBtn, 10)
+	addStroke(crouchBtn, PALETTE.Paper, 2)
+	addTextConstraint(crouchBtn, 10, 17)
+	_crouchBtn = crouchBtn
+
+	_trove:Connect(crouchBtn.Activated, function()
+		if _isActive and not _isHiding then
+			sendAction({ Kind = "ToggleCrouch" })
+		end
+	end)
+
+	-- Кнопка выхода из шкафа
+	local exitLockerBtn = Instance.new("TextButton")
+	exitLockerBtn.Name = "ExitLockerButton"
+	exitLockerBtn.Visible = false
+	exitLockerBtn.AnchorPoint = Vector2.new(0.5, 1)
+	exitLockerBtn.Position = UDim2.fromScale(0.5, 0.84)
+	exitLockerBtn.Size = UDim2.fromScale(0.28, 0.09)
+	exitLockerBtn.BackgroundColor3 = PALETTE.IceBlue
+	exitLockerBtn.Font = Enum.Font.GothamBold
+	exitLockerBtn.TextScaled = true
+	exitLockerBtn.TextColor3 = PALETTE.CreamText
+	exitLockerBtn.Text = "ВЫЙТИ ИЗ ШКАФА"
+	exitLockerBtn.Parent = gui
+	addCorner(exitLockerBtn, 10)
+	addStroke(exitLockerBtn, PALETTE.Paper, 2)
+	addTextConstraint(exitLockerBtn, 11, 20)
+	_exitLockerBtn = exitLockerBtn
+
+	_trove:Connect(exitLockerBtn.Activated, function()
+		if _isActive and _isHiding then
+			sendAction({ Kind = "ExitLocker" })
+		end
+	end)
+
+	-- Модальное окно кодового замка двери Архива
+	local modal = Instance.new("Frame")
+	modal.Name = "KeypadModal"
+	modal.Visible = false
+	modal.AnchorPoint = Vector2.new(0.5, 0.5)
+	modal.Position = UDim2.fromScale(0.5, 0.5)
+	modal.Size = UDim2.fromScale(0.34, 0.62)
+	modal.BackgroundColor3 = PALETTE.DarkWood
+	modal.BorderSizePixel = 0
+	modal.Parent = gui
+	addCorner(modal, 12)
+	addStroke(modal, PALETTE.Paper, 2.5)
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.AspectRatio = 0.78
+	aspect.Parent = modal
+	_keypadModal = modal
+
+	local kpTitle = Instance.new("TextLabel")
+	kpTitle.Position = UDim2.fromScale(0.05, 0.03)
+	kpTitle.Size = UDim2.fromScale(0.72, 0.09)
+	kpTitle.BackgroundTransparency = 1
+	kpTitle.Font = Enum.Font.GothamBold
+	kpTitle.TextScaled = true
+	kpTitle.TextColor3 = PALETTE.CreamText
+	kpTitle.TextXAlignment = Enum.TextXAlignment.Left
+	kpTitle.Text = "ЗАМОК АРХИВА"
+	kpTitle.Parent = modal
+	addTextConstraint(kpTitle, 11, 18)
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Position = UDim2.fromScale(0.80, 0.03)
+	closeBtn.Size = UDim2.fromScale(0.15, 0.09)
+	closeBtn.BackgroundColor3 = PALETTE.SovietRed
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextScaled = true
+	closeBtn.TextColor3 = PALETTE.CreamText
+	closeBtn.Text = "X"
+	closeBtn.Parent = modal
+	addCorner(closeBtn, 6)
+	addTextConstraint(closeBtn, 11, 18)
+	_trove:Connect(closeBtn.Activated, function()
+		setKeypadOpen(false)
+	end)
+
+	local display = Instance.new("TextLabel")
+	display.Name = "CodeDisplay"
+	display.Position = UDim2.fromScale(0.06, 0.14)
+	display.Size = UDim2.fromScale(0.88, 0.13)
+	display.BackgroundColor3 = Color3.fromRGB(22, 30, 24)
+	display.Font = Enum.Font.Code
+	display.TextScaled = true
+	display.TextColor3 = Color3.fromRGB(130, 240, 155)
+	display.Text = "_  _  _  _"
+	display.Parent = modal
+	addCorner(display, 8)
+	addStroke(display, Color3.fromRGB(80, 140, 95), 1.5)
+	addTextConstraint(display, 14, 26)
+	_keypadDisplay = display
+
+	local hint = Instance.new("TextLabel")
+	hint.Name = "HintLabel"
+	hint.Position = UDim2.fromScale(0.06, 0.28)
+	hint.Size = UDim2.fromScale(0.88, 0.07)
+	hint.BackgroundTransparency = 1
+	hint.Font = Enum.Font.Code
+	hint.TextScaled = true
+	hint.TextColor3 = PALETTE.Paper
+	hint.Text = "Найдено: ? ? ? ?"
+	hint.Parent = modal
+	addTextConstraint(hint, 9, 15)
+	_keypadHint = hint
+
+	local errLbl = Instance.new("TextLabel")
+	errLbl.Name = "ErrorLabel"
+	errLbl.Position = UDim2.fromScale(0.06, 0.35)
+	errLbl.Size = UDim2.fromScale(0.88, 0.07)
+	errLbl.BackgroundTransparency = 1
+	errLbl.Font = Enum.Font.GothamBold
+	errLbl.TextScaled = true
+	errLbl.TextColor3 = Color3.fromRGB(255, 110, 100)
+	errLbl.Text = ""
+	errLbl.Parent = modal
+	addTextConstraint(errLbl, 8, 14)
+	_keypadError = errLbl
+
+	local padFrame = Instance.new("Frame")
+	padFrame.Position = UDim2.fromScale(0.06, 0.43)
+	padFrame.Size = UDim2.fromScale(0.88, 0.53)
+	padFrame.BackgroundTransparency = 1
+	padFrame.Parent = modal
+
+	local padGrid = Instance.new("UIGridLayout")
+	padGrid.SortOrder = Enum.SortOrder.LayoutOrder
+	padGrid.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	padGrid.VerticalAlignment = Enum.VerticalAlignment.Center
+	padGrid.CellSize = UDim2.fromScale(0.30, 0.22)
+	padGrid.CellPadding = UDim2.fromScale(0.04, 0.03)
+	padGrid.Parent = padFrame
+
+	local keys = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "СБР", "0", "ОК" }
+	for idx, keyLabel in ipairs(keys) do
+		local btn = Instance.new("TextButton")
+		btn.Name = "Key_" .. keyLabel
+		btn.LayoutOrder = idx
+		btn.Font = Enum.Font.GothamBold
+		btn.TextScaled = true
+		btn.TextColor3 = PALETTE.CreamText
+		btn.Text = keyLabel
+		if keyLabel == "СБР" then
+			btn.BackgroundColor3 = PALETTE.SovietRed
+		elseif keyLabel == "ОК" then
+			btn.BackgroundColor3 = PALETTE.PineGreen
+		else
+			btn.BackgroundColor3 = Color3.fromRGB(78, 64, 52)
+		end
+		btn.Parent = padFrame
+		addCorner(btn, 8)
+		addTextConstraint(btn, 11, 22)
+
+		_trove:Connect(btn.Activated, function()
+			if keyLabel == "СБР" then
+				_enteredCode = ""
+				if _keypadError ~= nil then
+					_keypadError.Text = ""
+				end
+				refreshKeypadDisplay()
+			elseif keyLabel == "ОК" then
+				if #_enteredCode == 4 then
+					sendAction({ Kind = "SubmitCode", Code = _enteredCode })
+				elseif _keypadError ~= nil then
+					_keypadError.Text = "Введите все 4 цифры!"
+				end
+			else
+				if #_enteredCode < 4 then
+					_enteredCode ..= keyLabel
+					refreshKeypadDisplay()
+				end
+			end
+		end)
+	end
+
+	-- Нижний тост (не перекрывает ObjectiveCard сверху)
+	local notice = Instance.new("TextLabel")
+	notice.Name = "ArchiveNotice"
+	notice.Visible = false
+	notice.AnchorPoint = Vector2.new(0.5, 1)
+	notice.Position = UDim2.fromScale(0.5, 0.95)
+	notice.Size = UDim2.fromScale(0.52, 0.06)
+	notice.BackgroundColor3 = PALETTE.DarkWood
+	notice.Font = Enum.Font.GothamBold
+	notice.TextScaled = true
+	notice.TextColor3 = PALETTE.CreamText
+	notice.Text = ""
+	notice.Parent = gui
+	addCorner(notice, 8)
+	addStroke(notice, PALETTE.Paper, 1.5)
+	addTextConstraint(notice, 10, 18)
+	_noticeLabel = notice
+end
+
+local function applyState(data: { [string]: any })
+	local active = data.Active == true
+	_isActive = active
+	bindCrouchKey(active)
+
+	if _panel ~= nil then
+		_panel.Visible = active
+	end
+
+	if typeof(data.Notice) == "string" and data.Notice ~= "" then
+		local alert = data.Result == "Defeat"
+			or string.find(data.Notice, "ТРЕВОГА") ~= nil
+			or string.find(data.Notice, "воздух") ~= nil
+		showNotice(data.Notice, alert)
+	end
+
+	if data.CloseKeypad == true or not active then
+		setKeypadOpen(false)
+	elseif data.OpenKeypad == true then
+		setKeypadOpen(true)
+	end
+
+	if typeof(data.KeypadError) == "string" and _keypadError ~= nil then
+		_keypadError.Text = data.KeypadError
+		_enteredCode = ""
+		refreshKeypadDisplay()
+	end
+
+	if not active then
+		_isCrouching = false
+		_isHiding = false
+		applyLocalCrouchCamera(false)
+		if _crouchBtn ~= nil then
+			_crouchBtn.Visible = false
+		end
+		if _exitLockerBtn ~= nil then
+			_exitLockerBtn.Visible = false
+		end
+		return
+	end
+
+	_isCrouching = data.IsCrouching == true
+	_isHiding = data.IsHiding == true
+	applyLocalCrouchCamera(_isCrouching and not _isHiding)
+
+	if _crouchBtn ~= nil then
+		_crouchBtn.Visible = not _isHiding
+		if _isCrouching then
+			_crouchBtn.Text = "ВСТАТЬ"
+			_crouchBtn.BackgroundColor3 = PALETTE.PineGreen
+		else
+			_crouchBtn.Text = "ПРИСЕСТЬ (ТИХО)"
+			_crouchBtn.BackgroundColor3 = PALETTE.DarkWood
+		end
+	end
+
+	if _exitLockerBtn ~= nil then
+		_exitLockerBtn.Visible = _isHiding
+	end
+
+	if typeof(data.FoundSlots) == "table" then
+		local slots = data.FoundSlots :: { number }
+		for i = 1, 4 do
+			local val = slots[i] or -1
+			_foundSlots[i] = val
+			local lbl = _slotLabels[i]
+			if lbl ~= nil then
+				if val >= 0 then
+					lbl.Text = tostring(val)
+					lbl.BackgroundColor3 = PALETTE.PineGreen
+				else
+					lbl.Text = "?"
+					lbl.BackgroundColor3 = Color3.fromRGB(64, 54, 46)
+				end
+			end
+		end
+		refreshKeypadDisplay()
+	end
+
+	if _statusLabel ~= nil then
+		local monsterAlert = data.MonsterAlert == true
+		local hideRem = if typeof(data.HideRemaining) == "number" then data.HideRemaining else 0
+		if _isHiding then
+			_statusLabel.Text = string.format("В ШКАФУ • %dс", math.ceil(hideRem))
+			_statusLabel.BackgroundColor3 = if hideRem <= 4
+				then PALETTE.SovietRed
+				else PALETTE.IceBlue
+		elseif monsterAlert then
+			_statusLabel.Text = "МОНСТР УСЛЫШАЛ!"
+			_statusLabel.BackgroundColor3 = PALETTE.SovietRed
+		elseif _isCrouching then
+			_statusLabel.Text = "ТИХО • ПРИСЕД"
+			_statusLabel.BackgroundColor3 = PALETTE.PineGreen
+		else
+			_statusLabel.Text = "ШУМНО • ХОДЬБА"
+			_statusLabel.BackgroundColor3 = PALETTE.Amber
+		end
+	end
+end
+
+function ArchiveMinigameController.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+end
+
+function ArchiveMinigameController.Start()
+	local localPlayer = Players.LocalPlayer
+	local playerGui = SafeWait.WaitForChildWarn(localPlayer, "PlayerGui")
+	if playerGui == nil or not playerGui:IsA("PlayerGui") then
+		return
+	end
+
+	buildGui(playerGui)
+
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.ArchiveStateChanged)
+	if evt ~= nil then
+		_trove:Connect(evt.OnClientEvent, function(payload: unknown)
+			if typeof(payload) == "table" then
+				applyState(payload :: { [string]: any })
+			end
+		end)
+	end
+
+	_trove:Add(function()
+		bindCrouchKey(false)
+		applyLocalCrouchCamera(false)
+	end)
+end
+
+function ArchiveMinigameController.Destroy()
+	_trove:Clean()
+end
+
+return ArchiveMinigameController

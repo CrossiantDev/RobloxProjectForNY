@@ -6,6 +6,8 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 
+local ArchiveMinigameService = require(script.Services.ArchiveMinigameService)
+local ArchiveMonsterService = require(script.Services.ArchiveMonsterService)
 local EconomyService = require(script.Services.EconomyService)
 local GameStateService = require(script.Services.GameStateService)
 local InventoryService = require(script.Services.InventoryService)
@@ -67,8 +69,10 @@ local services = {
 	ReviveService,
 	MonsterService,
 	CabinMonsterService,
+	ArchiveMonsterService,
 	WarehouseMinigameService,
 	CabinMinigameService,
+	ArchiveMinigameService,
 	ItemService,
 }
 
@@ -88,6 +92,9 @@ if startFn ~= nil then
 			return { Success = started }
 		elseif minigameId == "Boiler" or minigameId == "Cabin" then
 			local started, msg = CabinMinigameService.StartRound(player)
+			return { Success = started, Message = msg }
+		elseif minigameId == "Archive" then
+			local started, msg = ArchiveMinigameService.StartRound(player)
 			return { Success = started, Message = msg }
 		end
 		return { Success = false, Message = "Миниигра пока недоступна" }

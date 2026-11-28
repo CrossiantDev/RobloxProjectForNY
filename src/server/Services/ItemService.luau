@@ -11,6 +11,7 @@ local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local CabinMonsterService = require(script.Parent.CabinMonsterService)
 local InventoryService = require(script.Parent.InventoryService)
 local MonsterService = require(script.Parent.MonsterService)
@@ -106,7 +107,10 @@ local function applyPlayerWalkSpeed(player: Player)
 		return
 	end
 
-	local baseSpeed = if player:GetAttribute("IsCarryingCargo") == true
+	local baseSpeed = if player:GetAttribute("IsCrouching") == true
+		then MinigameConfig.Archive.CrouchWalkSpeed
+		elseif
+			player:GetAttribute("IsCarryingCargo") == true
 		then MinigameConfig.Warehouse.CarryWalkSpeed
 		else MinigameConfig.Warehouse.DefaultWalkSpeed
 
@@ -225,6 +229,9 @@ local function spawnFirecrackerProp(originPos: Vector3, targetPos: Vector3, fuse
 end
 
 local function getActiveMonsterPosition(): Vector3?
+	if ArchiveMonsterService.IsActive() then
+		return ArchiveMonsterService.GetPosition()
+	end
 	if CabinMonsterService.IsActive() then
 		return CabinMonsterService.GetPosition()
 	end
@@ -232,7 +239,9 @@ local function getActiveMonsterPosition(): Vector3?
 end
 
 local function stunActiveMonster(durationSeconds: number)
-	if CabinMonsterService.IsActive() then
+	if ArchiveMonsterService.IsActive() then
+		ArchiveMonsterService.Stun(durationSeconds)
+	elseif CabinMonsterService.IsActive() then
 		CabinMonsterService.Stun(durationSeconds)
 	else
 		MonsterService.Stun(durationSeconds)
@@ -285,6 +294,8 @@ local function useFirecracker(player: Player): (boolean, string)
 					})
 				end
 			end
+		elseif ArchiveMonsterService.IsActive() then
+			ArchiveMonsterService.ReportSound(targetPos, 110, true)
 		end
 		broadcastItemEffect({
 			Kind = "FirecrackerBlast",
