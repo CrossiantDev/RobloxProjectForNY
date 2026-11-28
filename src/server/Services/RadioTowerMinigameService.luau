@@ -767,21 +767,6 @@ function RadioTowerMinigameService.Start()
 		elseif action == "Abort" then
 			RadioTowerMinigameService.Abort()
 			return true
-		elseif action == "DebugJump" and _active then
-			local targetX = if typeof(arg1) == "number" then arg1 else RT_CFG.Station1X - 4
-			setCartX(targetX)
-			if targetX >= RT_CFG.Station2X then
-				_phase = "PushToTower"
-			elseif targetX >= RT_CFG.Station1X then
-				_phase = "PushToStation2"
-			end
-			broadcastState(nil)
-			return true
-		elseif action == "DebugTowerPct" and _active and _phase == "ChargeTower" then
-			_towerCharge = math.clamp(if typeof(arg1) == "number" then arg1 else 98, 0, 99.5)
-			updateTowerVisuals(_towerCharge)
-			broadcastState(nil)
-			return true
 		end
 		return false
 	end

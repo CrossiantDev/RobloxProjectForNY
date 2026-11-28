@@ -532,21 +532,27 @@ local function applyState(data: { [string]: any })
 		if phase == "PushToStation1" then
 			_phaseLabel.Text = "ЭТАП 1: ТОЛКАЙ К СТАНЦИИ №1"
 			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood
+			_phaseLabel.TextColor3 = PALETTE.CreamText
 		elseif phase == "WaitStation1" then
 			_phaseLabel.Text = "СТАНЦИЯ №1 • ОТКРОЙ СЕМАФОР!"
 			_phaseLabel.BackgroundColor3 = PALETTE.Amber
+			_phaseLabel.TextColor3 = PALETTE.Ink
 		elseif phase == "PushToStation2" then
 			_phaseLabel.Text = "ЭТАП 2: ТОЛКАЙ К СТАНЦИИ №2"
 			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood
+			_phaseLabel.TextColor3 = PALETTE.CreamText
 		elseif phase == "WaitStation2" then
 			_phaseLabel.Text = "СТАНЦИЯ №2 • ОТКРОЙ СЕМАФОР!"
 			_phaseLabel.BackgroundColor3 = PALETTE.Amber
+			_phaseLabel.TextColor3 = PALETTE.Ink
 		elseif phase == "PushToTower" then
 			_phaseLabel.Text = "ЭТАП 3: ДОТЯНИ К РАДИОВЫШКЕ"
 			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood
+			_phaseLabel.TextColor3 = PALETTE.CreamText
 		else
 			_phaseLabel.Text = "ФИНАЛ: ЗАЩИТА РАДИОВЫШКИ!"
 			_phaseLabel.BackgroundColor3 = PALETTE.SovietRed
+			_phaseLabel.TextColor3 = PALETTE.CreamText
 		end
 	end
 

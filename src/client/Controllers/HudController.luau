@@ -164,6 +164,16 @@ function HudController.Start()
 	local zoneLbl = hudGui:FindFirstChild("ZoneLabel")
 	if zoneLbl ~= nil and zoneLbl:IsA("TextLabel") then
 		_zoneLabel = zoneLbl
+		local zStroke = zoneLbl:FindFirstChildOfClass("UIStroke")
+		if zStroke ~= nil and zStroke.ApplyStrokeMode == Enum.ApplyStrokeMode.Contextual then
+			zStroke.Transparency = 0.72
+		end
+		if zoneLbl:FindFirstChildOfClass("UIPadding") == nil then
+			local zPad = Instance.new("UIPadding")
+			zPad.PaddingLeft = UDim.new(0, 6)
+			zPad.PaddingRight = UDim.new(0, 6)
+			zPad.Parent = zoneLbl
+		end
 	end
 
 	setupTopbar()
