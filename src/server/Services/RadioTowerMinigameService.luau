@@ -132,20 +132,32 @@ local function updatePushRingVisual(pushers: number)
 end
 
 local function updateEmpVisuals(charge: number)
+	local frac = math.clamp(charge / 100, 0, 1)
+	local ready = charge >= 100
 	if _empEmitter ~= nil then
-		if charge >= 100 then
-			_empEmitter.Color = Color3.fromRGB(95, 240, 255)
-		else
-			_empEmitter.Color = Color3.fromRGB(65, 115, 155)
-		end
+		_empEmitter.Transparency = 1
 		local light = _empEmitter:FindFirstChildOfClass("PointLight")
 		if light ~= nil then
-			light.Brightness = if charge >= 100 then 2.6 else 0.9
+			light.Brightness = if ready then 3.2 else 0.5 + frac * 1.9
+			light.Range = if ready then 26 else 12 + frac * 8
+		end
+		local sparks = _empEmitter:FindFirstChild("CoilSparks", true)
+		if sparks ~= nil and sparks:IsA("ParticleEmitter") then
+			sparks.Enabled = charge >= 15
+			sparks.Rate = if ready then 26 else math.floor(4 + frac * 10)
+		end
+		for idx = 1, 3 do
+			local arc = _empEmitter:FindFirstChild("TeslaArc_" .. idx)
+			if arc ~= nil and arc:IsA("Beam") then
+				arc.Enabled = charge >= 25
+				arc.Width0 = if ready then 0.24 else 0.12
+				arc.Width1 = if ready then 0.44 else 0.22
+			end
 		end
 	end
 	if _empPrompt ~= nil then
-		_empPrompt.Enabled = charge >= 100
-		_empPrompt.ActionText = if charge >= 100
+		_empPrompt.Enabled = ready
+		_empPrompt.ActionText = if ready
 			then "Разряд ЭМП (ГОТОВ!)"
 			else string.format("Заряд ЭМП: %d%%", math.floor(charge))
 	end

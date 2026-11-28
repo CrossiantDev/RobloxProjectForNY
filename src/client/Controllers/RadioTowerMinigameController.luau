@@ -31,9 +31,11 @@ local _trove = Trove.new()
 local _initialized = false
 local _isActive = false
 local _empReady = false
+local _empPct = 100
 local _nearEmp = false
 local _empBound = false
 local _lastEmpTap = 0
+local _coilPhase = 0
 
 local _gui: ScreenGui? = nil
 local _panel: Frame? = nil
@@ -511,6 +513,7 @@ local function applyState(data: { [string]: any })
 
 	if not active then
 		_empReady = false
+		_empPct = 0
 		_nearEmp = false
 		if _empBtn ~= nil then
 			_empBtn.Visible = false
@@ -525,6 +528,7 @@ local function applyState(data: { [string]: any })
 	local pushers = if typeof(data.PushersCount) == "number" then data.PushersCount else 0
 	local horde = if typeof(data.HordeAlive) == "number" then data.HordeAlive else 0
 
+	_empPct = empPct
 	_empReady = empPct >= 100
 	_nearEmp = data.NearEmp == true
 
@@ -606,6 +610,48 @@ local function applyState(data: { [string]: any })
 	end
 end
 
+local function updateTeslaCoilFx(dt: number)
+	if not _isActive then
+		return
+	end
+	local map = Workspace:FindFirstChild("Map")
+	local arena = if map ~= nil then map:FindFirstChild("RadioTowerArena") else nil
+	local inter = if arena ~= nil then arena:FindFirstChild("Interactables") else nil
+	local cart = if inter ~= nil then inter:FindFirstChild("RailCart") else nil
+	local emp = if cart ~= nil then cart:FindFirstChild("EmpEmitter") else nil
+	if emp == nil or not emp:IsA("BasePart") then
+		return
+	end
+
+	local chargeFrac = math.clamp(_empPct / 100, 0, 1)
+	local speed = if _empReady then 5.2 else 1.8 + chargeFrac * 2.4
+	_coilPhase = (_coilPhase + dt * speed) % (math.pi * 20)
+
+	for idx = 1, 3 do
+		local ringAtt = emp:FindFirstChild("TeslaRingAtt_" .. idx)
+		if ringAtt ~= nil and ringAtt:IsA("Attachment") then
+			local ang = _coilPhase + (idx - 1) * ((math.pi * 2) / 3)
+			local yWave = -2.1 + math.sin(_coilPhase * 1.7 + idx * 2.1) * 0.65
+			local rad = 1.28 + math.cos(_coilPhase * 2.3 + idx) * 0.14
+			ringAtt.Position = Vector3.new(math.cos(ang) * rad, yWave, math.sin(ang) * rad)
+		end
+
+		local arc = emp:FindFirstChild("TeslaArc_" .. idx)
+		if arc ~= nil and arc:IsA("Beam") and arc.Enabled then
+			local crackle = math.sin(_coilPhase * 4.5 + idx * 1.9)
+			arc.CurveSize0 = 1.35 * crackle
+			arc.CurveSize1 = -1.35 * math.cos(_coilPhase * 3.8 + idx)
+		end
+	end
+
+	local light = emp:FindFirstChildOfClass("PointLight")
+	if light ~= nil then
+		local baseB = if _empReady then 3.0 else 0.5 + chargeFrac * 1.8
+		local pulse = if _empReady then math.sin(_coilPhase * 2.5) * 0.65 else 0.15
+		light.Brightness = math.max(0.3, baseB + pulse)
+	end
+end
+
 function RadioTowerMinigameController.Init()
 	if _initialized then
 		return
@@ -630,6 +676,8 @@ function RadioTowerMinigameController.Start()
 			end
 		end)
 	end
+
+	_trove:Connect(RunService.RenderStepped, updateTeslaCoilFx)
 
 	_trove:Add(function()
 		bindEmpKey(false)
