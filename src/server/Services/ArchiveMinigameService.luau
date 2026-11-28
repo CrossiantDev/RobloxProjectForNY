@@ -12,6 +12,7 @@ local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
+local RadioTowerMinigameService = require(script.Parent.RadioTowerMinigameService)
 local RagdollService = require(script.Parent.RagdollService)
 local ReviveService = require(script.Parent.ReviveService)
 
@@ -730,6 +731,9 @@ function ArchiveMinigameService.StartRound(
 	if Workspace:GetAttribute("CabinMinigameActive") == true then
 		return false, "Сначала завершите оборону дома"
 	end
+	if Workspace:GetAttribute("RadioTowerMinigameActive") == true then
+		return false, "Сначала завершите оборону Радиовышки"
+	end
 	if
 		initiator ~= nil
 		and GameStateService.GetCurrentAct() < 3
@@ -1116,9 +1120,17 @@ function ArchiveMinigameService.Start()
 					return
 				end
 				if Workspace:GetAttribute("RadioTowerUnlocked") == true then
-					sendPlayerState(player, {
-						Notice = "Телепорт к Радиовышке открыт! 4-я миниигра будет подключена следующей.",
-					})
+					local okStart, errStart = RadioTowerMinigameService.StartRound(player)
+					if not okStart and errStart ~= nil then
+						local fb = RemoteNames.GetEvent(RemoteNames.Events.ShopFeedback)
+						if fb ~= nil then
+							fb:FireClient(player, {
+								Success = false,
+								ItemId = "RadioTower",
+								Message = errStart,
+							})
+						end
+					end
 				else
 					local code = GameStateService.GetRadioTowerCode()
 					sendPlayerState(player, {

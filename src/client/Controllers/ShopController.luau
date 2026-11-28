@@ -28,6 +28,7 @@ local _shopGui: ScreenGui? = nil
 local _balanceLabel: TextLabel? = nil
 local _feedbackLabel: TextLabel? = nil
 local _cardsById: { [string]: { Item: ShopCatalog.ShopItem, Button: TextButton } } = {}
+local _activeShopAnchor: BasePart? = nil
 
 local _currentBalance = GameConfig.STARTING_TOKENS
 local _currentAct: GameTypes.ActId = 1
@@ -239,30 +240,39 @@ function ShopController.Start()
 				return
 			end
 			local anchor = prompt.Parent
-			if anchor ~= nil and anchor.Name == "Kiosk_Shop" then
+			if
+				anchor ~= nil
+				and (
+					anchor.Name == "Kiosk_Shop"
+					or string.sub(anchor.Name, 1, 14) == "SupplyTerminal"
+				)
+			then
+				_activeShopAnchor = if anchor:IsA("BasePart") then anchor else nil
 				setShopOpen(true)
 			end
 		end
 	)
 
-	-- Автоматически закрываем магазин, если игрок отошёл далеко от киоска
+	-- Автоматически закрываем магазин, если игрок отошёл далеко от киоска или терминала станции
 	_trove:Connect(RunService.Heartbeat, function()
 		if _shopGui == nil or not _shopGui.Enabled then
 			return
 		end
 		local character = localPlayer.Character
 		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
-		local interactables = Workspace:FindFirstChild("Interactables")
-		local kioskAnchor = if interactables ~= nil
-			then interactables:FindFirstChild("Kiosk_Shop")
-			else nil
-		if
-			root ~= nil
-			and root:IsA("BasePart")
-			and kioskAnchor ~= nil
-			and kioskAnchor:IsA("BasePart")
-		then
-			if (root.Position - kioskAnchor.Position).Magnitude > MAX_OPEN_DISTANCE then
+		local anchor = _activeShopAnchor
+		if anchor == nil or anchor.Parent == nil then
+			local interactables = Workspace:FindFirstChild("Interactables")
+			local kioskAnchor = if interactables ~= nil
+				then interactables:FindFirstChild("Kiosk_Shop")
+				else nil
+			if kioskAnchor ~= nil and kioskAnchor:IsA("BasePart") then
+				anchor = kioskAnchor
+			end
+		end
+		if root ~= nil and root:IsA("BasePart") and anchor ~= nil and anchor:IsA("BasePart") then
+			if (root.Position - anchor.Position).Magnitude > MAX_OPEN_DISTANCE + 4 then
+				_activeShopAnchor = nil
 				setShopOpen(false)
 			end
 		end

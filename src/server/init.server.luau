@@ -15,6 +15,8 @@ local ItemService = require(script.Services.ItemService)
 local CabinMonsterService = require(script.Services.CabinMonsterService)
 local MonsterService = require(script.Services.MonsterService)
 local NoiseService = require(script.Services.NoiseService)
+local RadioTowerHordeService = require(script.Services.RadioTowerHordeService)
+local RadioTowerMinigameService = require(script.Services.RadioTowerMinigameService)
 local RagdollService = require(script.Services.RagdollService)
 local ReviveService = require(script.Services.ReviveService)
 local CabinMinigameService = require(script.Services.CabinMinigameService)
@@ -70,9 +72,11 @@ local services = {
 	MonsterService,
 	CabinMonsterService,
 	ArchiveMonsterService,
+	RadioTowerHordeService,
 	WarehouseMinigameService,
 	CabinMinigameService,
 	ArchiveMinigameService,
+	RadioTowerMinigameService,
 	ItemService,
 }
 
@@ -95,6 +99,9 @@ if startFn ~= nil then
 			return { Success = started, Message = msg }
 		elseif minigameId == "Archive" then
 			local started, msg = ArchiveMinigameService.StartRound(player)
+			return { Success = started, Message = msg }
+		elseif minigameId == "RadioTower" then
+			local started, msg = RadioTowerMinigameService.StartRound(player)
 			return { Success = started, Message = msg }
 		end
 		return { Success = false, Message = "Миниигра пока недоступна" }

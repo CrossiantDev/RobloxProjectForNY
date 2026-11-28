@@ -15,6 +15,7 @@ local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local CabinMonsterService = require(script.Parent.CabinMonsterService)
 local InventoryService = require(script.Parent.InventoryService)
 local MonsterService = require(script.Parent.MonsterService)
+local RadioTowerHordeService = require(script.Parent.RadioTowerHordeService)
 local ReviveService = require(script.Parent.ReviveService)
 local ZoneService = require(script.Parent.ZoneService)
 
@@ -229,7 +230,10 @@ local function spawnFirecrackerProp(originPos: Vector3, targetPos: Vector3, fuse
 	end)
 end
 
-local function getActiveMonsterPosition(): Vector3?
+local function getActiveMonsterPosition(referencePos: Vector3?): Vector3?
+	if RadioTowerHordeService.IsActive() then
+		return RadioTowerHordeService.GetNearestMonsterPosition(referencePos or Vector3.zero)
+	end
 	if ArchiveMonsterService.IsActive() then
 		return ArchiveMonsterService.GetPosition()
 	end
@@ -239,7 +243,19 @@ local function getActiveMonsterPosition(): Vector3?
 	return MonsterService.GetPosition()
 end
 
-local function stunActiveMonster(durationSeconds: number)
+local function stunActiveMonster(
+	targetPos: Vector3,
+	range: number,
+	durationSeconds: number
+): boolean
+	if RadioTowerHordeService.IsActive() then
+		local hits = RadioTowerHordeService.StunInRange(targetPos, range, durationSeconds, 28)
+		return #hits > 0
+	end
+	local singlePos = getActiveMonsterPosition(targetPos)
+	if singlePos == nil or (singlePos - targetPos).Magnitude > range then
+		return false
+	end
 	if ArchiveMonsterService.IsActive() then
 		ArchiveMonsterService.Stun(durationSeconds)
 	elseif CabinMonsterService.IsActive() then
@@ -247,6 +263,7 @@ local function stunActiveMonster(durationSeconds: number)
 	else
 		MonsterService.Stun(durationSeconds)
 	end
+	return true
 end
 
 local function useFirecracker(player: Player): (boolean, string)
@@ -274,14 +291,12 @@ local function useFirecracker(player: Player): (boolean, string)
 	})
 
 	task.delay(fuse, function()
-		local monsterPos = getActiveMonsterPosition()
-		local stunned = false
-		if
-			monsterPos ~= nil
-			and (monsterPos - targetPos).Magnitude <= GameConfig.FIRECRACKER_STUN_RANGE
-		then
-			stunActiveMonster(GameConfig.PETARD_STUN_DURATION)
-			stunned = true
+		local stunned = stunActiveMonster(
+			targetPos,
+			GameConfig.FIRECRACKER_STUN_RANGE,
+			GameConfig.PETARD_STUN_DURATION
+		)
+		if stunned then
 			if player.Parent ~= nil then
 				local feedbackEvt = RemoteNames.GetEvent(RemoteNames.Events.ShopFeedback)
 				if feedbackEvt ~= nil then
@@ -289,7 +304,7 @@ local function useFirecracker(player: Player): (boolean, string)
 						Success = true,
 						ItemId = "Firecracker",
 						Message = string.format(
-							"Петарда! Дежурный оглушён на %dс",
+							"Петарда! Оглушение на %dс",
 							GameConfig.PETARD_STUN_DURATION
 						),
 					})
@@ -477,7 +492,8 @@ function ItemService.Start()
 		while true do
 			task.wait(TICK_INTERVAL)
 			local now = os.clock()
-			local monsterPos = getActiveMonsterPosition()
+			local monsterPos = getActiveMonsterPosition(nil)
+			local _ = monsterPos
 			radarAcc += TICK_INTERVAL
 			local sendRadar = radarAcc >= RADAR_INTERVAL
 			if sendRadar then
@@ -581,9 +597,15 @@ function ItemService.Start()
 					local root = if char ~= nil
 						then char:FindFirstChild("HumanoidRootPart")
 						else nil
-					if root ~= nil and root:IsA("BasePart") and monsterPos ~= nil then
-						local dist = math.floor((monsterPos - root.Position).Magnitude + 0.5)
-						radarEvt:FireClient(player, dist)
+					if root ~= nil and root:IsA("BasePart") then
+						local nearestMonsterPos = getActiveMonsterPosition(root.Position)
+						if nearestMonsterPos ~= nil then
+							local dist =
+								math.floor((nearestMonsterPos - root.Position).Magnitude + 0.5)
+							radarEvt:FireClient(player, dist)
+						else
+							radarEvt:FireClient(player, -1)
+						end
 					else
 						radarEvt:FireClient(player, -1)
 					end

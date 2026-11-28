@@ -761,6 +761,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	if Workspace:GetAttribute("ArchiveMinigameActive") == true then
 		return false, "Сначала завершите поиск в Архиве"
 	end
+	if Workspace:GetAttribute("RadioTowerMinigameActive") == true then
+		return false, "Сначала завершите оборону Радиовышки"
+	end
 	if
 		initiator ~= nil
 		and GameStateService.GetCurrentAct() < 2

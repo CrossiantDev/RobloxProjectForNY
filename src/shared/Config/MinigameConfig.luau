@@ -158,6 +158,34 @@ MinigameConfig.Archive = {
 	LossTokensPerClue = 14,
 }
 
+MinigameConfig.RadioTower = {
+	StartX = 1035,
+	Station1X = 1440,
+	Station2X = 1840,
+	TowerDockX = 2192,
+	PushRadius = 18,
+	BasePushSpeed = 10.5,
+	SpeedMultipliersByPushers = {
+		[1] = 1.0,
+		[2] = 1.38,
+		[3] = 1.72,
+		[4] = 2.05,
+	},
+	StationHoldSeconds = 12,
+	TowerChargeSeconds = 48,
+	EmpChargeSeconds = 22,
+	EmpRadius = 38,
+	EmpStunSeconds = 5.5,
+	EmpPushSpeed = 48,
+	EmpInteractRadius = 24,
+	MaxHordeAlive = 5,
+	HordeSpawnInterval = 7.5,
+	DefenseHordeInterval = 5.5,
+	RewardTokens = 110,
+	LossBaseTokens = 15,
+	LossSegmentTokens = 18,
+}
+
 function MinigameConfig.Get(id: MinigameId): MinigameDefinition?
 	return MinigameConfig.Definitions[id]
 end

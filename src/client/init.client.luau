@@ -8,6 +8,7 @@ local HudController = require(script.Controllers.HudController)
 local InputController = require(script.Controllers.InputController)
 local ItemController = require(script.Controllers.ItemController)
 local LightingController = require(script.Controllers.LightingController)
+local RadioTowerMinigameController = require(script.Controllers.RadioTowerMinigameController)
 local ShopController = require(script.Controllers.ShopController)
 local WarehouseMinigameController = require(script.Controllers.WarehouseMinigameController)
 
@@ -22,6 +23,7 @@ local controllers = {
 	WarehouseMinigameController,
 	CabinMinigameController,
 	ArchiveMinigameController,
+	RadioTowerMinigameController,
 }
 
 for _, controller in ipairs(controllers) do

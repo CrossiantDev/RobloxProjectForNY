@@ -49,14 +49,38 @@ local function isNearKiosk(player: Player): boolean
 		return false
 	end
 	local interactables = Workspace:FindFirstChild("Interactables")
-	if interactables == nil then
-		return false
+	local kioskAnchor = if interactables ~= nil
+		then interactables:FindFirstChild("Kiosk_Shop")
+		else nil
+	if
+		kioskAnchor ~= nil
+		and kioskAnchor:IsA("BasePart")
+		and (root.Position - kioskAnchor.Position).Magnitude <= KIOSK_MAX_DISTANCE
+	then
+		return true
 	end
-	local kioskAnchor = interactables:FindFirstChild("Kiosk_Shop")
-	if kioskAnchor == nil or not kioskAnchor:IsA("BasePart") then
-		return false
+
+	-- Поддержка терминалов снабжения на промежуточных станциях 4-й миниигры («Радиовышка»)
+	local map = Workspace:FindFirstChild("Map")
+	local rtArena = if map ~= nil then map:FindFirstChild("RadioTowerArena") else nil
+	local terminals = if rtArena ~= nil then rtArena:FindFirstChild("SupplyTerminals") else nil
+	if terminals ~= nil then
+		for _, child in ipairs(terminals:GetChildren()) do
+			local part: BasePart? = if child:IsA("BasePart")
+				then child
+				elseif child:IsA("Model") then child.PrimaryPart or child:FindFirstChildWhichIsA(
+					"BasePart"
+				)
+				else nil
+			if
+				part ~= nil
+				and (root.Position - part.Position).Magnitude <= KIOSK_MAX_DISTANCE + 4
+			then
+				return true
+			end
+		end
 	end
-	return (root.Position - kioskAnchor.Position).Magnitude <= KIOSK_MAX_DISTANCE
+	return false
 end
 
 local function sendShopFeedback(player: Player, success: boolean, itemId: string, message: string)
