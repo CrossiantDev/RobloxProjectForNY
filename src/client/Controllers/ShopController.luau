@@ -27,7 +27,7 @@ local _initialized = false
 local _shopGui: ScreenGui? = nil
 local _balanceLabel: TextLabel? = nil
 local _feedbackLabel: TextLabel? = nil
-local _cardsById: { [string]: { Item: ShopCatalog.ShopItem, Button: TextButton } } = {}
+local _cardsById: { [string]: { Item: ShopCatalog.ShopItem, Card: Frame, Button: TextButton } } = {}
 local _activeShopAnchor: BasePart? = nil
 
 local _currentBalance = GameConfig.STARTING_TOKENS
@@ -55,10 +55,17 @@ local function refreshCards()
 	end
 
 	local isUnlimited = Players.LocalPlayer:GetAttribute("UnlimitedTokens") == true
+	local isStationTerminal = _activeShopAnchor ~= nil
+		and string.sub(_activeShopAnchor.Name, 1, 14) == "SupplyTerminal"
 	for itemId, entry in pairs(_cardsById) do
 		local item = entry.Item
+		local card = entry.Card
 		local button = entry.Button
 		local owned = _inventory[itemId] or 0
+
+		if card ~= nil then
+			card.Visible = not (isStationTerminal and item.Category == "Progress")
+		end
 
 		if _currentAct < item.RequiredAct then
 			button.Text = string.format("АКТ %d", item.RequiredAct)
@@ -167,6 +174,7 @@ local function populateCards(scroll: ScrollingFrame, template: Frame)
 			end)
 			_cardsById[item.Id] = {
 				Item = item,
+				Card = card,
 				Button = buyBtn,
 			}
 		end

@@ -39,14 +39,14 @@ local function hasUnlimitedTokens(player: Player): boolean
 	return false
 end
 
-local function isNearKiosk(player: Player): boolean
+local function isNearKiosk(player: Player): (boolean, boolean)
 	local character = player.Character
 	if character == nil then
-		return false
+		return false, false
 	end
 	local root = character:FindFirstChild("HumanoidRootPart")
 	if root == nil or not root:IsA("BasePart") then
-		return false
+		return false, false
 	end
 	local interactables = Workspace:FindFirstChild("Interactables")
 	local kioskAnchor = if interactables ~= nil
@@ -57,7 +57,7 @@ local function isNearKiosk(player: Player): boolean
 		and kioskAnchor:IsA("BasePart")
 		and (root.Position - kioskAnchor.Position).Magnitude <= KIOSK_MAX_DISTANCE
 	then
-		return true
+		return true, false
 	end
 
 	-- Поддержка терминалов снабжения на промежуточных станциях 4-й миниигры («Радиовышка»)
@@ -76,11 +76,11 @@ local function isNearKiosk(player: Player): boolean
 				part ~= nil
 				and (root.Position - part.Position).Magnitude <= KIOSK_MAX_DISTANCE + 4
 			then
-				return true
+				return true, true
 			end
 		end
 	end
-	return false
+	return false, false
 end
 
 local function sendShopFeedback(player: Player, success: boolean, itemId: string, message: string)
@@ -191,7 +191,8 @@ function EconomyService.Start()
 				}
 			end
 
-			if not isNearKiosk(player) then
+			local nearShop, isStationTerminal = isNearKiosk(player)
+			if not nearShop then
 				sendShopFeedback(
 					player,
 					false,
@@ -201,6 +202,17 @@ function EconomyService.Start()
 				return {
 					Success = false,
 					Message = "Подойди ближе к Киоску",
+					NewBalance = EconomyService.GetBalance(player),
+				}
+			end
+
+			if isStationTerminal and item.Category == "Progress" then
+				local msg =
+					"Ключи продаются только в Киоске вестибюля"
+				sendShopFeedback(player, false, item.Id, msg)
+				return {
+					Success = false,
+					Message = msg,
 					NewBalance = EconomyService.GetBalance(player),
 				}
 			end
