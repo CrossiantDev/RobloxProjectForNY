@@ -97,6 +97,7 @@ local function applyPlayerWalkSpeed(player: Player)
 		ReviveService.IsDowned(player)
 		or player:GetAttribute("IsRagdolled") == true
 		or player:GetAttribute("IsHiding") == true
+		or player:GetAttribute("ArchiveDead") == true
 	then
 		return
 	end
@@ -441,7 +442,11 @@ function ItemService.Start()
 					Message = "Некорректный предмет",
 				}
 			end
-			if player:GetAttribute("IsSpectatorHost") == true or ReviveService.IsDowned(player) then
+			if
+				player:GetAttribute("IsSpectatorHost") == true
+				or player:GetAttribute("ArchiveDead") == true
+				or ReviveService.IsDowned(player)
+			then
 				return {
 					Success = false,
 					Message = "Сейчас нельзя использовать предметы",

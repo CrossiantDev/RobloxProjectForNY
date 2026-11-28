@@ -504,7 +504,12 @@ local function prepareRigFromTemplate(template: Model): (Model, Humanoid, BasePa
 		return clone, hum, hrp
 	end
 
-	-- Поддержка сырой модели из Tripo AI: оборачиваем в HumanoidRootPart + Humanoid
+	-- Поддержка сырой модели из Tripo AI: убираем AnimationController и оборачиваем в HumanoidRootPart + Humanoid
+	for _, desc in ipairs(clone:GetDescendants()) do
+		if desc:IsA("AnimationController") then
+			desc:Destroy()
+		end
+	end
 	local _, bboxSize = clone:GetBoundingBox()
 	local rootPart = Instance.new("Part")
 	rootPart.Name = "HumanoidRootPart"
