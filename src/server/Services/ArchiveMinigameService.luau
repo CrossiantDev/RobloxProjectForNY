@@ -34,6 +34,7 @@ local _initialized = false
 
 local _active = false
 local _participants: { Player } = {}
+local _deadPlayers: { [Player]: boolean } = {}
 local _codeDigits: { number } = {}
 local _codeString = ""
 local _foundDigits: { [number]: number? } = {}
@@ -71,10 +72,24 @@ local function isParticipant(player: Player): boolean
 	return false
 end
 
+local function getAliveParticipants(): { Player }
+	local alive: { Player } = {}
+	for _, p in ipairs(_participants) do
+		if p.Parent ~= nil and _deadPlayers[p] ~= true then
+			table.insert(alive, p)
+		end
+	end
+	return alive
+end
+
 local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 	local slots: { number } = {}
 	for i = 1, ARCH_CFG.CluesCount do
 		slots[i] = _foundDigits[i] or -1
+	end
+	local aliveIds: { number } = {}
+	for _, p in ipairs(getAliveParticipants()) do
+		table.insert(aliveIds, p.UserId)
 	end
 	local mState = ArchiveMonsterService.GetState()
 	local payload: { [string]: any } = {
@@ -82,6 +97,7 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 		FoundCount = _foundCount,
 		TotalClues = ARCH_CFG.CluesCount,
 		FoundSlots = slots,
+		AliveUserIds = aliveIds,
 		MonsterAlert = mState == "Investigate" or mState == "Hunt",
 		MonsterState = mState,
 	}
@@ -97,6 +113,7 @@ local function decoratePerPlayer(base: { [string]: any }, player: Player): { [st
 	local out = table.clone(base)
 	local hiding = _playerLocker[player] ~= nil
 	out.IsHiding = hiding
+	out.IsDead = _deadPlayers[player] == true
 	out.IsCrouching = player:GetAttribute("IsCrouching") == true
 	if hiding then
 		local elapsed = os.clock() - (_hideEnteredAt[player] or os.clock())
@@ -281,6 +298,8 @@ local function finishRound(
 	for idx, player in ipairs(_participants) do
 		if player.Parent ~= nil then
 			exitLocker(player, true, nil)
+			_deadPlayers[player] = nil
+			player:SetAttribute("ArchiveDead", false)
 			player:SetAttribute("IsCrouching", false)
 			player:SetAttribute("IsHiding", false)
 			player:SetAttribute("InArchiveMinigame", false)
@@ -291,9 +310,19 @@ local function finishRound(
 				EconomyService.AddTokens(player, lossTotal)
 			end
 
-			if skipTeleport ~= true then
-				local char = player.Character
-				if char ~= nil then
+			local char = player.Character
+			if char ~= nil then
+				local root = char:FindFirstChild("HumanoidRootPart")
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if root ~= nil and root:IsA("BasePart") then
+					root.Anchored = false
+				end
+				if hum ~= nil then
+					hum.WalkSpeed = ARCH_CFG.NormalWalkSpeed
+					hum.JumpPower = 50
+					hum.Health = hum.MaxHealth
+				end
+				if skipTeleport ~= true then
 					if success or returnToWing3 == true then
 						char:PivotTo(CFrame.new(wing3Return + Vector3.new((idx - 2) * 3, 0, 0)))
 					elseif #hubSpawns > 0 then
@@ -326,6 +355,7 @@ local function finishRound(
 	})
 
 	table.clear(_participants)
+	table.clear(_deadPlayers)
 	table.clear(_lockers)
 	table.clear(_playerLocker)
 	table.clear(_hideEnteredAt)
@@ -335,6 +365,53 @@ local function finishRound(
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 		_roundTrove = nil
+	end
+end
+
+local function killArchivePlayer(player: Player)
+	if not _active or not isParticipant(player) or _deadPlayers[player] == true then
+		return
+	end
+	_deadPlayers[player] = true
+	player:SetAttribute("ArchiveDead", true)
+	player:SetAttribute("IsCrouching", false)
+	exitLocker(player, true, nil)
+
+	local char = player.Character
+	if char ~= nil then
+		local root = char:FindFirstChild("HumanoidRootPart")
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum ~= nil then
+			hum.WalkSpeed = 0
+			hum.JumpPower = 0
+		end
+		if root ~= nil and root:IsA("BasePart") then
+			root.AssemblyLinearVelocity = Vector3.zero
+			char:PivotTo(CFrame.new(21, 9.5, -34))
+			root.Anchored = true
+		end
+	end
+
+	local alive = getAliveParticipants()
+	if #alive == 0 then
+		broadcastState({
+			Notice = string.format(
+				"%s погиб! Команда потеряна в Архиве.",
+				player.DisplayName
+			),
+		})
+		task.delay(1.1, function()
+			if _active then
+				finishRound(false, "Все игроки погибли в Архиве!")
+			end
+		end)
+	else
+		broadcastState({
+			Notice = string.format(
+				"%s погиб в Архиве! Ожидание команды (режим наблюдателя).",
+				player.DisplayName
+			),
+		})
 	end
 end
 
@@ -396,6 +473,7 @@ local function spawnClueFolderProp(
 			collected
 			or not _active
 			or not isParticipant(player)
+			or _deadPlayers[player] == true
 			or ReviveService.IsDowned(player)
 			or _playerLocker[player] ~= nil
 		then
@@ -500,7 +578,11 @@ local function handleClientAction(player: Player, payload: unknown)
 	end
 
 	if kind == "ToggleCrouch" then
-		if ReviveService.IsDowned(player) or _playerLocker[player] ~= nil then
+		if
+			_deadPlayers[player] == true
+			or ReviveService.IsDowned(player)
+			or _playerLocker[player] ~= nil
+		then
 			return
 		end
 		local nextCrouch = player:GetAttribute("IsCrouching") ~= true
@@ -604,6 +686,7 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 	_active = true
 	Workspace:SetAttribute("ArchiveMinigameActive", true)
 	_participants = playersList
+	table.clear(_deadPlayers)
 	table.clear(_codeDigits)
 	table.clear(_foundDigits)
 	table.clear(_lockers)
@@ -700,7 +783,7 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 				table.insert(_lockers, lockerState)
 
 				_roundTrove:Connect(lPrompt.Triggered, function(player: Player)
-					if isParticipant(player) then
+					if isParticipant(player) and _deadPlayers[player] ~= true then
 						enterLocker(player, lockerState)
 					end
 				end)
@@ -737,6 +820,7 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 			if
 				not _active
 				or not isParticipant(player)
+				or _deadPlayers[player] == true
 				or ReviveService.IsDowned(player)
 				or _playerLocker[player] ~= nil
 			then
@@ -766,6 +850,7 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 
 	-- Переносим игроков ко входу в Архив
 	for idx, player in ipairs(playersList) do
+		player:SetAttribute("ArchiveDead", false)
 		player:SetAttribute("IsCrouching", false)
 		player:SetAttribute("IsHiding", false)
 		player:SetAttribute("InArchiveMinigame", true)
@@ -775,10 +860,10 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 		end
 	end
 
-	-- Запускаем слепого монстра в северной части зала
+	-- Запускаем слепого монстра в северной части зала (инстакилл -> наблюдатель)
 	ArchiveMonsterService.Activate(waypoints, function(player: Player): boolean
-		return isParticipant(player)
-	end)
+		return isParticipant(player) and _deadPlayers[player] ~= true
+	end, killArchivePlayer)
 
 	broadcastState({
 		Notice = "Найдите 4 части кода Радиовышки (на 1-м и 2-м этажах) и выходите через дверь! Уйти можно в любой момент.",
@@ -912,6 +997,8 @@ function ArchiveMinigameService.Start()
 			return
 		end
 		exitLocker(player, true, nil)
+		_deadPlayers[player] = nil
+		player:SetAttribute("ArchiveDead", false)
 		player:SetAttribute("IsCrouching", false)
 		player:SetAttribute("InArchiveMinigame", false)
 		for idx, p in ipairs(_participants) do
@@ -922,6 +1009,8 @@ function ArchiveMinigameService.Start()
 		end
 		if #_participants == 0 then
 			finishRound(false, "Все участники покинули Архив")
+		elseif #getAliveParticipants() == 0 then
+			finishRound(false, "Выживших в Архиве не осталось")
 		end
 	end)
 end

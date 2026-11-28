@@ -48,6 +48,7 @@ local _monsterHumanoid: Humanoid? = nil
 local _monsterRoot: BasePart? = nil
 local _waypoints: { BasePart } = {}
 local _targetFilter: ((Player) -> boolean)? = nil
+local _onPlayerKilled: ((Player) -> ())? = nil
 
 local _heardPos: Vector3? = nil
 local _heardAt = 0
@@ -69,7 +70,8 @@ local function loadArchiveAnimations(hum: Humanoid)
 		animator.Parent = hum
 	end
 
-	local animFolder = ReplicatedStorage:FindFirstChild("CabinMonsterAnimations")
+	local animFolder = ReplicatedStorage:FindFirstChild("ArchiveMonsterAnimations")
+		or ReplicatedStorage:FindFirstChild("CabinMonsterAnimations")
 		or ReplicatedStorage:FindFirstChild("MonsterAnimations")
 	if animFolder == nil then
 		return
@@ -79,7 +81,7 @@ local function loadArchiveAnimations(hum: Humanoid)
 		{ Name = "Idle", Loop = true, Priority = Enum.AnimationPriority.Idle },
 		{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
 		{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
-		{ Name = "Attack", Loop = false, Priority = Enum.AnimationPriority.Action2 },
+		{ Name = "Kill", Loop = false, Priority = Enum.AnimationPriority.Action4 },
 		{ Name = "Stun", Loop = true, Priority = Enum.AnimationPriority.Action3 },
 	}
 
@@ -193,17 +195,11 @@ local function computeHorizontalDir(fromPos: Vector3, toPos: Vector3): Vector3
 	return flat.Unit
 end
 
-local function facePositionXZ(mRoot: BasePart, targetPos: Vector3)
-	local flatTarget = Vector3.new(targetPos.X, mRoot.Position.Y, targetPos.Z)
-	if (flatTarget - mRoot.Position).Magnitude > 0.1 and _monsterModel ~= nil then
-		_monsterModel:PivotTo(CFrame.lookAt(mRoot.Position, flatTarget))
-	end
-end
-
 local function isPlayerTargetable(player: Player): boolean
 	if
 		player:GetAttribute("IsSpectatorHost") == true
 		or player:GetAttribute("IsHiding") == true
+		or player:GetAttribute("ArchiveDead") == true
 		or ReviveService.IsDowned(player)
 		or ReviveService.IsImmune(player)
 	then
@@ -366,74 +362,7 @@ local function findStrikeTargetInRange(): Player?
 	return bestPlayer
 end
 
-local function performRegularAttack(target: Player)
-	local mRoot = _monsterRoot
-	local hum = _monsterHumanoid
-	if mRoot == nil or hum == nil then
-		return
-	end
-	local char = target.Character
-	local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-	local tHum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
-	if tRoot == nil or not tRoot:IsA("BasePart") or tHum == nil then
-		return
-	end
-
-	_combatLock = true
-	_lastAttackTime = os.clock()
-	setState("Attacking")
-	hum.WalkSpeed = 0
-	hum:MoveTo(mRoot.Position)
-	setLocomotionTrack(nil)
-	facePositionXZ(mRoot, tRoot.Position)
-	playActionTrack("Attack", 1.25)
-
-	task.wait(0.32)
-
-	if _active and _state == "Attacking" and isPlayerTargetable(target) then
-		local curChar = target.Character
-		local curRoot = if curChar ~= nil then curChar:FindFirstChild("HumanoidRootPart") else nil
-		local curHum = if curChar ~= nil then curChar:FindFirstChildOfClass("Humanoid") else nil
-		if curRoot ~= nil and curRoot:IsA("BasePart") and curHum ~= nil then
-			local dist = (curRoot.Position - mRoot.Position).Magnitude
-			if dist <= GameConfig.MONSTER_ATTACK_RANGE + 3.0 then
-				local newHealth = math.max(1, curHum.Health - GameConfig.MONSTER_ATTACK_DAMAGE)
-				curHum.Health = newHealth
-
-				local dir = computeHorizontalDir(mRoot.Position, curRoot.Position)
-				local knockbackVel = dir * GameConfig.MONSTER_KNOCKBACK_SPEED
-					+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP, 0)
-
-				RagdollService.ApplyKnockbackRagdoll(
-					target,
-					knockbackVel,
-					GameConfig.MONSTER_RAGDOLL_DURATION,
-					false
-				)
-
-				broadcastCombat({
-					Kind = "Hit",
-					TargetUserId = target.UserId,
-					AttackerPos = mRoot.Position,
-					KnockbackVelocity = knockbackVel,
-					Damage = GameConfig.MONSTER_ATTACK_DAMAGE,
-					RemainingHealth = newHealth,
-					RagdollDuration = GameConfig.MONSTER_RAGDOLL_DURATION,
-				})
-			end
-		end
-	end
-
-	task.wait(0.75)
-
-	_combatLock = false
-	if _state == "Attacking" then
-		_heardPos = nil
-		setState("Patrol")
-	end
-end
-
-local function performFinisher(target: Player)
+local function performInstakill(target: Player)
 	local mRoot = _monsterRoot
 	local hum = _monsterHumanoid
 	local mModel = _monsterModel
@@ -453,16 +382,26 @@ local function performFinisher(target: Player)
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
 	setLocomotionTrack(nil)
-	playActionTrack("Attack", 0.85)
+
+	local killTrack = playActionTrack("Kill", 1.0)
 
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
 	local victimPos = Vector3.new(
-		monsterPos.X + dirToVictim.X * 4.8,
+		monsterPos.X + dirToVictim.X * 4.6,
 		tRoot.Position.Y,
-		monsterPos.Z + dirToVictim.Z * 4.8
+		monsterPos.Z + dirToVictim.Z * 4.6
 	)
 	mModel:PivotTo(CFrame.lookAt(monsterPos, Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)))
+
+	-- Если у модели (например, сырого меша Tripo AI) нет костной анимации, делаем резкий выпад корпусом
+	if killTrack == nil then
+		local lungeCf = CFrame.lookAt(
+			monsterPos + dirToVictim * 1.4,
+			Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)
+		) * CFrame.Angles(math.rad(-16), 0, 0)
+		mModel:PivotTo(lungeCf)
+	end
 
 	RagdollService.Unragdoll(target)
 	tHum.WalkSpeed = 0
@@ -496,26 +435,23 @@ local function performFinisher(target: Player)
 	end
 
 	if _active and _state == "Finisher" and target.Parent ~= nil and target.Character == char then
-		tHum.Health = 1
-		local finisherKnockback = dirToVictim * (GameConfig.MONSTER_KNOCKBACK_SPEED * 1.45)
-			+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP * 1.25, 0)
-
-		RagdollService.ApplyKnockbackRagdoll(target, finisherKnockback, nil, true)
-		ReviveService.DownPlayer(target)
-
 		broadcastCombat({
 			Kind = "FinisherImpact",
 			TargetUserId = target.UserId,
 			AttackerPos = mRoot.Position,
-			KnockbackVelocity = finisherKnockback,
+			KnockbackVelocity = dirToVictim * 32 + Vector3.new(0, 14, 0),
 		})
+
+		if _onPlayerKilled ~= nil then
+			_onPlayerKilled(target)
+		end
 
 		local remainingAnim = math.max(
 			0.1,
 			GameConfig.MONSTER_FINISHER_DURATION - GameConfig.MONSTER_FINISHER_IMPACT_DELAY
 		)
 		task.wait(remainingAnim)
-	elseif tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
+	elseif tHum.Parent ~= nil and target:GetAttribute("ArchiveDead") ~= true then
 		local speedMult = target:GetAttribute("SpeedMultiplier")
 		local mult = if typeof(speedMult) == "number" then speedMult else 1
 		tHum.WalkSpeed = ARCH_CFG.NormalWalkSpeed * mult
@@ -881,7 +817,8 @@ end
 
 function ArchiveMonsterService.Activate(
 	waypoints: { BasePart },
-	targetFilter: ((Player) -> boolean)?
+	targetFilter: ((Player) -> boolean)?,
+	onPlayerKilled: ((Player) -> ())?
 ): boolean
 	ArchiveMonsterService.Deactivate()
 
@@ -921,6 +858,7 @@ function ArchiveMonsterService.Activate(
 	_monsterRoot = root
 	_waypoints = waypoints
 	_targetFilter = targetFilter
+	_onPlayerKilled = onPlayerKilled
 	_heardPos = nil
 	_heardAt = 0
 	_heardPriorityUntil = 0
@@ -993,17 +931,7 @@ function ArchiveMonsterService.Activate(
 			if now - _lastAttackTime >= ATTACK_COOLDOWN then
 				local victim = findStrikeTargetInRange()
 				if victim ~= nil then
-					local vChar = victim.Character
-					local vHum = if vChar ~= nil
-						then vChar:FindFirstChildOfClass("Humanoid")
-						else nil
-					if vHum ~= nil then
-						if vHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD then
-							task.spawn(performFinisher, victim)
-						else
-							task.spawn(performRegularAttack, victim)
-						end
-					end
+					task.spawn(performInstakill, victim)
 				end
 			end
 		end
@@ -1109,6 +1037,7 @@ function ArchiveMonsterService.Deactivate()
 	_combatLock = false
 	_heardPos = nil
 	_targetFilter = nil
+	_onPlayerKilled = nil
 	_activeLocomotion = nil
 	table.clear(_tracks)
 	_monsterModel = nil

@@ -3,6 +3,7 @@
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
@@ -28,7 +29,10 @@ local _initialized = false
 local _isActive = false
 local _isCrouching = false
 local _isHiding = false
+local _isDead = false
 local _crouchBound = false
+local _aliveUserIds: { number } = {}
+local _spectateIndex = 1
 
 local _gui: ScreenGui? = nil
 local _panel: Frame? = nil
@@ -36,6 +40,8 @@ local _slotLabels: { TextLabel } = {}
 local _statusLabel: TextLabel? = nil
 local _crouchBtn: TextButton? = nil
 local _exitLockerBtn: TextButton? = nil
+local _spectateBar: Frame? = nil
+local _spectateLabel: TextLabel? = nil
 local _noticeLabel: TextLabel? = nil
 local _noticeSeq = 0
 
@@ -80,6 +86,46 @@ local function applyLocalCrouchCamera(crouching: boolean)
 	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 	if hum ~= nil then
 		hum.CameraOffset = if crouching then Vector3.new(0, -1.35, 0) else Vector3.zero
+	end
+end
+
+local function updateSpectatorCamera()
+	local cam = Workspace.CurrentCamera
+	if cam == nil then
+		return
+	end
+	if not _isDead or not _isActive or #_aliveUserIds == 0 then
+		if cam.CameraType == Enum.CameraType.Custom then
+			local localChar = Players.LocalPlayer.Character
+			local localHum = if localChar ~= nil
+				then localChar:FindFirstChildOfClass("Humanoid")
+				else nil
+			if localHum ~= nil and cam.CameraSubject ~= localHum then
+				cam.CameraSubject = localHum
+			end
+		end
+		return
+	end
+
+	if _spectateIndex > #_aliveUserIds or _spectateIndex < 1 then
+		_spectateIndex = 1
+	end
+	local targetId = _aliveUserIds[_spectateIndex]
+	local targetPlayer = Players:GetPlayerByUserId(targetId)
+	local targetName = if targetPlayer ~= nil then targetPlayer.DisplayName else "Выживший"
+	if _spectateLabel ~= nil then
+		_spectateLabel.Text =
+			string.format("ВЫ ПОГИБЛИ • НАБЛЮДЕНИЕ: %s", targetName)
+	end
+	if
+		cam.CameraType == Enum.CameraType.Custom
+		and targetPlayer ~= nil
+		and targetPlayer.Character ~= nil
+	then
+		local tHum = targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if tHum ~= nil and cam.CameraSubject ~= tHum then
+			cam.CameraSubject = tHum
+		end
 	end
 end
 
@@ -284,6 +330,54 @@ local function buildGui(playerGui: PlayerGui)
 		end
 	end)
 
+	-- Панель наблюдателя для погибших игроков
+	local specBar = Instance.new("Frame")
+	specBar.Name = "SpectateBar"
+	specBar.Visible = false
+	specBar.AnchorPoint = Vector2.new(0.5, 1)
+	specBar.Position = UDim2.fromScale(0.5, 0.86)
+	specBar.Size = UDim2.fromScale(0.56, 0.085)
+	specBar.BackgroundColor3 = PALETTE.DarkWood
+	specBar.BorderSizePixel = 0
+	specBar.Parent = gui
+	addCorner(specBar, 10)
+	addStroke(specBar, PALETTE.SovietRed, 2)
+	_spectateBar = specBar
+
+	local specLbl = Instance.new("TextLabel")
+	specLbl.Name = "SpectateLabel"
+	specLbl.Position = UDim2.fromScale(0.03, 0.1)
+	specLbl.Size = UDim2.fromScale(0.66, 0.8)
+	specLbl.BackgroundTransparency = 1
+	specLbl.Font = Enum.Font.GothamBold
+	specLbl.TextScaled = true
+	specLbl.TextColor3 = PALETTE.CreamText
+	specLbl.TextXAlignment = Enum.TextXAlignment.Left
+	specLbl.Text = "ВЫ ПОГИБЛИ • НАБЛЮДЕНИЕ"
+	specLbl.Parent = specBar
+	addTextConstraint(specLbl, 9, 17)
+	_spectateLabel = specLbl
+
+	local nextBtn = Instance.new("TextButton")
+	nextBtn.Name = "NextTargetButton"
+	nextBtn.Position = UDim2.fromScale(0.71, 0.12)
+	nextBtn.Size = UDim2.fromScale(0.26, 0.76)
+	nextBtn.BackgroundColor3 = PALETTE.IceBlue
+	nextBtn.Font = Enum.Font.GothamBold
+	nextBtn.TextScaled = true
+	nextBtn.TextColor3 = PALETTE.CreamText
+	nextBtn.Text = "СЛЕД. ИГРОК"
+	nextBtn.Parent = specBar
+	addCorner(nextBtn, 8)
+	addTextConstraint(nextBtn, 9, 15)
+
+	_trove:Connect(nextBtn.Activated, function()
+		if _isDead and #_aliveUserIds > 0 then
+			_spectateIndex = (_spectateIndex % #_aliveUserIds) + 1
+			updateSpectatorCamera()
+		end
+	end)
+
 	-- Модальное окно кодового телепорта к 4-й игре (Радиовышка)
 	local modal = Instance.new("Frame")
 	modal.Name = "KeypadModal"
@@ -481,22 +575,33 @@ local function applyState(data: { [string]: any })
 	if not active then
 		_isCrouching = false
 		_isHiding = false
+		_isDead = false
+		table.clear(_aliveUserIds)
 		applyLocalCrouchCamera(false)
+		updateSpectatorCamera()
 		if _crouchBtn ~= nil then
 			_crouchBtn.Visible = false
 		end
 		if _exitLockerBtn ~= nil then
 			_exitLockerBtn.Visible = false
 		end
+		if _spectateBar ~= nil then
+			_spectateBar.Visible = false
+		end
 		return
 	end
 
 	_isCrouching = data.IsCrouching == true
 	_isHiding = data.IsHiding == true
-	applyLocalCrouchCamera(_isCrouching and not _isHiding)
+	_isDead = data.IsDead == true
+	if typeof(data.AliveUserIds) == "table" then
+		_aliveUserIds = data.AliveUserIds :: { number }
+	end
+	applyLocalCrouchCamera(_isCrouching and not _isHiding and not _isDead)
+	updateSpectatorCamera()
 
 	if _crouchBtn ~= nil then
-		_crouchBtn.Visible = not _isHiding
+		_crouchBtn.Visible = not _isHiding and not _isDead
 		if _isCrouching then
 			_crouchBtn.Text = "ВСТАТЬ"
 			_crouchBtn.BackgroundColor3 = PALETTE.PineGreen
@@ -507,7 +612,11 @@ local function applyState(data: { [string]: any })
 	end
 
 	if _exitLockerBtn ~= nil then
-		_exitLockerBtn.Visible = _isHiding
+		_exitLockerBtn.Visible = _isHiding and not _isDead
+	end
+
+	if _spectateBar ~= nil then
+		_spectateBar.Visible = _isDead
 	end
 
 	if typeof(data.FoundSlots) == "table" then
@@ -532,7 +641,10 @@ local function applyState(data: { [string]: any })
 	if _statusLabel ~= nil then
 		local monsterAlert = data.MonsterAlert == true
 		local hideRem = if typeof(data.HideRemaining) == "number" then data.HideRemaining else 0
-		if _isHiding then
+		if _isDead then
+			_statusLabel.Text = "ПОГИБ • НАБЛЮДЕНИЕ"
+			_statusLabel.BackgroundColor3 = PALETTE.SovietRed
+		elseif _isHiding then
 			_statusLabel.Text = string.format("В ШКАФУ • %dс", math.ceil(hideRem))
 			_statusLabel.BackgroundColor3 = if hideRem <= 4
 				then PALETTE.SovietRed
