@@ -1,6 +1,5 @@
 --!strict
 
-local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,6 +12,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local MonsterAnimHelper = require(script.Parent.Parent.Util.MonsterAnimHelper)
 local RagdollService = require(script.Parent.RagdollService)
 local ReviveService = require(script.Parent.ReviveService)
 
@@ -57,105 +57,40 @@ local _heardSeq = 0
 local _stunUntil = 0
 local _lastAttackTime = 0
 local _directMoveBlockedUntil = 0
-local _tracks: { [string]: AnimationTrack } = {}
-local _activeLocomotion: string? = nil
+local _animHandle: MonsterAnimHelper.AnimHandle? = nil
 
-local function loadArchiveAnimations(hum: Humanoid)
-	table.clear(_tracks)
-	_activeLocomotion = nil
-
-	local animator = hum:FindFirstChildOfClass("Animator")
-	if animator == nil then
-		animator = Instance.new("Animator")
-		animator.Parent = hum
-	end
-
-	local animFolder = ReplicatedStorage:FindFirstChild("ArchiveMonsterAnimations")
-		or ReplicatedStorage:FindFirstChild("CabinMonsterAnimations")
-		or ReplicatedStorage:FindFirstChild("MonsterAnimations")
-	if animFolder == nil then
-		return
-	end
-
-	local specs = {
+local function loadArchiveAnimations(model: Model, hum: Humanoid)
+	local folderName = if ReplicatedStorage:FindFirstChild("ArchiveMonsterAnimations") ~= nil
+		then "ArchiveMonsterAnimations"
+		elseif
+			ReplicatedStorage:FindFirstChild("CabinMonsterAnimations") ~= nil
+		then "CabinMonsterAnimations"
+		else "MonsterAnimations"
+	_animHandle = MonsterAnimHelper.Create(model, hum, folderName, {
 		{ Name = "Idle", Loop = true, Priority = Enum.AnimationPriority.Idle },
 		{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
 		{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
 		{ Name = "Kill", Loop = false, Priority = Enum.AnimationPriority.Action4 },
 		{ Name = "Stun", Loop = true, Priority = Enum.AnimationPriority.Action3 },
-	}
-
-	for _, spec in ipairs(specs) do
-		local entry = animFolder:FindFirstChild(spec.Name)
-		if entry ~= nil and entry:IsA("Animation") and entry.AnimationId ~= "" then
-			local okLoad, track = pcall(function()
-				return (animator :: Animator):LoadAnimation(entry :: Animation)
-			end)
-			if okLoad and track ~= nil then
-				track.Looped = spec.Loop
-				track.Priority = spec.Priority
-				_tracks[spec.Name] = track
-			end
-		elseif entry ~= nil and entry:IsA("KeyframeSequence") then
-			local okHash, hashId = pcall(function()
-				return KeyframeSequenceProvider:RegisterKeyframeSequence(entry :: KeyframeSequence)
-			end)
-			if okHash and type(hashId) == "string" and hashId ~= "" then
-				local anim = Instance.new("Animation")
-				anim.Name = "ArchiveAnim_" .. spec.Name
-				anim.AnimationId = hashId
-				local okLoad, track = pcall(function()
-					return (animator :: Animator):LoadAnimation(anim)
-				end)
-				if okLoad and track ~= nil then
-					track.Looped = spec.Loop
-					track.Priority = spec.Priority
-					_tracks[spec.Name] = track
-				end
-				anim:Destroy()
-			end
-		end
-	end
+	})
 end
 
 local function setLocomotionTrack(trackName: string?, speed: number?)
-	if _activeLocomotion == trackName then
-		if trackName ~= nil and speed ~= nil and _tracks[trackName] ~= nil then
-			_tracks[trackName]:AdjustSpeed(speed)
-		end
-		return
-	end
-
-	if _activeLocomotion ~= nil and _tracks[_activeLocomotion] ~= nil then
-		_tracks[_activeLocomotion]:Stop(0.2)
-	end
-	_activeLocomotion = trackName
-
-	if trackName ~= nil and _tracks[trackName] ~= nil then
-		local track = _tracks[trackName]
-		track:Play(0.2)
-		if speed ~= nil then
-			track:AdjustSpeed(speed)
-		end
+	if _animHandle ~= nil then
+		_animHandle:SetLocomotion(trackName, speed)
 	end
 end
 
-local function playActionTrack(trackName: string, speed: number?): AnimationTrack?
-	local track = _tracks[trackName]
-	if track == nil then
-		return nil
+local function playActionTrack(trackName: string, speed: number?): boolean
+	if _animHandle == nil then
+		return false
 	end
-	track:Play(0.1)
-	if speed ~= nil then
-		track:AdjustSpeed(speed)
-	end
-	return track
+	return _animHandle:PlayAction(trackName, speed)
 end
 
 local function stopActionTrack(trackName: string)
-	local track = _tracks[trackName]
-	if track ~= nil and track.IsPlaying then
-		track:Stop(0.15)
+	if _animHandle ~= nil then
+		_animHandle:StopAction(trackName)
 	end
 end
 
@@ -392,7 +327,7 @@ local function performInstakill(target: Player)
 	hum:MoveTo(mRoot.Position)
 	setLocomotionTrack(nil)
 
-	local killTrack = playActionTrack("Kill", 1.0)
+	local killPlayed = playActionTrack("Kill", 1.0)
 
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
@@ -404,7 +339,7 @@ local function performInstakill(target: Player)
 	mModel:PivotTo(CFrame.lookAt(monsterPos, Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)))
 
 	-- Если у модели (например, сырого меша Tripo AI) нет костной анимации, делаем резкий выпад корпусом
-	if killTrack == nil then
+	if not killPlayed then
 		local lungeCf = CFrame.lookAt(
 			monsterPos + dirToVictim * 1.4,
 			Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)
@@ -889,7 +824,7 @@ function ArchiveMonsterService.Activate(
 	if type(defaultHip) == "number" then
 		hum.HipHeight = defaultHip
 	end
-	loadArchiveAnimations(hum)
+	loadArchiveAnimations(clone, hum)
 	setLocomotionTrack("Idle", 1.0)
 	updateAcousticVisuals(false)
 
@@ -1052,8 +987,7 @@ function ArchiveMonsterService.Deactivate()
 	_heardPos = nil
 	_targetFilter = nil
 	_onPlayerKilled = nil
-	_activeLocomotion = nil
-	table.clear(_tracks)
+	_animHandle = nil
 	_monsterModel = nil
 	_monsterHumanoid = nil
 	_monsterRoot = nil

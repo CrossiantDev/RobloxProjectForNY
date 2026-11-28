@@ -1,6 +1,5 @@
 --!strict
 
-local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,6 +10,7 @@ local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local MonsterAnimHelper = require(script.Parent.Parent.Util.MonsterAnimHelper)
 local RagdollService = require(script.Parent.RagdollService)
 local ReviveService = require(script.Parent.ReviveService)
 
@@ -23,8 +23,7 @@ type HordeAgent = {
 	Humanoid: Humanoid,
 	Root: BasePart,
 	BaseSpeed: number,
-	Tracks: { [string]: AnimationTrack },
-	ActiveLoco: string?,
+	AnimHandle: MonsterAnimHelper.AnimHandle?,
 	CombatLock: boolean,
 	StunUntil: number,
 	LastAttackAt: number,
@@ -108,19 +107,7 @@ local function broadcastCombat(payload: { [string]: any })
 end
 
 local function loadAgentAnimations(agent: HordeAgent, folderName: string)
-	local hum = agent.Humanoid
-	local animator = hum:FindFirstChildOfClass("Animator")
-	if animator == nil then
-		animator = Instance.new("Animator")
-		animator.Parent = hum
-	end
-
-	local animFolder = ReplicatedStorage:FindFirstChild(folderName)
-	if animFolder == nil then
-		return
-	end
-
-	local specs = {
+	agent.AnimHandle = MonsterAnimHelper.Create(agent.Model, agent.Humanoid, folderName, {
 		{ Name = "Idle", Loop = true, Priority = Enum.AnimationPriority.Idle },
 		{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
 		{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
@@ -128,75 +115,24 @@ local function loadAgentAnimations(agent: HordeAgent, folderName: string)
 		{ Name = "Kill", Loop = false, Priority = Enum.AnimationPriority.Action3 },
 		{ Name = "Finisher", Loop = false, Priority = Enum.AnimationPriority.Action3 },
 		{ Name = "Stun", Loop = true, Priority = Enum.AnimationPriority.Action4 },
-	}
-
-	for _, spec in ipairs(specs) do
-		local entry = animFolder:FindFirstChild(spec.Name)
-		if entry ~= nil and entry:IsA("Animation") and entry.AnimationId ~= "" then
-			local okLoad, track = pcall(function()
-				return (animator :: Animator):LoadAnimation(entry :: Animation)
-			end)
-			if okLoad and track ~= nil then
-				track.Looped = spec.Loop
-				track.Priority = spec.Priority
-				agent.Tracks[spec.Name] = track
-			end
-		elseif entry ~= nil and entry:IsA("KeyframeSequence") then
-			local okHash, hashId = pcall(function()
-				return KeyframeSequenceProvider:RegisterKeyframeSequence(entry :: KeyframeSequence)
-			end)
-			if okHash and type(hashId) == "string" and hashId ~= "" then
-				local anim = Instance.new("Animation")
-				anim.Name = "RTAnim_" .. spec.Name
-				anim.AnimationId = hashId
-				local okLoad, track = pcall(function()
-					return (animator :: Animator):LoadAnimation(anim)
-				end)
-				if okLoad and track ~= nil then
-					track.Looped = spec.Loop
-					track.Priority = spec.Priority
-					agent.Tracks[spec.Name] = track
-				end
-				anim:Destroy()
-			end
-		end
-	end
+	})
 end
 
 local function setAgentLoco(agent: HordeAgent, trackName: string?, speed: number?)
-	if agent.ActiveLoco == trackName then
-		if trackName ~= nil and speed ~= nil and agent.Tracks[trackName] ~= nil then
-			agent.Tracks[trackName]:AdjustSpeed(speed)
-		end
-		return
-	end
-	if agent.ActiveLoco ~= nil and agent.Tracks[agent.ActiveLoco] ~= nil then
-		agent.Tracks[agent.ActiveLoco]:Stop(0.18)
-	end
-	agent.ActiveLoco = trackName
-	if trackName ~= nil and agent.Tracks[trackName] ~= nil then
-		local tr = agent.Tracks[trackName]
-		tr:Play(0.18)
-		if speed ~= nil then
-			tr:AdjustSpeed(speed)
-		end
+	if agent.AnimHandle ~= nil then
+		agent.AnimHandle:SetLocomotion(trackName, speed)
 	end
 end
 
 local function playAgentAction(agent: HordeAgent, trackName: string, speed: number?)
-	local tr = agent.Tracks[trackName] or agent.Tracks.Attack
-	if tr ~= nil then
-		tr:Play(0.1)
-		if speed ~= nil then
-			tr:AdjustSpeed(speed)
-		end
+	if agent.AnimHandle ~= nil and not agent.AnimHandle:PlayAction(trackName, speed) then
+		agent.AnimHandle:PlayAction("Attack", speed)
 	end
 end
 
 local function stopAgentAction(agent: HordeAgent, trackName: string)
-	local tr = agent.Tracks[trackName]
-	if tr ~= nil and tr.IsPlaying then
-		tr:Stop(0.15)
+	if agent.AnimHandle ~= nil then
+		agent.AnimHandle:StopAction(trackName)
 	end
 end
 
@@ -408,7 +344,7 @@ function RadioTowerHordeService.StunInRange(
 				agent.Humanoid.WalkSpeed = 0
 				agent.Humanoid:MoveTo(mPos)
 				setAgentLoco(agent, nil)
-				if agent.Tracks.Stun ~= nil then
+				if ARCHETYPE_SPECS[agent.Archetype].HasStun then
 					playAgentAction(agent, "Stun", 1.0)
 				end
 				if pushOutSpeed ~= nil and pushOutSpeed > 0 then
@@ -508,8 +444,7 @@ function RadioTowerHordeService.SpawnWaveMember(
 		Humanoid = hum,
 		Root = root,
 		BaseSpeed = spec.Speed,
-		Tracks = {},
-		ActiveLoco = nil,
+		AnimHandle = nil,
 		CombatLock = false,
 		StunUntil = 0,
 		LastAttackAt = 0,

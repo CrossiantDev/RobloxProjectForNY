@@ -161,7 +161,7 @@ local function updateStationVisuals(arena: Instance, stIdx: number, opened: bool
 	local lamp = st:FindFirstChild("SemaphoreLamp")
 	local orig = if stIdx == 1 then _station1GateOrig else _station2GateOrig
 	if gate ~= nil and gate:IsA("BasePart") and orig ~= nil then
-		gate.CFrame = if opened then orig * CFrame.new(0, 7.5, 0) else orig
+		gate.CFrame = if opened then orig * CFrame.new(0, 15.5, 0) else orig
 	end
 	if lamp ~= nil and lamp:IsA("BasePart") then
 		lamp.Color = if opened then Color3.fromRGB(68, 225, 120) else Color3.fromRGB(220, 45, 40)

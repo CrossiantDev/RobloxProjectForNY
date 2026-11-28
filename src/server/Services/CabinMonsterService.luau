@@ -1,6 +1,5 @@
 --!strict
 
-local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local PathfindingService = game:GetService("PathfindingService")
 local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
@@ -14,6 +13,7 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local MonsterAnimHelper = require(script.Parent.Parent.Util.MonsterAnimHelper)
 local RagdollService = require(script.Parent.RagdollService)
 local ReviveService = require(script.Parent.ReviveService)
 
@@ -60,8 +60,7 @@ local _stunUntil = 0
 local _holdMoveUntil = 0
 local _lastAttackTime = 0
 local _directMoveBlockedUntil = 0
-local _tracks: { [string]: AnimationTrack } = {}
-local _activeLocomotion: string? = nil
+local _animHandle: MonsterAnimHelper.AnimHandle? = nil
 
 local function ensureCollisionGroups()
 	pcall(function()
@@ -98,91 +97,32 @@ local function syncDoorBlockerParts()
 	end
 end
 
-local function loadCabinAnimations(hum: Humanoid)
-	table.clear(_tracks)
-	_activeLocomotion = nil
-
-	local animator = hum:FindFirstChildOfClass("Animator")
-	if animator == nil then
-		animator = Instance.new("Animator")
-		animator.Parent = hum
-	end
-
-	local animFolder = ReplicatedStorage:FindFirstChild("CabinMonsterAnimations")
-	if animFolder == nil then
-		return
-	end
-
-	local specs = {
+local function loadCabinAnimations(model: Model, hum: Humanoid)
+	_animHandle = MonsterAnimHelper.Create(model, hum, "CabinMonsterAnimations", {
 		{ Name = "Idle", Loop = true, Priority = Enum.AnimationPriority.Idle },
 		{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
 		{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
 		{ Name = "Attack", Loop = false, Priority = Enum.AnimationPriority.Action2 },
 		{ Name = "Stun", Loop = true, Priority = Enum.AnimationPriority.Action3 },
-	}
-
-	for _, spec in ipairs(specs) do
-		local kfs = animFolder:FindFirstChild(spec.Name)
-		if kfs ~= nil and kfs:IsA("KeyframeSequence") then
-			local okHash, hashId = pcall(function()
-				return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs :: KeyframeSequence)
-			end)
-			if okHash and type(hashId) == "string" and hashId ~= "" then
-				local anim = Instance.new("Animation")
-				anim.Name = "CabinAnim_" .. spec.Name
-				anim.AnimationId = hashId
-				local okLoad, track = pcall(function()
-					return (animator :: Animator):LoadAnimation(anim)
-				end)
-				if okLoad and track ~= nil then
-					track.Looped = spec.Loop
-					track.Priority = spec.Priority
-					_tracks[spec.Name] = track
-				end
-				anim:Destroy()
-			end
-		end
-	end
+	})
 end
 
 local function setLocomotionTrack(trackName: string?, speed: number?)
-	if _activeLocomotion == trackName then
-		if trackName ~= nil and speed ~= nil and _tracks[trackName] ~= nil then
-			_tracks[trackName]:AdjustSpeed(speed)
-		end
-		return
-	end
-
-	if _activeLocomotion ~= nil and _tracks[_activeLocomotion] ~= nil then
-		_tracks[_activeLocomotion]:Stop(0.2)
-	end
-	_activeLocomotion = trackName
-
-	if trackName ~= nil and _tracks[trackName] ~= nil then
-		local track = _tracks[trackName]
-		track:Play(0.2)
-		if speed ~= nil then
-			track:AdjustSpeed(speed)
-		end
+	if _animHandle ~= nil then
+		_animHandle:SetLocomotion(trackName, speed)
 	end
 end
 
-local function playActionTrack(trackName: string, speed: number?): AnimationTrack?
-	local track = _tracks[trackName]
-	if track == nil then
-		return nil
+local function playActionTrack(trackName: string, speed: number?): boolean
+	if _animHandle == nil then
+		return false
 	end
-	track:Play(0.1)
-	if speed ~= nil then
-		track:AdjustSpeed(speed)
-	end
-	return track
+	return _animHandle:PlayAction(trackName, speed)
 end
 
 local function stopActionTrack(trackName: string)
-	local track = _tracks[trackName]
-	if track ~= nil and track.IsPlaying then
-		track:Stop(0.15)
+	if _animHandle ~= nil then
+		_animHandle:StopAction(trackName)
 	end
 end
 
@@ -1033,7 +973,7 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 		if (flatTarget - mPos).Magnitude > 0.2 then
 			local lookCf = CFrame.lookAt(mPos, flatTarget)
 			_monsterModel:PivotTo(lookCf)
-			if playActionTrack("Attack", 1.2) == nil then
+			if not playActionTrack("Attack", 1.2) then
 				_monsterModel:PivotTo(lookCf * CFrame.Angles(math.rad(-14), 0, 0))
 				task.delay(0.18, function()
 					if
@@ -1191,7 +1131,7 @@ function CabinMonsterService.Activate(
 	if type(defaultHip) == "number" then
 		hum.HipHeight = defaultHip
 	end
-	loadCabinAnimations(hum)
+	loadCabinAnimations(clone, hum)
 	setLocomotionTrack("Idle", 1.0)
 
 	CabinMonsterService.ResetToFarWaypoint()
@@ -1386,8 +1326,7 @@ function CabinMonsterService.Deactivate()
 	_allowDoors = false
 	_teleportYardOnUnstun = false
 	_targetFilter = nil
-	_activeLocomotion = nil
-	table.clear(_tracks)
+	_animHandle = nil
 	_monsterModel = nil
 	_monsterHumanoid = nil
 	_monsterRoot = nil

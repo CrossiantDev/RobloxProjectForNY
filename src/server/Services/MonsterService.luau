@@ -1,6 +1,5 @@
 --!strict
 
-local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,6 +13,7 @@ local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local GameStateService = require(script.Parent.GameStateService)
+local MonsterAnimHelper = require(script.Parent.Parent.Util.MonsterAnimHelper)
 local NoiseService = require(script.Parent.NoiseService)
 local RagdollService = require(script.Parent.RagdollService)
 local ReviveService = require(script.Parent.ReviveService)
@@ -49,8 +49,7 @@ local _lastSeenTime = 0
 local _directMoveBlockedUntil = 0
 local _stunUntil = 0
 local _lastAttackTime = 0
-local _tracks: { [string]: AnimationTrack } = {}
-local _activeLocomotion: string? = nil
+local _animHandle: MonsterAnimHelper.AnimHandle? = nil
 
 local function broadcastCombat(payload: { [string]: any })
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
@@ -69,108 +68,53 @@ local function setState(nextState: MonsterState)
 	end
 end
 
-local function loadMonsterAnimations(hum: Humanoid)
-	table.clear(_tracks)
-	_activeLocomotion = nil
-
-	local animator = hum:FindFirstChildOfClass("Animator")
-	if animator == nil then
-		animator = Instance.new("Animator")
-		animator.Parent = hum
-	end
-
-	local animFolder = ReplicatedStorage:FindFirstChild("MonsterAnimations")
-	local fallbackSaves = ServerStorage:FindFirstChild("RBX_ANIMSAVES")
-	local scarySaves = if fallbackSaves ~= nil
-		then fallbackSaves:FindFirstChild("Scary guy 2")
-		else nil
-
-	local fallbackNames: { [string]: string } = {
-		Walk = "Scene_Walk Large",
-		Run = "Scene_Run Anime",
-		Attack = "Scene_Melee Hook",
-		Recover = "Scene_Melee Hook Recover",
-		Finisher = "Scene_Finisher",
-	}
-
-	local specs = {
-		{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
-		{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
-		{ Name = "Attack", Loop = false, Priority = Enum.AnimationPriority.Action2 },
-		{ Name = "Recover", Loop = false, Priority = Enum.AnimationPriority.Action2 },
-		{ Name = "Finisher", Loop = false, Priority = Enum.AnimationPriority.Action4 },
-	}
-
-	for _, spec in ipairs(specs) do
-		local animId = (GameConfig.MONSTER_ANIMATION_IDS :: { [string]: string })[spec.Name] or ""
-		if animId == "" then
-			local kfs: Instance? = if animFolder ~= nil
-				then animFolder:FindFirstChild(spec.Name)
-				else nil
-			if kfs == nil and scarySaves ~= nil then
-				kfs = scarySaves:FindFirstChild(fallbackNames[spec.Name])
-			end
-			if kfs ~= nil and kfs:IsA("KeyframeSequence") then
-				local ok, hashId = pcall(function()
-					return KeyframeSequenceProvider:RegisterKeyframeSequence(
-						kfs :: KeyframeSequence
-					)
-				end)
-				if ok and type(hashId) == "string" and hashId ~= "" then
-					animId = hashId
-				end
-			end
-		end
-
-		if animId ~= "" then
-			local anim = Instance.new("Animation")
-			anim.Name = "MonsterAnim_" .. spec.Name
-			anim.AnimationId = animId
-			local ok, track = pcall(function()
-				return (animator :: Animator):LoadAnimation(anim)
-			end)
-			if ok and track ~= nil then
-				track.Looped = spec.Loop
-				track.Priority = spec.Priority
-				_tracks[spec.Name] = track
-			end
-			anim:Destroy()
-		end
-	end
+local function loadMonsterAnimations(model: Model, hum: Humanoid)
+	local ids = GameConfig.MONSTER_ANIMATION_IDS :: { [string]: string }
+	_animHandle = MonsterAnimHelper.Create(model, hum, "MonsterAnimations", {
+		{
+			Name = "Walk",
+			Loop = true,
+			Priority = Enum.AnimationPriority.Movement,
+			PublishedId = ids.Walk,
+		},
+		{
+			Name = "Run",
+			Loop = true,
+			Priority = Enum.AnimationPriority.Movement,
+			PublishedId = ids.Run,
+		},
+		{
+			Name = "Attack",
+			Loop = false,
+			Priority = Enum.AnimationPriority.Action2,
+			PublishedId = ids.Attack,
+		},
+		{
+			Name = "Recover",
+			Loop = false,
+			Priority = Enum.AnimationPriority.Action2,
+			PublishedId = ids.Recover,
+		},
+		{
+			Name = "Finisher",
+			Loop = false,
+			Priority = Enum.AnimationPriority.Action4,
+			PublishedId = ids.Finisher,
+		},
+	})
 end
 
 local function setLocomotionTrack(trackName: string?, speed: number?)
-	if _activeLocomotion == trackName then
-		if trackName ~= nil and speed ~= nil and _tracks[trackName] ~= nil then
-			_tracks[trackName]:AdjustSpeed(speed)
-		end
-		return
-	end
-
-	if _activeLocomotion ~= nil and _tracks[_activeLocomotion] ~= nil then
-		_tracks[_activeLocomotion]:Stop(0.2)
-	end
-	_activeLocomotion = trackName
-
-	if trackName ~= nil and _tracks[trackName] ~= nil then
-		local track = _tracks[trackName]
-		track:Play(0.2)
-		if speed ~= nil then
-			track:AdjustSpeed(speed)
-		end
+	if _animHandle ~= nil then
+		_animHandle:SetLocomotion(trackName, speed)
 	end
 end
 
-local function playActionTrack(trackName: string, speed: number?): AnimationTrack?
-	local track = _tracks[trackName]
-	if track == nil then
-		return nil
+local function playActionTrack(trackName: string, speed: number?): boolean
+	if _animHandle == nil then
+		return false
 	end
-	track:Play(0.1)
-	if speed ~= nil then
-		track:AdjustSpeed(speed)
-	end
-	return track
+	return _animHandle:PlayAction(trackName, speed)
 end
 
 local function collectWaypoints(): { BasePart }
@@ -267,7 +211,7 @@ local function tryBreachClosedWarehouseGate()
 			if distXZ(gate.Position, mRoot.Position) <= GATE_BREACH_RANGE then
 				_breachingGate = true
 				local prevSpeed = hum.WalkSpeed
-				local prevTrack = _activeLocomotion
+				local prevTrack = if _animHandle ~= nil then _animHandle:GetLocomotion() else nil
 				local origColor = gate.Color
 				hum.WalkSpeed = 0
 				hum:MoveTo(mRoot.Position)
@@ -1065,7 +1009,7 @@ function MonsterService.Start()
 		if type(defaultHip) == "number" then
 			_monsterHumanoid.HipHeight = defaultHip
 		end
-		loadMonsterAnimations(_monsterHumanoid)
+		loadMonsterAnimations(clone, _monsterHumanoid)
 	end
 
 	_waypoints = collectWaypoints()
