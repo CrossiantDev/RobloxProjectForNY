@@ -33,7 +33,6 @@ local _roundTrove: any = nil
 local _initialized = false
 
 local _active = false
-local _doorUnlocked = false
 local _participants: { Player } = {}
 local _codeDigits: { number } = {}
 local _codeString = ""
@@ -42,11 +41,7 @@ local _foundCount = 0
 local _lockers: { LockerState } = {}
 local _playerLocker: { [Player]: LockerState } = {}
 local _hideEnteredAt: { [Player]: number } = {}
-local _keypadPart: BasePart? = nil
-local _doorLeaf: BasePart? = nil
-local _doorOrigCFrame: CFrame? = nil
-local _exitLamp: BasePart? = nil
-local _keypadPrompt: ProximityPrompt? = nil
+local _exitPrompt: ProximityPrompt? = nil
 
 local function getArena(): Instance?
 	local map = Workspace:FindFirstChild("Map")
@@ -87,7 +82,6 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 		FoundCount = _foundCount,
 		TotalClues = ARCH_CFG.CluesCount,
 		FoundSlots = slots,
-		DoorUnlocked = _doorUnlocked,
 		MonsterAlert = mState == "Investigate" or mState == "Hunt",
 		MonsterState = mState,
 	}
@@ -137,29 +131,15 @@ local function broadcastState(extra: { [string]: any }?)
 	end
 end
 
-local function setDoorVisuals(unlocked: boolean)
-	if _exitLamp ~= nil then
-		_exitLamp.Color = if unlocked
-			then Color3.fromRGB(65, 225, 110)
-			else Color3.fromRGB(220, 45, 40)
-		local light = _exitLamp:FindFirstChildOfClass("PointLight")
-		if light ~= nil then
-			light.Color = if unlocked
-				then Color3.fromRGB(90, 245, 130)
-				else Color3.fromRGB(255, 70, 55)
-		end
+local function refreshExitPromptText()
+	if _exitPrompt == nil then
+		return
 	end
-	if _doorLeaf ~= nil and _doorOrigCFrame ~= nil then
-		if unlocked then
-			_doorLeaf.CanCollide = false
-			_doorLeaf.CFrame = _doorOrigCFrame * CFrame.new(11.5, 0, 0)
-		else
-			_doorLeaf.CanCollide = true
-			_doorLeaf.CFrame = _doorOrigCFrame
-		end
-	end
-	if _keypadPrompt ~= nil then
-		_keypadPrompt.Enabled = not unlocked
+	if _foundCount >= ARCH_CFG.CluesCount then
+		_exitPrompt.ActionText = "Выйти с кодом (4/4)"
+	else
+		_exitPrompt.ActionText =
+			string.format("Выйти из Архива (%d/%d)", _foundCount, ARCH_CFG.CluesCount)
 	end
 end
 
@@ -248,13 +228,29 @@ local function updateRadioTowerStartPrompt()
 		return
 	end
 	local code = GameStateService.GetRadioTowerCode()
+	local unlocked = Workspace:GetAttribute("RadioTowerUnlocked") == true
 	local prompt = radioStart:FindFirstChildOfClass("ProximityPrompt")
-	if prompt ~= nil and code ~= nil then
-		prompt.ObjectText = string.format("Радиовышка (код: %s)", code)
+	if prompt ~= nil then
+		if unlocked then
+			prompt.ActionText = "Телепорт к Радиовышке"
+			prompt.ObjectText = "Радиовышка (Этап 4 — открыто)"
+		elseif code ~= nil then
+			prompt.ActionText = "Ввести код Радиовышки"
+			prompt.ObjectText =
+				string.format("Радиовышка (код из Архива: %s)", code)
+		else
+			prompt.ActionText = "Ввести код Радиовышки"
+			prompt.ObjectText = "Телепорт: Радиовышка (нужен код)"
+		end
 	end
 end
 
-local function finishRound(success: boolean, reason: string, skipTeleport: boolean?)
+local function finishRound(
+	success: boolean,
+	reason: string,
+	skipTeleport: boolean?,
+	returnToWing3: boolean?
+)
 	if not _active then
 		return
 	end
@@ -280,7 +276,6 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 		end
 	end
 
-	-- При победе возвращаем в Крыло 3 (у входа в Радиовышку), при поражении — в хаб
 	local wing3Return = Vector3.new(21, 9.5, -34)
 
 	for idx, player in ipairs(_participants) do
@@ -292,14 +287,14 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 
 			if success then
 				EconomyService.AddTokens(player, ARCH_CFG.RewardTokens)
-			else
+			elseif _foundCount > 0 then
 				EconomyService.AddTokens(player, lossTotal)
 			end
 
 			if skipTeleport ~= true then
 				local char = player.Character
 				if char ~= nil then
-					if success then
+					if success or returnToWing3 == true then
 						char:PivotTo(CFrame.new(wing3Return + Vector3.new((idx - 2) * 3, 0, 0)))
 					elseif #hubSpawns > 0 then
 						local sp = hubSpawns[((idx - 1) % #hubSpawns) + 1]
@@ -312,8 +307,6 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 		end
 	end
 
-	setDoorVisuals(false)
-
 	local finalMsg = if success
 		then string.format(
 			"%s Код Радиовышки: %s (+%d тал.)",
@@ -321,7 +314,8 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 			_codeString,
 			ARCH_CFG.RewardTokens
 		)
-		else string.format("%s (+%d тал.)", reason, lossTotal)
+		elseif _foundCount > 0 then string.format("%s (+%d тал.)", reason, lossTotal)
+		else reason
 
 	broadcastState({
 		Active = false,
@@ -336,11 +330,7 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 	table.clear(_playerLocker)
 	table.clear(_hideEnteredAt)
 	table.clear(_foundDigits)
-	_keypadPart = nil
-	_doorLeaf = nil
-	_doorOrigCFrame = nil
-	_exitLamp = nil
-	_keypadPrompt = nil
+	_exitPrompt = nil
 
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
@@ -414,6 +404,7 @@ local function spawnClueFolderProp(
 		collected = true
 		_foundDigits[slotIndex] = digitValue
 		_foundCount += 1
+		refreshExitPromptText()
 
 		ArchiveMonsterService.ReportSound(folderPart.Position, ARCH_CFG.ClueNoiseRange)
 		model:Destroy()
@@ -421,7 +412,7 @@ local function spawnClueFolderProp(
 		if _foundCount >= ARCH_CFG.CluesCount then
 			broadcastState({
 				Notice = string.format(
-					"%s нашёл цифру №%d (%d)! Все части кода собраны — бегом к замку двери!",
+					"%s нашёл последнюю цифру №%d (%d)! Код собран — возвращайтесь к двери выхода!",
 					player.DisplayName,
 					slotIndex,
 					digitValue
@@ -443,11 +434,70 @@ local function spawnClueFolderProp(
 end
 
 local function handleClientAction(player: Player, payload: unknown)
-	if not _active or not isParticipant(player) or typeof(payload) ~= "table" then
+	if typeof(payload) ~= "table" then
 		return
 	end
 	local data = payload :: { [string]: any }
 	local kind = data.Kind
+
+	-- Ввод 4-значного кода на телепорте к 4-й миниигре (Радиовышка) в Крыле 3
+	if kind == "SubmitRadioCode" then
+		if ReviveService.IsDowned(player) then
+			return
+		end
+		local inter = Workspace:FindFirstChild("Interactables")
+		local radioStart = if inter ~= nil then inter:FindFirstChild("Start_RadioTower") else nil
+		local char = player.Character
+		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+		if
+			radioStart == nil
+			or not radioStart:IsA("BasePart")
+			or root == nil
+			or not root:IsA("BasePart")
+		then
+			return
+		end
+		if (root.Position - radioStart.Position).Magnitude > 16 then
+			sendPlayerState(
+				player,
+				{ Notice = "Подойди ближе к пульту Радиовышки!" }
+			)
+			return
+		end
+		local expected = GameStateService.GetRadioTowerCode()
+		if expected == nil or expected == "" then
+			sendPlayerState(player, {
+				KeypadError = "Сначала найди 4-значный код в Архиве!",
+			})
+			return
+		end
+		local submitted = if typeof(data.Code) == "string" then data.Code else ""
+		if submitted == expected then
+			Workspace:SetAttribute("RadioTowerUnlocked", true)
+			updateRadioTowerStartPrompt()
+			local evt = RemoteNames.GetEvent(RemoteNames.Events.ArchiveStateChanged)
+			if evt ~= nil then
+				evt:FireAllClients({
+					Active = _active,
+					CloseKeypad = true,
+					Notice = string.format(
+						"%s ввёл код %s! Телепорт к Радиовышке (Этап 4) разблокирован!",
+						player.DisplayName,
+						expected
+					),
+				})
+			end
+		else
+			sendPlayerState(player, {
+				KeypadError = "Неверный код! Сверься с цифрами из Архива.",
+			})
+		end
+		return
+	end
+
+	if not _active or not isParticipant(player) then
+		return
+	end
 
 	if kind == "ToggleCrouch" then
 		if ReviveService.IsDowned(player) or _playerLocker[player] ~= nil then
@@ -459,47 +509,6 @@ local function handleClientAction(player: Player, payload: unknown)
 	elseif kind == "ExitLocker" then
 		if _playerLocker[player] ~= nil then
 			exitLocker(player, false, nil)
-		end
-	elseif kind == "SubmitCode" then
-		if _doorUnlocked or ReviveService.IsDowned(player) or _playerLocker[player] ~= nil then
-			return
-		end
-		local kp = _keypadPart
-		local char = player.Character
-		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-		if kp == nil or root == nil or not root:IsA("BasePart") then
-			return
-		end
-		if (root.Position - kp.Position).Magnitude > 16 then
-			sendPlayerState(
-				player,
-				{ Notice = "Подойди ближе к замку двери!" }
-			)
-			return
-		end
-		local submitted = if typeof(data.Code) == "string" then data.Code else ""
-		if submitted == _codeString then
-			_doorUnlocked = true
-			setDoorVisuals(true)
-			broadcastState({
-				CloseKeypad = true,
-				Notice = string.format(
-					"%s открыл дверь Архива! Код Радиовышки: %s",
-					player.DisplayName,
-					_codeString
-				),
-			})
-			task.delay(1.6, function()
-				if _active and _doorUnlocked then
-					finishRound(true, "Выбрались из Архива!")
-				end
-			end)
-		else
-			ArchiveMonsterService.ReportSound(kp.Position, ARCH_CFG.WrongCodeNoiseRange, true)
-			sendPlayerState(player, {
-				KeypadError = "Неверный код! Сигнализация привлекла монстра!",
-				Notice = "ТРЕВОГА! Неверный код — монстр бежит к двери!",
-			})
 		end
 	end
 end
@@ -594,7 +603,6 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 
 	_active = true
 	Workspace:SetAttribute("ArchiveMinigameActive", true)
-	_doorUnlocked = false
 	_participants = playersList
 	table.clear(_codeDigits)
 	table.clear(_foundDigits)
@@ -603,7 +611,7 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 	table.clear(_hideEnteredAt)
 	_foundCount = 0
 
-	-- Генерируем 4-значный код для двери Архива и 4-й игры (Радиовышка)
+	-- Генерируем 4-значный код для телепорта к 4-й игре (Радиовышка)
 	local parts: { string } = {}
 	for i = 1, ARCH_CFG.CluesCount do
 		local d = math.random(0, 9)
@@ -612,15 +620,43 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 	end
 	_codeString = table.concat(parts, "")
 
-	-- Перемешиваем точки и раскладываем 4 архивные папки
-	local shuffled = table.clone(clueSpots)
-	for i = #shuffled, 2, -1 do
-		local j = math.random(1, i)
-		shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
+	-- Раскладываем 4 архивные папки (часть на 1-м этаже, минимум 1 на 2-м ярусе)
+	local floor1Spots: { BasePart } = {}
+	local floor2Spots: { BasePart } = {}
+	for _, sp in ipairs(clueSpots) do
+		if sp.Position.Y >= 20 then
+			table.insert(floor2Spots, sp)
+		else
+			table.insert(floor1Spots, sp)
+		end
 	end
+	local function shuffleList(list: { BasePart })
+		for i = #list, 2, -1 do
+			local j = math.random(1, i)
+			list[i], list[j] = list[j], list[i]
+		end
+	end
+	shuffleList(floor1Spots)
+	shuffleList(floor2Spots)
+
+	local chosenSpots: { BasePart } = {}
+	if #floor2Spots >= 2 and #floor1Spots >= 2 then
+		table.insert(chosenSpots, floor1Spots[1])
+		table.insert(chosenSpots, floor1Spots[2])
+		table.insert(chosenSpots, floor2Spots[1])
+		table.insert(chosenSpots, if math.random() < 0.5 then floor2Spots[2] else floor1Spots[3])
+	else
+		local allShuffled = table.clone(clueSpots)
+		shuffleList(allShuffled)
+		for i = 1, ARCH_CFG.CluesCount do
+			table.insert(chosenSpots, allShuffled[i])
+		end
+	end
+	shuffleList(chosenSpots)
+
 	local propsFolder = ensureActivePropsFolder()
 	for i = 1, ARCH_CFG.CluesCount do
-		spawnClueFolderProp(shuffled[i], i, _codeDigits[i], propsFolder)
+		spawnClueFolderProp(chosenSpots[i], i, _codeDigits[i], propsFolder)
 	end
 
 	-- Подключаем шкафы для пряток
@@ -672,49 +708,61 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 		end
 	end
 
-	-- Подключаем выходную дверь и кодовый замок
+	-- Свободная дверь выхода (без замка — команда может уйти в любой момент)
 	local exitDoor = interFolder:FindFirstChild("ExitDoor")
+	local exitAnchor: BasePart? = nil
 	if exitDoor ~= nil then
 		local leaf = exitDoor:FindFirstChild("DoorLeaf")
 		if leaf ~= nil and leaf:IsA("BasePart") then
-			_doorLeaf = leaf
-			_doorOrigCFrame = leaf.CFrame
-		end
-		local lamp = exitDoor:FindFirstChild("ExitLamp")
-		if lamp ~= nil and lamp:IsA("BasePart") then
-			_exitLamp = lamp
+			exitAnchor = leaf
+		elseif exitDoor:IsA("BasePart") then
+			exitAnchor = exitDoor
 		end
 	end
+	if exitAnchor ~= nil then
+		local ePrompt = Instance.new("ProximityPrompt")
+		ePrompt.Name = "ArchiveExitDoorPrompt"
+		ePrompt.ActionText = "Выйти из Архива (0/4)"
+		ePrompt.ObjectText = "Выход из Архива"
+		ePrompt.HoldDuration = 0.4
+		ePrompt.MaxActivationDistance = 12
+		ePrompt.ClickablePrompt = true
+		ePrompt.RequiresLineOfSight = false
+		ePrompt.Parent = exitAnchor
+		_roundTrove:Add(ePrompt)
+		_exitPrompt = ePrompt
+		refreshExitPromptText()
 
-	local keypad = interFolder:FindFirstChild("ExitKeypad")
-	if keypad ~= nil and keypad:IsA("BasePart") then
-		_keypadPart = keypad
-		local kpPrompt = Instance.new("ProximityPrompt")
-		kpPrompt.Name = "ArchiveKeypadPrompt"
-		kpPrompt.ActionText = "Ввести код выхода"
-		kpPrompt.ObjectText = "Замок Архива"
-		kpPrompt.HoldDuration = 0
-		kpPrompt.MaxActivationDistance = 10
-		kpPrompt.ClickablePrompt = true
-		kpPrompt.RequiresLineOfSight = false
-		kpPrompt.Parent = keypad
-		_roundTrove:Add(kpPrompt)
-		_keypadPrompt = kpPrompt
-
-		_roundTrove:Connect(kpPrompt.Triggered, function(player: Player)
+		_roundTrove:Connect(ePrompt.Triggered, function(player: Player)
 			if
 				not _active
-				or _doorUnlocked
 				or not isParticipant(player)
 				or ReviveService.IsDowned(player)
 				or _playerLocker[player] ~= nil
 			then
 				return
 			end
-			sendPlayerState(player, { OpenKeypad = true })
+			if _foundCount >= ARCH_CFG.CluesCount then
+				finishRound(
+					true,
+					"Команда вышла из Архива с полным кодом!",
+					false,
+					true
+				)
+			else
+				finishRound(
+					false,
+					string.format(
+						"Команда ушла из Архива раньше (собрано %d/%d цифр)",
+						_foundCount,
+						ARCH_CFG.CluesCount
+					),
+					false,
+					true
+				)
+			end
 		end)
 	end
-	setDoorVisuals(false)
 
 	-- Переносим игроков ко входу в Архив
 	for idx, player in ipairs(playersList) do
@@ -733,7 +781,7 @@ function ArchiveMinigameService.StartRound(initiator: Player?): (boolean, string
 	end)
 
 	broadcastState({
-		Notice = "Архив закрыт! Соберите 4 части кода и откройте дверь. Приседайте — монстр слеп, но отлично слышит!",
+		Notice = "Найдите 4 части кода Радиовышки (на 1-м и 2-м этажах) и выходите через дверь! Уйти можно в любой момент.",
 	})
 
 	-- Основной тик: таймер пряток в шкафах и синхронизация состояния тревоги монстра
@@ -808,6 +856,41 @@ function ArchiveMinigameService.Start()
 							})
 						end
 					end
+				end
+			end)
+		end
+	end
+
+	-- Кодовый пульт телепорта к 4-й миниигре (Радиовышка) в Крыле 3
+	local radioStart = if inter ~= nil then inter:FindFirstChild("Start_RadioTower") else nil
+	if radioStart ~= nil then
+		local rPrompt = radioStart:FindFirstChildOfClass("ProximityPrompt")
+		if rPrompt == nil then
+			local p = Instance.new("ProximityPrompt")
+			p.ActionText = "Ввести код Радиовышки"
+			p.ObjectText = "Телепорт: Радиовышка (нужен код)"
+			p.HoldDuration = 0
+			p.MaxActivationDistance = 10
+			p.ClickablePrompt = true
+			p.Parent = radioStart
+			rPrompt = p
+		end
+		updateRadioTowerStartPrompt()
+		if rPrompt ~= nil then
+			_serviceTrove:Connect(rPrompt.Triggered, function(player: Player)
+				if ReviveService.IsDowned(player) then
+					return
+				end
+				if Workspace:GetAttribute("RadioTowerUnlocked") == true then
+					sendPlayerState(player, {
+						Notice = "Телепорт к Радиовышке открыт! 4-я миниигра будет подключена следующей.",
+					})
+				else
+					local code = GameStateService.GetRadioTowerCode()
+					sendPlayerState(player, {
+						OpenRadioKeypad = true,
+						RadioHintCode = code,
+					})
 				end
 			end)
 		end

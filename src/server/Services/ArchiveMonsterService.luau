@@ -559,6 +559,49 @@ local function isSpaceClearAt(pos: Vector3, ignoreFloor: BasePart?): boolean
 	return #hits == 0
 end
 
+local function prepareRigFromTemplate(template: Model): (Model, Humanoid, BasePart)
+	local clone = template:Clone()
+	local hum = clone:FindFirstChildOfClass("Humanoid")
+	local hrp = clone:FindFirstChild("HumanoidRootPart")
+	if hrp ~= nil and hrp:IsA("BasePart") and hum ~= nil then
+		clone.PrimaryPart = hrp
+		return clone, hum, hrp
+	end
+
+	-- Поддержка сырой модели из Tripo AI: оборачиваем в HumanoidRootPart + Humanoid
+	local _, bboxSize = clone:GetBoundingBox()
+	local rootPart = Instance.new("Part")
+	rootPart.Name = "HumanoidRootPart"
+	rootPart.Size = Vector3.new(2.4, 5.6, 2.4)
+	rootPart.Transparency = 1
+	rootPart.CanCollide = true
+	rootPart.Anchored = false
+	rootPart.CFrame = clone:GetPivot()
+	rootPart.Parent = clone
+	clone.PrimaryPart = rootPart
+
+	for _, desc in ipairs(clone:GetDescendants()) do
+		if desc:IsA("BasePart") and desc ~= rootPart then
+			desc.Anchored = false
+			desc.CanCollide = false
+			desc.Massless = true
+			local wc = Instance.new("WeldConstraint")
+			wc.Part0 = rootPart
+			wc.Part1 = desc
+			wc.Parent = desc
+		end
+	end
+
+	local newHum = hum or Instance.new("Humanoid")
+	newHum.RigType = Enum.HumanoidRigType.R6
+	newHum.HipHeight = math.max(1.8, bboxSize.Y * 0.25)
+	newHum.MaxHealth = 1000
+	newHum.Health = 1000
+	newHum.Parent = clone
+
+	return clone, newHum, rootPart
+end
+
 local function findFreeNearbyFloorPos(
 	centerPos: Vector3,
 	minRadius: number,
@@ -713,7 +756,7 @@ local function moveAlongPath(
 		local lastMoveTime = os.clock()
 		local reachRadius = if wpIdx < totalPoints then 3.2 else 2.6
 
-		while distXZ(mRoot.Position, pt) > reachRadius do
+		while distXZ(mRoot.Position, pt) > reachRadius or math.abs(mRoot.Position.Y - pt.Y) > 8.5 do
 			if
 				not _active
 				or _state ~= expectedState
@@ -825,13 +868,13 @@ function ArchiveMonsterService.ResetToFarWaypoint()
 	setState("Patrol")
 	_heardPos = nil
 
-	-- Ставим слепого монстра в северной части Архива, подальше от входа на юге (Z=48)
-	local northRef = Vector3.new(520, 7, -48)
+	-- Ставим слепого монстра в северной части большого Архива, подальше от входа на юге (Z=84)
+	local northRef = Vector3.new(620, 7, -80)
 	local sorted = table.clone(_waypoints)
 	table.sort(sorted, function(a: BasePart, b: BasePart): boolean
 		return distXZ(a.Position, northRef) < distXZ(b.Position, northRef)
 	end)
-	local pool = math.max(1, math.min(6, #sorted))
+	local pool = math.max(1, math.min(8, #sorted))
 	local chosen = sorted[math.random(1, pool)]
 	mModel:PivotTo(CFrame.new(chosen.Position + Vector3.new(0, 4.3, 0)))
 end
@@ -863,14 +906,7 @@ function ArchiveMonsterService.Activate(
 		return false
 	end
 
-	local clone = template:Clone()
-	local hum = clone:FindFirstChildOfClass("Humanoid")
-	local root = clone:FindFirstChild("HumanoidRootPart")
-	if hum == nil or root == nil or not root:IsA("BasePart") then
-		clone:Destroy()
-		return false
-	end
-	clone.PrimaryPart = root
+	local clone, hum, root = prepareRigFromTemplate(template)
 	clone.Name = "ArchiveMonsterActive"
 	clone.Parent = Workspace
 

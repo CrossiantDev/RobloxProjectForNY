@@ -45,6 +45,7 @@ local _keypadHint: TextLabel? = nil
 local _keypadError: TextLabel? = nil
 local _enteredCode = ""
 local _foundSlots: { number } = { -1, -1, -1, -1 }
+local _radioHintCode: string? = nil
 
 local function addCorner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
@@ -108,12 +109,11 @@ local function refreshKeypadDisplay()
 		_keypadDisplay.Text = table.concat(chars, "  ")
 	end
 	if _keypadHint ~= nil then
-		local hints: { string } = {}
-		for i = 1, 4 do
-			local v = _foundSlots[i] or -1
-			table.insert(hints, if v >= 0 then tostring(v) else "?")
+		if _radioHintCode ~= nil and _radioHintCode ~= "" then
+			_keypadHint.Text = "Код из Архива: " .. _radioHintCode
+		else
+			_keypadHint.Text = "Собери 4 цифры в Архиве"
 		end
-		_keypadHint.Text = "Найдено: " .. table.concat(hints, " ")
 	end
 end
 
@@ -284,7 +284,7 @@ local function buildGui(playerGui: PlayerGui)
 		end
 	end)
 
-	-- Модальное окно кодового замка двери Архива
+	-- Модальное окно кодового телепорта к 4-й игре (Радиовышка)
 	local modal = Instance.new("Frame")
 	modal.Name = "KeypadModal"
 	modal.Visible = false
@@ -309,7 +309,7 @@ local function buildGui(playerGui: PlayerGui)
 	kpTitle.TextScaled = true
 	kpTitle.TextColor3 = PALETTE.CreamText
 	kpTitle.TextXAlignment = Enum.TextXAlignment.Left
-	kpTitle.Text = "ЗАМОК АРХИВА"
+	kpTitle.Text = "КОД РАДИОВЫШКИ"
 	kpTitle.Parent = modal
 	addTextConstraint(kpTitle, 11, 18)
 
@@ -412,7 +412,7 @@ local function buildGui(playerGui: PlayerGui)
 				refreshKeypadDisplay()
 			elseif keyLabel == "ОК" then
 				if #_enteredCode == 4 then
-					sendAction({ Kind = "SubmitCode", Code = _enteredCode })
+					sendAction({ Kind = "SubmitRadioCode", Code = _enteredCode })
 				elseif _keypadError ~= nil then
 					_keypadError.Text = "Введите все 4 цифры!"
 				end
@@ -460,9 +460,15 @@ local function applyState(data: { [string]: any })
 		showNotice(data.Notice, alert)
 	end
 
-	if data.CloseKeypad == true or not active then
+	if typeof(data.RadioHintCode) == "string" then
+		_radioHintCode = data.RadioHintCode
+	elseif typeof(data.RadioTowerCode) == "string" then
+		_radioHintCode = data.RadioTowerCode
+	end
+
+	if data.CloseKeypad == true then
 		setKeypadOpen(false)
-	elseif data.OpenKeypad == true then
+	elseif data.OpenRadioKeypad == true then
 		setKeypadOpen(true)
 	end
 
