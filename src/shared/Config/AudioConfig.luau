@@ -19,7 +19,7 @@ local AudioConfig = {}
 
 AudioConfig.DEFAULT_MUSIC_VOLUME = 0.42
 AudioConfig.DEFAULT_SFX_VOLUME = 0.85
-AudioConfig.MUSIC_FADE_SECONDS = 1.4
+AudioConfig.MUSIC_FADE_SECONDS = 0.35
 
 AudioConfig.Music = {
 	Lobby = {

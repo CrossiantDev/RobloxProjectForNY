@@ -26,6 +26,8 @@ local _musicGroup: SoundGroup? = nil
 local _sfxGroup: SoundGroup? = nil
 local _musicSounds: { [string]: Sound } = {}
 local _sfxTemplates: { [string]: Sound } = {}
+local _activeTweens: { [string]: Tween } = {}
+local _fadeGen = 0
 local _currentTrackId: string? = nil
 local _chaseOverrideUntil = 0
 local _zoneTrackId = "Lobby"
@@ -104,10 +106,13 @@ local function ensureAudioHierarchy()
 end
 
 local function crossfadeTo(trackId: string)
-	if _currentTrackId == trackId then
+	local activeSound = _musicSounds[trackId]
+	if _currentTrackId == trackId and activeSound ~= nil and activeSound.IsPlaying then
 		return
 	end
 	_currentTrackId = trackId
+	_fadeGen += 1
+	local gen = _fadeGen
 
 	local fadeInfo = TweenInfo.new(
 		AudioConfig.MUSIC_FADE_SECONDS,
@@ -116,6 +121,12 @@ local function crossfadeTo(trackId: string)
 	)
 
 	for id, sound in pairs(_musicSounds) do
+		local prevTween = _activeTweens[id]
+		if prevTween ~= nil then
+			prevTween:Cancel()
+			_activeTweens[id] = nil
+		end
+
 		local spec = AudioConfig.Music[id]
 		if id == trackId then
 			if not sound.IsPlaying then
@@ -123,13 +134,16 @@ local function crossfadeTo(trackId: string)
 				sound:Play()
 			end
 			local targetVol = if spec ~= nil then spec.Volume else 0.4
-			TweenService:Create(sound, fadeInfo, { Volume = targetVol }):Play()
+			local tween = TweenService:Create(sound, fadeInfo, { Volume = targetVol })
+			_activeTweens[id] = tween
+			tween:Play()
 		else
 			if sound.IsPlaying then
 				local tween = TweenService:Create(sound, fadeInfo, { Volume = 0 })
+				_activeTweens[id] = tween
 				tween:Play()
-				task.delay(AudioConfig.MUSIC_FADE_SECONDS + 0.1, function()
-					if _currentTrackId ~= id and sound.Volume <= 0.01 then
+				task.delay(AudioConfig.MUSIC_FADE_SECONDS + 0.05, function()
+					if _fadeGen == gen and _currentTrackId ~= id then
 						sound:Stop()
 					end
 				end)
@@ -233,6 +247,25 @@ end
 function AudioController.Start()
 	local localPlayer = Players.LocalPlayer
 	AudioController.SetZoneMusic(localPlayer:GetAttribute("CurrentZone") :: string?)
+
+	local function bindCharacter(character: Model)
+		_chaseOverrideUntil = 0
+		local zoneVal = localPlayer:GetAttribute("CurrentZone")
+		AudioController.SetZoneMusic(if typeof(zoneVal) == "string" then zoneVal else nil)
+
+		local hum = character:FindFirstChildOfClass("Humanoid")
+		if hum ~= nil then
+			_trove:Connect(hum.Died, function()
+				_chaseOverrideUntil = 0
+				updateDesiredMusic()
+			end)
+		end
+	end
+
+	_trove:Connect(localPlayer.CharacterAdded, bindCharacter)
+	if localPlayer.Character ~= nil then
+		bindCharacter(localPlayer.Character)
+	end
 
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("CurrentZone"), function()
 		local zoneVal = localPlayer:GetAttribute("CurrentZone")

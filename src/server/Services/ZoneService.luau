@@ -189,7 +189,7 @@ function ZoneService.Start()
 	-- Резервная синхронизация зон после телепортов (лифт, респавн, PivotTo)
 	_trove:Add(task.spawn(function()
 		while true do
-			task.wait(0.5)
+			task.wait(0.2)
 			for _, player in ipairs(Players:GetPlayers()) do
 				syncPlayerZoneByPosition(player)
 			end
