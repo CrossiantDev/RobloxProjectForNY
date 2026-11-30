@@ -15,6 +15,7 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Lucide = require(ReplicatedStorage.Packages.Lucide)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local AudioController = require(script.Parent.AudioController)
 local LightingController = require(script.Parent.LightingController)
 
 local ShopController = {}
@@ -336,6 +337,7 @@ function ShopController.Start()
 				if data.Message ~= nil then
 					setFeedback(data.Message, data.Success == true)
 				end
+				AudioController.PlaySfx(if data.Success == true then "ShopBuy" else "ShopError")
 			end
 		end)
 	end

@@ -1,6 +1,7 @@
 --!strict
 
 local ArchiveMinigameController = require(script.Controllers.ArchiveMinigameController)
+local AudioController = require(script.Controllers.AudioController)
 local BootController = require(script.Controllers.BootController)
 local CabinMinigameController = require(script.Controllers.CabinMinigameController)
 local CombatFeedbackController = require(script.Controllers.CombatFeedbackController)
@@ -14,6 +15,7 @@ local ShopController = require(script.Controllers.ShopController)
 local WarehouseMinigameController = require(script.Controllers.WarehouseMinigameController)
 
 local controllers = {
+	AudioController,
 	BootController,
 	LightingController,
 	InputController,

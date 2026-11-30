@@ -9,6 +9,8 @@ local Workspace = game:GetService("Workspace")
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local AudioController = require(script.Parent.AudioController)
+
 local CombatFeedbackController = {}
 
 local _trove = Trove.new()
@@ -212,6 +214,8 @@ function CombatFeedbackController.Start()
 			end
 			triggerFlash(Color3.fromRGB(190, 28, 28), 0.42, 0.55)
 			shakeCamera(0.4, 0.7)
+			AudioController.PlaySfx("MonsterHit")
+			AudioController.TriggerChaseMusic(8)
 		elseif kind == "RagdollEnd" then
 			recoverLocalFromRagdoll(true)
 		elseif kind == "FinisherStart" then
@@ -222,6 +226,8 @@ function CombatFeedbackController.Start()
 			if typeof(mRoot) == "Instance" and mRoot:IsA("BasePart") then
 				playFinisherCamera(mRoot, impactDelay)
 			end
+			AudioController.PlaySfx("JumpscareScream")
+			AudioController.TriggerChaseMusic(10)
 		elseif kind == "FinisherImpact" then
 			if payload.Instakill ~= true then
 				local vel = payload.KnockbackVelocity
@@ -237,6 +243,7 @@ function CombatFeedbackController.Start()
 				1.2
 			)
 			shakeCamera(0.65, 1.2)
+			AudioController.PlaySfx("MonsterImpact")
 		end
 	end)
 end

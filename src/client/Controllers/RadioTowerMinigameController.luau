@@ -11,6 +11,8 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local AudioController = require(script.Parent.AudioController)
+
 local RadioTowerMinigameController = {}
 
 local PALETTE = {
@@ -495,7 +497,14 @@ local function applyState(data: { [string]: any })
 		local hits = if typeof(data.HitTargets) == "table" then data.HitTargets else {}
 		if typeof(origin) == "Vector3" and typeof(center) == "Vector3" then
 			playEmpBlastVfx(origin, center, radius, hits)
+			AudioController.PlaySfx("EmpBlast", { Position = origin })
 		end
+	end
+
+	if data.Result == "Victory" then
+		AudioController.PlaySfx("Victory")
+	elseif data.Result == "Defeat" then
+		AudioController.PlaySfx("Defeat")
 	end
 
 	local active = data.Active == true

@@ -7,6 +7,8 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local AudioController = require(script.Parent.AudioController)
+
 local CabinMinigameController = {}
 
 local PALETTE = {
@@ -250,6 +252,12 @@ local function applyState(data: { [string]: any })
 			or string.find(data.Notice, "ПОГАСЛА") ~= nil
 			or string.find(data.Notice, "обморожение") ~= nil
 		showNotice(data.Notice, alert)
+	end
+
+	if data.Result == "Victory" then
+		AudioController.PlaySfx("Victory")
+	elseif data.Result == "Defeat" then
+		AudioController.PlaySfx("Defeat")
 	end
 
 	if not isActive then

@@ -14,6 +14,7 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Lucide = require(ReplicatedStorage.Packages.Lucide)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local AudioController = require(script.Parent.AudioController)
 local LightingController = require(script.Parent.LightingController)
 
 local ItemController = {}
@@ -711,6 +712,9 @@ function ItemController.Start()
 			if typeof(dist) == "number" then
 				_lastMonsterDist = dist
 				refreshRadarCard()
+				if (_inventory["DetectorRadio"] or 0) > 0 and dist > 0 and dist < 130 then
+					AudioController.PlayRadarPulse(dist)
+				end
 			end
 		end)
 	end
@@ -724,8 +728,12 @@ function ItemController.Start()
 			local data = payload :: { [string]: any }
 			if data.Kind == "FirecrackerBlast" and typeof(data.Position) == "Vector3" then
 				playFirecrackerBlastVfx(data.Position, data.Stunned == true)
+				AudioController.PlaySfx("FirecrackerBlast", { Position = data.Position })
 			elseif data.Kind == "HotThermos" and typeof(data.UserId) == "number" then
 				playThermosVfx(data.UserId)
+				if data.UserId == localPlayer.UserId then
+					AudioController.PlaySfx("ThermosDrink")
+				end
 			end
 		end)
 	end

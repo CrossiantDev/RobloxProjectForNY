@@ -11,6 +11,8 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local AudioController = require(script.Parent.AudioController)
+
 local LightingController = {}
 
 LightingController.FlashlightChanged = Signal.new()
@@ -200,6 +202,7 @@ function LightingController.SetFlashlightEnabled(enabled: boolean)
 	end
 	notifyServerFlashlight(_isOn)
 	LightingController.FlashlightChanged:Fire(_isOn)
+	AudioController.PlaySfx("FlashlightClick")
 end
 
 function LightingController.ToggleFlashlight()
