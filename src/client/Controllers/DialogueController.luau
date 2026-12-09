@@ -24,6 +24,8 @@ local COLORS = {
 	White = Color3.fromRGB(255, 255, 255),
 	FrameBorder = Color3.fromRGB(220, 226, 240),
 	KioskName = Color3.fromRGB(114, 255, 190),
+	KioskCreepyName = Color3.fromRGB(255, 92, 92),
+	KioskHappyName = Color3.fromRGB(255, 238, 68),
 	PlayerName = Color3.fromRGB(255, 238, 68),
 	ChoiceHover = Color3.fromRGB(255, 238, 68),
 	Muted = Color3.fromRGB(165, 175, 190),
@@ -32,6 +34,8 @@ local COLORS = {
 
 local MAX_DIALOGUE_DISTANCE = GameConfig.PROMPT_MAX_DISTANCE + 9
 local TYPEWRITER_CPS = 44
+local BASE_PORTRAIT_POS = UDim2.fromScale(0.115, 0.5)
+local BASE_PORTRAIT_SIZE = UDim2.fromScale(0.21, 0.88)
 
 local _trove = Trove.new()
 local _initialized = false
@@ -61,6 +65,10 @@ local _pendingNextNodeId: string? = nil
 local _pendingAutoCloseSeq = 0
 local _isQuickQuip = false
 local _isPlayerEcho = false
+
+local _currentPortraitMood: GameTypes.DialoguePortrait = "Kiosk"
+local _portraitAnimSeq = 0
+local _moodTransitionActive = false
 
 local _localAvatarUrl = ""
 
@@ -105,12 +113,33 @@ local function clearChoices()
 	_choicesBar.Visible = false
 end
 
+local function applyKioskSheetCell(mood: string, row: number)
+	if _portraitImage == nil then
+		return
+	end
+	local sheet = DialogueConfig.Visuals.KioskSpriteSheet
+	local col = sheet.MoodColumns[mood]
+	if col == nil then
+		col = 0
+	end
+	_portraitImage.Image = sheet.Image
+	_portraitImage.ImageRectSize = sheet.CellSize
+	_portraitImage.ImageRectOffset = Vector2.new(col * sheet.CellSize.X, row * sheet.CellSize.Y)
+	_portraitImage.ResampleMode = Enum.ResamplerMode.Pixelated
+	_portraitImage.BackgroundTransparency = 1
+	if _portraitCorner ~= nil then
+		_portraitCorner.CornerRadius = UDim.new(0, 0)
+	end
+end
+
 local function closeDialogue()
 	_typewriterSeq += 1
+	_portraitAnimSeq += 1
 	_pendingAutoCloseSeq += 1
 	_isTyping = false
 	_isQuickQuip = false
 	_isPlayerEcho = false
+	_moodTransitionActive = false
 	_activeTree = nil
 	_currentNode = nil
 	_activeAnchor = nil
@@ -123,33 +152,153 @@ local function closeDialogue()
 	end
 end
 
-local function setPortrait(mode: GameTypes.DialoguePortrait?)
+-- Анимация портрета: смена настроения (CRT-глитч + упругий поп), разговор (рот в такт) и живой idle!
+local function startPortraitAnimation(nextMood: GameTypes.DialoguePortrait, didMoodChange: boolean)
 	if _portraitImage == nil then
 		return
 	end
-	if mode == "Player" then
+
+	_portraitAnimSeq += 1
+	local seq = _portraitAnimSeq
+	_currentPortraitMood = nextMood
+	_moodTransitionActive = false
+
+	_portraitImage.Position = BASE_PORTRAIT_POS
+	_portraitImage.Size = BASE_PORTRAIT_SIZE
+	_portraitImage.Rotation = 0
+
+	if nextMood == "Player" then
 		_portraitImage.Image = _localAvatarUrl
+		_portraitImage.ImageRectSize = Vector2.zero
+		_portraitImage.ImageRectOffset = Vector2.zero
 		_portraitImage.ResampleMode = Enum.ResamplerMode.Default
 		_portraitImage.BackgroundTransparency = 0
 		_portraitImage.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
 		if _portraitCorner ~= nil then
 			_portraitCorner.CornerRadius = UDim.new(0.5, 0)
 		end
-	elseif mode == "KioskHappy" then
-		_portraitImage.Image = DialogueConfig.Visuals.KioskPortraitHappy
-		_portraitImage.ResampleMode = Enum.ResamplerMode.Pixelated
-		_portraitImage.BackgroundTransparency = 1
-		if _portraitCorner ~= nil then
-			_portraitCorner.CornerRadius = UDim.new(0, 0)
-		end
-	else
-		_portraitImage.Image = DialogueConfig.Visuals.KioskPortraitNeutral
-		_portraitImage.ResampleMode = Enum.ResamplerMode.Pixelated
-		_portraitImage.BackgroundTransparency = 1
-		if _portraitCorner ~= nil then
-			_portraitCorner.CornerRadius = UDim.new(0, 0)
-		end
+		-- Лёгкий поп-эффект появления аватарки игрока
+		_portraitImage.Size = UDim2.fromScale(0.18, 0.78)
+		TweenService:Create(
+			_portraitImage,
+			TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{ Size = BASE_PORTRAIT_SIZE }
+		):Play()
+		return
 	end
+
+	task.spawn(function()
+		-- 1. Короткий CRT-глитч переход при смене настроения Дежурного
+		if didMoodChange then
+			_moodTransitionActive = true
+			if nextMood == "KioskCreepy" or nextMood == "KioskGlitch" then
+				AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.24 })
+			end
+
+			applyKioskSheetCell("KioskGlitch", 0)
+			if _portraitImage ~= nil then
+				_portraitImage.Rotation = if math.random() > 0.5 then 5 else -5
+				_portraitImage.Size = UDim2.fromScale(0.23, 0.94)
+			end
+			task.wait(0.07)
+			if _portraitAnimSeq ~= seq then
+				return
+			end
+
+			applyKioskSheetCell("KioskGlitch", 1)
+			if _portraitImage ~= nil then
+				_portraitImage.Rotation = -_portraitImage.Rotation * 0.7
+			end
+			task.wait(0.07)
+			if _portraitAnimSeq ~= seq then
+				return
+			end
+
+			_moodTransitionActive = false
+			applyKioskSheetCell(nextMood, 0)
+			if _portraitImage ~= nil then
+				TweenService:Create(
+					_portraitImage,
+					TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+					{ Rotation = 0, Size = BASE_PORTRAIT_SIZE }
+				):Play()
+			end
+		else
+			applyKioskSheetCell(nextMood, 0)
+		end
+
+		-- 2. Основной цикл Talk + Idle пока открыто окно
+		local talkOpen = false
+		local idlePhase = 0
+		local nextIdleSwitchAt = os.clock() + 1.4
+
+		while _portraitAnimSeq == seq do
+			if _boxWrapper == nil or not _boxWrapper.Visible or _portraitImage == nil then
+				return
+			end
+
+			local now = os.clock()
+			if _isTyping then
+				-- Анимация речи: рот щёлкает + лёгкий подскок ЭЛТ-экрана
+				talkOpen = not talkOpen
+				applyKioskSheetCell(nextMood, if talkOpen then 2 else 0)
+				local shakeX = if nextMood == "KioskCreepy" or nextMood == "KioskGlitch"
+					then (math.random() - 0.5) * 0.012
+					else 0
+				local bobY = if talkOpen then -0.025 else 0
+				_portraitImage.Position = UDim2.fromScale(
+					BASE_PORTRAIT_POS.X.Scale + shakeX,
+					BASE_PORTRAIT_POS.Y.Scale + bobY
+				)
+				_portraitImage.Rotation = if nextMood == "KioskCreepy"
+					then (math.random() - 0.5) * 4
+					elseif talkOpen then 1.5
+					else -1.2
+				task.wait(0.11)
+			else
+				-- Живой Idle-цикл в зависимости от настроения
+				if nextMood == "KioskCreepy" or nextMood == "KioskGlitch" then
+					idlePhase = 1 - idlePhase
+					applyKioskSheetCell(nextMood, idlePhase)
+					_portraitImage.Position = UDim2.fromScale(
+						BASE_PORTRAIT_POS.X.Scale + (math.random() - 0.5) * 0.01,
+						BASE_PORTRAIT_POS.Y.Scale + (math.random() - 0.5) * 0.015
+					)
+					_portraitImage.Rotation = (math.random() - 0.5) * 3.2
+					task.wait(if nextMood == "KioskGlitch" then 0.14 else 0.22)
+				elseif nextMood == "KioskHappy" or nextMood == "KioskSmug" then
+					if now >= nextIdleSwitchAt then
+						idlePhase = 1 - idlePhase
+						applyKioskSheetCell(nextMood, idlePhase)
+						nextIdleSwitchAt = now
+							+ (if idlePhase == 1 then 0.45 else 1.2 + math.random() * 0.6)
+					else
+						applyKioskSheetCell(nextMood, idlePhase)
+					end
+					local sway = math.sin(now * 3.6) * 2.2
+					local bob = math.sin(now * 3.6) * 0.014
+					_portraitImage.Position =
+						UDim2.fromScale(BASE_PORTRAIT_POS.X.Scale, BASE_PORTRAIT_POS.Y.Scale + bob)
+					_portraitImage.Rotation = sway
+					task.wait(0.06)
+				else
+					-- Neutral / Annoyed: спокойное дыхание + редкое моргание
+					if now >= nextIdleSwitchAt then
+						idlePhase = 1 - idlePhase
+						applyKioskSheetCell(nextMood, idlePhase)
+						nextIdleSwitchAt = now
+							+ (if idlePhase == 1 then 0.18 else 2.2 + math.random() * 1.4)
+					else
+						applyKioskSheetCell(nextMood, idlePhase)
+					end
+					local sway = math.sin(now * 2.0) * 1.2
+					_portraitImage.Position = BASE_PORTRAIT_POS
+					_portraitImage.Rotation = sway
+					task.wait(0.07)
+				end
+			end
+		end
+	end)
 end
 
 local function stripRichTags(richText: string): string
@@ -184,7 +333,6 @@ local function renderChoices(
 		local btn = Instance.new("TextButton")
 		btn.Name = "Choice_" .. tostring(idx)
 		btn.LayoutOrder = idx
-		btn.Size = UDim2.fromScale(0, 0.92)
 		btn.AutomaticSize = Enum.AutomaticSize.None
 		btn.BackgroundColor3 = COLORS.Black
 		btn.FontFace = PIXEL_FONT
@@ -209,7 +357,6 @@ local function renderChoices(
 
 		addTextConstraint(btn, 8, 13)
 
-		-- Распределяем ширину равномерно с учётом аватарки игрока слева
 		local count = #choices
 		local availWidth = 0.86 - (count - 1) * 0.015
 		btn.Size = UDim2.fromScale(availWidth / count, 0.92)
@@ -220,7 +367,6 @@ local function renderChoices(
 			if onChoicePicked ~= nil then
 				onChoicePicked(choice)
 			else
-				-- Сначала короткая реплика игрока с его Roblox-аватаркой, затем ответ Дежурного
 				_isPlayerEcho = true
 				startTypewriter(
 					Players.LocalPlayer.DisplayName,
@@ -276,6 +422,13 @@ startTypewriter = function(
 	stopActiveVoice()
 	clearChoices()
 
+	local wasVisible = _boxWrapper.Visible
+	local nextMood: GameTypes.DialoguePortrait = portrait or "Kiosk"
+	local didMoodChange = wasVisible
+		and _currentPortraitMood ~= "Player"
+		and nextMood ~= "Player"
+		and _currentPortraitMood ~= nextMood
+
 	_boxWrapper.Visible = true
 	_typewriterSeq += 1
 	local seq = _typewriterSeq
@@ -284,9 +437,18 @@ startTypewriter = function(
 	_pendingNextNodeId = nextNodeId
 	_activeOnChoicePicked = onChoicePicked
 
-	setPortrait(portrait)
+	startPortraitAnimation(nextMood, didMoodChange)
+
 	_speakerLabel.Text = string.upper(StoryConfig.FormatText(speaker))
-	_speakerLabel.TextColor3 = if portrait == "Player" then COLORS.PlayerName else COLORS.KioskName
+	if nextMood == "Player" then
+		_speakerLabel.TextColor3 = COLORS.PlayerName
+	elseif nextMood == "KioskCreepy" or nextMood == "KioskAnnoyed" then
+		_speakerLabel.TextColor3 = COLORS.KioskCreepyName
+	elseif nextMood == "KioskHappy" then
+		_speakerLabel.TextColor3 = COLORS.KioskHappyName
+	else
+		_speakerLabel.TextColor3 = COLORS.KioskName
+	end
 
 	local formatted = "* " .. StoryConfig.FormatText(richText)
 	_bodyLabel.Text = formatted
@@ -296,7 +458,6 @@ startTypewriter = function(
 		_continueHint.Visible = false
 	end
 
-	-- Поддержка будущей озвучки (голос Максима/Ильи)
 	if voiceSoundId ~= nil and voiceSoundId ~= "" then
 		local snd = Instance.new("Sound")
 		snd.Name = "DialogueVoice"
@@ -309,7 +470,12 @@ startTypewriter = function(
 
 	local plainLen = utf8.len(stripRichTags(formatted)) or #formatted
 	local stepDelay = 1 / TYPEWRITER_CPS
-	local isPlayerSpeak = portrait == "Player"
+	local isPlayerSpeak = nextMood == "Player"
+	local voicePitch = if isPlayerSpeak
+		then 1.85
+		elseif nextMood == "KioskCreepy" then 0.95
+		elseif nextMood == "KioskHappy" then 1.6
+		else 1.4
 
 	task.spawn(function()
 		for i = 1, plainLen do
@@ -322,7 +488,7 @@ startTypewriter = function(
 			if i % 3 == 1 and voiceSoundId == nil then
 				AudioController.PlaySfx("FlashlightClick", {
 					VolumeScale = 0.18,
-					PlaybackSpeed = if isPlayerSpeak then 1.85 else 1.45,
+					PlaybackSpeed = voicePitch,
 				})
 			end
 			task.wait(stepDelay)
@@ -378,7 +544,6 @@ local function handleBoxTap()
 		finishTypingImmediately()
 		return
 	end
-	-- Если показаны кнопки выбора — тап по самому окну их не сбрасывает
 	if _choicesBar ~= nil and _choicesBar.Visible then
 		return
 	end
@@ -414,7 +579,12 @@ local function openTree(treeId: string, anchor: BasePart?)
 	showNode(tree.StartNodeId)
 end
 
-local function openPoke(text: string, repeatTreeId: string?, anchor: BasePart?)
+local function openPoke(
+	text: string,
+	portrait: GameTypes.DialoguePortrait?,
+	repeatTreeId: string?,
+	anchor: BasePart?
+)
 	_pendingAutoCloseSeq += 1
 	_activeTree = nil
 	_currentNode = nil
@@ -432,13 +602,21 @@ local function openPoke(text: string, repeatTreeId: string?, anchor: BasePart?)
 	table.insert(choices, { Label = "Ладно, ухожу", NextNodeId = nil })
 
 	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.22 })
-	startTypewriter("Дежурный", text, "Kiosk", nil, choices, nil, function(choice)
-		if choice.NextNodeId ~= nil then
-			openTree(choice.NextNodeId, anchor)
-		else
-			closeDialogue()
+	startTypewriter(
+		"Дежурный",
+		text,
+		portrait or "Kiosk",
+		nil,
+		choices,
+		nil,
+		function(choice)
+			if choice.NextNodeId ~= nil then
+				openTree(choice.NextNodeId, anchor)
+			else
+				closeDialogue()
+			end
 		end
-	end)
+	)
 end
 
 local function openQuickQuip(
@@ -446,7 +624,6 @@ local function openQuickQuip(
 	portrait: GameTypes.DialoguePortrait?,
 	durationSec: number?
 )
-	-- Не перебиваем открытый интерактивный диалог
 	if _activeTree ~= nil and _boxWrapper ~= nil and _boxWrapper.Visible then
 		return
 	end
@@ -671,7 +848,6 @@ local function buildGui(playerGui: PlayerGui)
 	sizeConstraint.MinSize = Vector2.new(300, 155)
 	sizeConstraint.Parent = wrapper
 
-	-- Панель вариантов выбора над рамкой (с аватаркой игрока слева)
 	local choicesBar = Instance.new("Frame")
 	choicesBar.Name = "ChoicesBar"
 	choicesBar.Visible = false
@@ -722,7 +898,6 @@ local function buildGui(playerGui: PlayerGui)
 	badgeImgCorner.Parent = badgeImg
 	_playerBadgeImg = badgeImg
 
-	-- Главная пиксельная 9-Slice рамка в стиле Deltarune
 	local box = Instance.new("ImageLabel")
 	box.Name = "DialogueBox"
 	box.AnchorPoint = Vector2.new(0.5, 1)
@@ -737,7 +912,6 @@ local function buildGui(playerGui: PlayerGui)
 	box.Parent = wrapper
 	_boxFrame = box
 
-	-- Кликабельная зона поверх всего окна (для допечатывания/перехода)
 	local tapBtn = Instance.new("TextButton")
 	tapBtn.Name = "TapArea"
 	tapBtn.Size = UDim2.fromScale(1, 1)
@@ -754,16 +928,15 @@ local function buildGui(playerGui: PlayerGui)
 	innerPad.PaddingBottom = UDim.new(0, 20)
 	innerPad.Parent = box
 
-	-- Портрет слева (Дежурный — пиксель-арт, игрок — Roblox аватарка)
+	-- Портрет по центру своей колонки (AnchorPoint 0.5, 0.5 — чтобы красиво наклонялся и подскакивал!)
 	local portrait = Instance.new("ImageLabel")
 	portrait.Name = "Portrait"
-	portrait.AnchorPoint = Vector2.new(0, 0.5)
-	portrait.Position = UDim2.fromScale(0.01, 0.5)
-	portrait.Size = UDim2.fromScale(0.21, 0.88)
+	portrait.AnchorPoint = Vector2.new(0.5, 0.5)
+	portrait.Position = BASE_PORTRAIT_POS
+	portrait.Size = BASE_PORTRAIT_SIZE
 	portrait.BackgroundTransparency = 1
 	portrait.ScaleType = Enum.ScaleType.Fit
 	portrait.ResampleMode = Enum.ResamplerMode.Pixelated
-	portrait.Image = DialogueConfig.Visuals.KioskPortraitNeutral
 	portrait.ZIndex = 1
 	portrait.Parent = box
 	_portraitImage = portrait
@@ -777,7 +950,8 @@ local function buildGui(playerGui: PlayerGui)
 	pCorner.Parent = portrait
 	_portraitCorner = pCorner
 
-	-- Имя говорящего
+	applyKioskSheetCell("Kiosk", 0)
+
 	local speaker = Instance.new("TextLabel")
 	speaker.Name = "Speaker"
 	speaker.Position = UDim2.fromScale(0.24, 0)
@@ -793,7 +967,6 @@ local function buildGui(playerGui: PlayerGui)
 	addTextConstraint(speaker, 8, 14)
 	_speakerLabel = speaker
 
-	-- Кнопка закрытия
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "CloseButton"
 	closeBtn.AnchorPoint = Vector2.new(1, 0)
@@ -820,7 +993,6 @@ local function buildGui(playerGui: PlayerGui)
 		closeDialogue()
 	end)
 
-	-- Основной текст с RichText и печатной машинкой
 	local body = Instance.new("TextLabel")
 	body.Name = "Body"
 	body.Position = UDim2.fromScale(0.24, 0.21)
@@ -839,7 +1011,6 @@ local function buildGui(playerGui: PlayerGui)
 	addTextConstraint(body, 11, 19)
 	_bodyLabel = body
 
-	-- Подсказка «▼ ДАЛЬШЕ»
 	local cont = Instance.new("TextLabel")
 	cont.Name = "ContinueHint"
 	cont.Visible = false
@@ -872,7 +1043,6 @@ function DialogueController.Start()
 		return
 	end
 
-	-- Асинхронно подгружаем Roblox-аватарку игрока для диалогового портрета
 	task.spawn(function()
 		local ok, content = pcall(function()
 			return Players:GetUserThumbnailAsync(
@@ -917,7 +1087,7 @@ function DialogueController.Start()
 			if data.Mode == "Quip" and typeof(data.Text) == "string" then
 				openQuickQuip(data.Text, data.Portrait, data.Duration)
 			elseif data.Mode == "Poke" and typeof(data.Text) == "string" then
-				openPoke(data.Text, data.RepeatTreeId, anchor)
+				openPoke(data.Text, data.Portrait, data.RepeatTreeId, anchor)
 			elseif typeof(data.TreeId) == "string" then
 				if data.ToastOnly == true then
 					local tree = DialogueConfig.Trees[data.TreeId]
@@ -949,6 +1119,7 @@ function DialogueController.Start()
 end
 
 function DialogueController.Destroy()
+	_portraitAnimSeq += 1
 	stopActiveVoice()
 	_trove:Clean()
 end

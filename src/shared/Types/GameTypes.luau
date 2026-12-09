@@ -45,7 +45,14 @@ export type FriendProfile = {
 	GiftMessage: string,
 }
 
-export type DialoguePortrait = "Kiosk" | "KioskHappy" | "Player"
+export type DialoguePortrait =
+	"Kiosk"
+	| "KioskSmug"
+	| "KioskCreepy"
+	| "KioskAnnoyed"
+	| "KioskGlitch"
+	| "KioskHappy"
+	| "Player"
 
 export type DialogueChoice = {
 	Label: string,

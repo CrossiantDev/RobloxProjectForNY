@@ -36,10 +36,13 @@ local function pickKioskTreeId(): string
 	return "KioskIntro"
 end
 
-local function pickRandomPoke(player: Player): string
+local function pickRandomPoke(player: Player): DialogueConfig.PokeEntry
 	local pokes = DialogueConfig.RandomPokes
 	if #pokes == 0 then
-		return "Нажатие засчитано. Пользы от него не обнаружено."
+		return {
+			Text = "Нажатие засчитано. Пользы от него не обнаружено.",
+			Portrait = "Kiosk",
+		}
 	end
 	if #pokes == 1 then
 		return pokes[1]
@@ -71,8 +74,8 @@ function DialogueService.TriggerForPlayer(
 end
 
 function DialogueService.TriggerPurchaseQuip(player: Player, itemId: string)
-	local quip = DialogueConfig.PurchaseQuips[itemId]
-	if quip == nil then
+	local entry = DialogueConfig.PurchaseQuips[itemId]
+	if entry == nil then
 		return
 	end
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
@@ -81,8 +84,8 @@ function DialogueService.TriggerPurchaseQuip(player: Player, itemId: string)
 	end
 	evt:FireClient(player, {
 		Mode = "Quip",
-		Text = quip,
-		Portrait = "Kiosk",
+		Text = entry.Text,
+		Portrait = entry.Portrait,
 		Duration = 4.6,
 	})
 end
@@ -133,9 +136,11 @@ function DialogueService.Start()
 					if seen[treeId] == true then
 						local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
 						if evt ~= nil then
+							local poke = pickRandomPoke(player)
 							evt:FireClient(player, {
 								Mode = "Poke",
-								Text = pickRandomPoke(player),
+								Text = poke.Text,
+								Portrait = poke.Portrait,
 								RepeatTreeId = treeId,
 								Anchor = _kioskAnchor,
 							})
