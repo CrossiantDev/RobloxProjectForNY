@@ -8,6 +8,8 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local DialogueService = require(script.Parent.DialogueService)
+
 local NoiseService = {}
 
 NoiseService.AlertTriggered = Signal.new()
@@ -51,6 +53,10 @@ function NoiseService.AddNoise(amount: number, originPosition: Vector3?)
 	end
 	_noiseLevel = math.clamp(_noiseLevel + amount, 0, GameConfig.NOISE_ALERT_THRESHOLD)
 	broadcastNoise(true)
+
+	if _noiseLevel >= GameConfig.NOISE_ALERT_THRESHOLD * 0.85 then
+		DialogueService.TriggerMoment("NoiseHigh")
+	end
 
 	if _noiseLevel >= GameConfig.NOISE_ALERT_THRESHOLD and originPosition ~= nil then
 		local now = os.clock()

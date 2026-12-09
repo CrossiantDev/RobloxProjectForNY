@@ -9,6 +9,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
+local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
@@ -360,6 +361,7 @@ local function finishRound(
 		elseif _foundCount > 0 then string.format("%s (+%d тал.)", reason, lossTotal)
 		else reason
 
+	local finishedParticipants = table.clone(_participants)
 	broadcastState({
 		Active = false,
 		CloseKeypad = true,
@@ -367,6 +369,11 @@ local function finishRound(
 		RadioTowerCode = if success then _codeString else nil,
 		Notice = finalMsg,
 	})
+	if success then
+		DialogueService.TriggerVictoryQuip("Archive", finishedParticipants)
+	else
+		DialogueService.TriggerDefeatTaunt("Archive", finishedParticipants)
+	end
 
 	table.clear(_participants)
 	table.clear(_deadPlayers)
@@ -611,6 +618,7 @@ local function handleClientAction(player: Player, payload: unknown)
 			sendPlayerState(player, {
 				KeypadError = "Неверный код! Сверься с цифрами из Архива.",
 			})
+			DialogueService.TriggerHint("Archive_Code", { player }, 35)
 		end
 		return
 	end
@@ -1010,6 +1018,9 @@ function ArchiveMinigameService.StartRound(
 				if player.Parent ~= nil then
 					if _playerLocker[player] ~= nil then
 						local elapsed = now - (_hideEnteredAt[player] or now)
+						if elapsed >= 8.5 and elapsed < 9.0 then
+							DialogueService.TriggerHint("Archive_Locker", { player }, 40)
+						end
 						if elapsed >= ARCH_CFG.MaxHideSeconds then
 							exitLocker(
 								player,

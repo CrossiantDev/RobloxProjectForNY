@@ -9,6 +9,7 @@ local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
 local RadioTowerHordeService = require(script.Parent.RadioTowerHordeService)
@@ -338,11 +339,17 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 		)
 		else string.format("%s (+%d тал.)", reason, lossTotal)
 
+	local finishedParticipants = table.clone(_participants)
 	broadcastState({
 		Active = false,
 		Result = if success then "Victory" else "Defeat",
 		Notice = finalMsg,
 	})
+	if success then
+		DialogueService.TriggerVictoryQuip("RadioTower", finishedParticipants)
+	else
+		DialogueService.TriggerDefeatTaunt("RadioTower", finishedParticipants)
+	end
 
 	table.clear(_participants)
 	table.clear(_cartPartOffsets)
@@ -707,6 +714,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 
 	-- Цикл зарядки ЭМП, зарядки Вышки, спавна волн и синхронизации HUD
 	local spawnAcc = 0
+	local idlePushSec = 0
 	_roundTrove:Add(task.spawn(function()
 		local tickStep = 0.25
 		while _active do
@@ -718,8 +726,25 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			local empRate = 100 / RT_CFG.EmpChargeSeconds
 			local pushBonus = if _pushersCount > 0 then 1.25 else 0.9
 			if _empCharge < 100 then
+				local wasReady = _empCharge >= 99.5
 				_empCharge = math.min(100, _empCharge + empRate * pushBonus * tickStep)
 				updateEmpVisuals(_empCharge)
+				if not wasReady and _empCharge >= 99.5 then
+					DialogueService.TriggerHint("RadioTower_Emp", _participants, 42)
+				end
+			end
+
+			local isPushPhase = _phase == "PushToStation1"
+				or _phase == "PushToStation2"
+				or _phase == "PushToTower"
+			if isPushPhase and _pushersCount == 0 then
+				idlePushSec += tickStep
+				if idlePushSec >= 11 then
+					idlePushSec = 0
+					DialogueService.TriggerHint("RadioTower_Push", _participants, 45)
+				end
+			else
+				idlePushSec = 0
 			end
 
 			if _phase == "ChargeTower" then

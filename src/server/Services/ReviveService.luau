@@ -9,6 +9,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local DialogueService = require(script.Parent.DialogueService)
 local RagdollService = require(script.Parent.RagdollService)
 
 local ReviveService = {}
@@ -163,6 +164,7 @@ function ReviveService.DownPlayer(player: Player)
 	player:SetAttribute("IsDowned", true)
 	applyMovementState(player, true)
 	broadcastDowned(player, true)
+	DialogueService.TriggerPlayerDowned(player)
 
 	clearPrompt(player)
 	local prompt = Instance.new("ProximityPrompt")
@@ -179,6 +181,7 @@ function ReviveService.DownPlayer(player: Player)
 	prompt.Triggered:Connect(function(rescuer: Player)
 		if rescuer ~= player and not _downed[rescuer] then
 			ReviveService.RevivePlayer(player)
+			DialogueService.TriggerPlayerRevived()
 		end
 	end)
 

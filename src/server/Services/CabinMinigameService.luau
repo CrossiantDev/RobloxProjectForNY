@@ -8,6 +8,7 @@ local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
@@ -648,11 +649,17 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 		then string.format("%s (+%d тал.)", reason, CABIN_CFG.RewardTokens)
 		else string.format("%s (+%d тал. за стойкость)", reason, lossTotal)
 
+	local finishedParticipants = table.clone(_participants)
 	broadcastState({
 		Active = false,
 		Result = if success then "Victory" else "Defeat",
 		Notice = finalMsg,
 	})
+	if success then
+		DialogueService.TriggerVictoryQuip("Cabin", finishedParticipants)
+	else
+		DialogueService.TriggerDefeatTaunt("Cabin", finishedParticipants)
+	end
 
 	table.clear(_participants)
 	table.clear(_carryingWood)
@@ -1225,6 +1232,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				broadcastState({
 					Notice = "ПЕЧЬ ПОГАСЛА! Началось обморожение, а рассвет задерживается!",
 				})
+				DialogueService.TriggerHint("Cabin_Furnace", _participants, 40)
 			end
 
 			-- Периодический сбой рации на 2-м этаже без всплывающей надписи на экране
@@ -1238,6 +1246,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				_radioOnline = false
 				_radioFailuresCount += 1
 				broadcastState(nil)
+				DialogueService.TriggerHint("Cabin_Radio", _participants, 35)
 			end
 			if _radioPrompt ~= nil then
 				updateRadioVisuals(_radioOnline)

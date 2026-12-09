@@ -53,6 +53,15 @@ local _closeBtn: TextButton? = nil
 local _choicesBar: Frame? = nil
 local _playerBadgeImg: ImageLabel? = nil
 
+-- Компактная угловая мини-плашка (не мешает геймплею и не перехватывает клики)
+local _cornerFrame: ImageLabel? = nil
+local _cornerPortrait: ImageLabel? = nil
+local _cornerSpeaker: TextLabel? = nil
+local _cornerBody: TextLabel? = nil
+local _cornerSeq = 0
+local _cornerPosShown = UDim2.fromScale(0.015, 0.15)
+local _cornerPosHidden = UDim2.fromScale(-0.42, 0.15)
+
 local _activeTree: GameTypes.DialogueTree? = nil
 local _currentNode: GameTypes.DialogueNode? = nil
 local _activeAnchor: BasePart? = nil
@@ -113,8 +122,8 @@ local function clearChoices()
 	_choicesBar.Visible = false
 end
 
-local function applyKioskSheetCell(mood: string, row: number)
-	if _portraitImage == nil then
+local function applyKioskSheetCellTo(img: ImageLabel?, mood: string, row: number, corner: UICorner?)
+	if img == nil then
 		return
 	end
 	local sheet = DialogueConfig.Visuals.KioskSpriteSheet
@@ -122,14 +131,18 @@ local function applyKioskSheetCell(mood: string, row: number)
 	if col == nil then
 		col = 0
 	end
-	_portraitImage.Image = sheet.Image
-	_portraitImage.ImageRectSize = sheet.CellSize
-	_portraitImage.ImageRectOffset = Vector2.new(col * sheet.CellSize.X, row * sheet.CellSize.Y)
-	_portraitImage.ResampleMode = Enum.ResamplerMode.Pixelated
-	_portraitImage.BackgroundTransparency = 1
-	if _portraitCorner ~= nil then
-		_portraitCorner.CornerRadius = UDim.new(0, 0)
+	img.Image = sheet.Image
+	img.ImageRectSize = sheet.CellSize
+	img.ImageRectOffset = Vector2.new(col * sheet.CellSize.X, row * sheet.CellSize.Y)
+	img.ResampleMode = Enum.ResamplerMode.Pixelated
+	img.BackgroundTransparency = 1
+	if corner ~= nil then
+		corner.CornerRadius = UDim.new(0, 0)
 	end
+end
+
+local function applyKioskSheetCell(mood: string, row: number)
+	applyKioskSheetCellTo(_portraitImage, mood, row, _portraitCorner)
 end
 
 local function closeDialogue()
@@ -624,25 +637,98 @@ local function openQuickQuip(
 	portrait: GameTypes.DialoguePortrait?,
 	durationSec: number?
 )
+	if _cornerFrame == nil or _cornerBody == nil or _cornerSpeaker == nil then
+		return
+	end
+	-- Если открыт большой интерактивный диалог с Киоском — не наслаиваем поверх него
 	if _activeTree ~= nil and _boxWrapper ~= nil and _boxWrapper.Visible then
 		return
 	end
-	_activeTree = nil
-	_currentNode = nil
-	_activeAnchor = nil
-	_isQuickQuip = true
-	_isPlayerEcho = false
-	_pendingAutoCloseSeq += 1
-	local closeSeq = _pendingAutoCloseSeq
 
-	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.25 })
-	startTypewriter("Дежурный", text, portrait or "Kiosk", nil, nil, nil, nil)
+	_cornerSeq += 1
+	local seq = _cornerSeq
+	local mood: GameTypes.DialoguePortrait = portrait or "Kiosk"
+	local moodStr = if mood == "Player" then "Kiosk" else mood
 
-	local delayTime = durationSec or 5.2
-	task.delay(delayTime, function()
-		if _pendingAutoCloseSeq == closeSeq and _isQuickQuip then
-			closeDialogue()
+	applyKioskSheetCellTo(_cornerPortrait, moodStr, 0, nil)
+	_cornerSpeaker.Text = "ДЕЖУРНЫЙ"
+	if moodStr == "KioskCreepy" or moodStr == "KioskAnnoyed" then
+		_cornerSpeaker.TextColor3 = COLORS.KioskCreepyName
+	elseif moodStr == "KioskHappy" then
+		_cornerSpeaker.TextColor3 = COLORS.KioskHappyName
+	else
+		_cornerSpeaker.TextColor3 = COLORS.KioskName
+	end
+
+	local formatted = StoryConfig.FormatText(text)
+	_cornerBody.Text = formatted
+	_cornerBody.MaxVisibleGraphemes = 0
+
+	_cornerFrame.Visible = true
+	_cornerFrame.Position = _cornerPosHidden
+	TweenService:Create(
+		_cornerFrame,
+		TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{ Position = _cornerPosShown }
+	):Play()
+
+	-- Мягкий одиночный щелчок без навязчивого спама бипами в бою
+	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.14 })
+
+	local plainLen = utf8.len(stripRichTags(formatted)) or #formatted
+	local holdSeconds = durationSec or math.clamp(3.2 + plainLen * 0.032, 4.2, 6.2)
+
+	task.spawn(function()
+		local talkOpen = false
+		local stepDelay = 1 / 56
+		for i = 1, plainLen do
+			if _cornerSeq ~= seq then
+				return
+			end
+			if _cornerBody ~= nil then
+				_cornerBody.MaxVisibleGraphemes = i
+			end
+			if i % 6 == 1 then
+				talkOpen = not talkOpen
+				applyKioskSheetCellTo(_cornerPortrait, moodStr, if talkOpen then 2 else 0, nil)
+			end
+			task.wait(stepDelay)
 		end
+
+		if _cornerSeq ~= seq then
+			return
+		end
+		if _cornerBody ~= nil then
+			_cornerBody.MaxVisibleGraphemes = -1
+		end
+		applyKioskSheetCellTo(_cornerPortrait, moodStr, 0, nil)
+
+		-- Лёгкий idle-кадр пока висит угловая плашка
+		local endAt = os.clock() + holdSeconds
+		local idlePhase = 0
+		while os.clock() < endAt do
+			if _cornerSeq ~= seq then
+				return
+			end
+			idlePhase = 1 - idlePhase
+			applyKioskSheetCellTo(_cornerPortrait, moodStr, idlePhase, nil)
+			task.wait(if moodStr == "KioskCreepy" or moodStr == "KioskGlitch" then 0.24 else 0.75)
+		end
+
+		if _cornerSeq ~= seq or _cornerFrame == nil then
+			return
+		end
+		local hideTween = TweenService:Create(
+			_cornerFrame,
+			TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ Position = _cornerPosHidden }
+		)
+		hideTween:Play()
+		task.delay(0.26, function()
+			if _cornerSeq == seq and _cornerFrame ~= nil then
+				_cornerFrame.Visible = false
+			end
+		end)
 	end)
 end
 
@@ -1027,6 +1113,80 @@ local function buildGui(playerGui: PlayerGui)
 	cont.Parent = box
 	addTextConstraint(cont, 8, 12)
 	_continueHint = cont
+
+	-- Компактная угловая мини-плашка Дежурного (слева сверху под Topbar, не перехватывает нажатия)
+	local corner = Instance.new("ImageLabel")
+	corner.Name = "CornerQuip"
+	corner.Visible = false
+	corner.Active = false
+	corner.Position = _cornerPosHidden
+	corner.Size = UDim2.fromScale(0.36, 0.145)
+	corner.BackgroundTransparency = 1
+	corner.Image = frameSpec.Image
+	corner.ScaleType = Enum.ScaleType.Slice
+	corner.SliceCenter = frameSpec.SliceCenter
+	corner.SliceScale = (frameSpec.SliceScale or 0.55) * 0.65
+	corner.ResampleMode = Enum.ResamplerMode.Pixelated
+	corner.Parent = gui
+	_cornerFrame = corner
+
+	local cornerLimit = Instance.new("UISizeConstraint")
+	cornerLimit.MinSize = Vector2.new(220, 70)
+	cornerLimit.MaxSize = Vector2.new(365, 108)
+	cornerLimit.Parent = corner
+
+	local cornerPad = Instance.new("UIPadding")
+	cornerPad.PaddingLeft = UDim.new(0, 14)
+	cornerPad.PaddingRight = UDim.new(0, 14)
+	cornerPad.PaddingTop = UDim.new(0, 10)
+	cornerPad.PaddingBottom = UDim.new(0, 10)
+	cornerPad.Parent = corner
+
+	local cPortrait = Instance.new("ImageLabel")
+	cPortrait.Name = "CornerPortrait"
+	cPortrait.AnchorPoint = Vector2.new(0, 0.5)
+	cPortrait.Position = UDim2.fromScale(0, 0.5)
+	cPortrait.Size = UDim2.fromScale(0.24, 0.92)
+	cPortrait.BackgroundTransparency = 1
+	cPortrait.ScaleType = Enum.ScaleType.Fit
+	cPortrait.ResampleMode = Enum.ResamplerMode.Pixelated
+	cPortrait.Parent = corner
+	_cornerPortrait = cPortrait
+
+	local cAspect = Instance.new("UIAspectRatioConstraint")
+	cAspect.AspectRatio = 1
+	cAspect.Parent = cPortrait
+
+	local cSpeaker = Instance.new("TextLabel")
+	cSpeaker.Name = "CornerSpeaker"
+	cSpeaker.Position = UDim2.fromScale(0.26, 0)
+	cSpeaker.Size = UDim2.fromScale(0.74, 0.24)
+	cSpeaker.BackgroundTransparency = 1
+	cSpeaker.FontFace = PIXEL_FONT
+	cSpeaker.TextXAlignment = Enum.TextXAlignment.Left
+	cSpeaker.TextScaled = true
+	cSpeaker.TextColor3 = COLORS.KioskName
+	cSpeaker.Text = "ДЕЖУРНЫЙ"
+	cSpeaker.Parent = corner
+	addTextConstraint(cSpeaker, 7, 11)
+	_cornerSpeaker = cSpeaker
+
+	local cBody = Instance.new("TextLabel")
+	cBody.Name = "CornerBody"
+	cBody.Position = UDim2.fromScale(0.26, 0.25)
+	cBody.Size = UDim2.fromScale(0.74, 0.75)
+	cBody.BackgroundTransparency = 1
+	cBody.FontFace = PIXEL_FONT
+	cBody.RichText = true
+	cBody.TextXAlignment = Enum.TextXAlignment.Left
+	cBody.TextYAlignment = Enum.TextYAlignment.Top
+	cBody.TextScaled = true
+	cBody.TextWrapped = true
+	cBody.TextColor3 = COLORS.White
+	cBody.Text = ""
+	cBody.Parent = corner
+	addTextConstraint(cBody, 8, 12)
+	_cornerBody = cBody
 end
 
 function DialogueController.Init()
@@ -1084,7 +1244,7 @@ function DialogueController.Start()
 				then data.Anchor
 				else nil
 
-			if data.Mode == "Quip" and typeof(data.Text) == "string" then
+			if (data.Mode == "Quip" or data.Mode == "Corner") and typeof(data.Text) == "string" then
 				openQuickQuip(data.Text, data.Portrait, data.Duration)
 			elseif data.Mode == "Poke" and typeof(data.Text) == "string" then
 				openPoke(data.Text, data.Portrait, data.RepeatTreeId, anchor)

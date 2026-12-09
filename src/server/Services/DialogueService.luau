@@ -13,11 +13,19 @@ local GameStateService = require(script.Parent.GameStateService)
 
 local DialogueService = {}
 
+local GLOBAL_CORNER_COOLDOWN = 10.5
+local DEFAULT_HINT_COOLDOWN = 42.0
+local DEFAULT_MOMENT_COOLDOWN = 16.0
+
 local _trove = Trove.new()
 local _initialized = false
 local _kioskAnchor: BasePart? = nil
 local _seenTrees: { [Player]: { [string]: boolean } } = {}
 local _lastPokeIndex: { [Player]: number } = {}
+
+local _lastGlobalCornerAt = 0
+local _cooldownByKey: { [string]: number } = {}
+local _lastListIndex: { [string]: number } = {}
 
 local function pickKioskTreeId(): string
 	local phase = GameStateService.GetCurrentPhase()
@@ -34,6 +42,25 @@ local function pickKioskTreeId(): string
 		return "KioskAct2"
 	end
 	return "KioskIntro"
+end
+
+local function pickNonRepeating(
+	listKey: string,
+	list: { DialogueConfig.QuipEntry }
+): DialogueConfig.QuipEntry?
+	if #list == 0 then
+		return nil
+	end
+	if #list == 1 then
+		return list[1]
+	end
+	local last = _lastListIndex[listKey] or 0
+	local idx = math.random(1, #list)
+	if idx == last then
+		idx = (idx % #list) + 1
+	end
+	_lastListIndex[listKey] = idx
+	return list[idx]
 end
 
 local function pickRandomPoke(player: Player): DialogueConfig.PokeEntry
@@ -54,6 +81,64 @@ local function pickRandomPoke(player: Player): DialogueConfig.PokeEntry
 	end
 	_lastPokeIndex[player] = idx
 	return pokes[idx]
+end
+
+local function sendCornerToTargets(
+	entry: DialogueConfig.QuipEntry,
+	targets: { Player }?,
+	durationSec: number?
+)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
+	if evt == nil then
+		return
+	end
+	local payload = {
+		Mode = "Corner",
+		Text = entry.Text,
+		Portrait = entry.Portrait,
+		Duration = durationSec,
+	}
+	if targets ~= nil then
+		for _, plr in ipairs(targets) do
+			if plr.Parent == Players then
+				evt:FireClient(plr, payload)
+			end
+		end
+	else
+		evt:FireAllClients(payload)
+	end
+end
+
+local function trySendCorner(
+	entry: DialogueConfig.QuipEntry?,
+	targets: { Player }?,
+	cooldownKey: string?,
+	cooldownSec: number?,
+	priority: boolean?,
+	durationSec: number?
+): boolean
+	if entry == nil then
+		return false
+	end
+	local now = os.clock()
+	if not priority then
+		if now - _lastGlobalCornerAt < GLOBAL_CORNER_COOLDOWN then
+			return false
+		end
+		if cooldownKey ~= nil then
+			local lastKeyAt = _cooldownByKey[cooldownKey] or 0
+			if now - lastKeyAt < (cooldownSec or DEFAULT_MOMENT_COOLDOWN) then
+				return false
+			end
+		end
+	end
+
+	_lastGlobalCornerAt = now
+	if cooldownKey ~= nil then
+		_cooldownByKey[cooldownKey] = now
+	end
+	sendCornerToTargets(entry, targets, durationSec)
+	return true
 end
 
 function DialogueService.TriggerForPlayer(
@@ -78,16 +163,70 @@ function DialogueService.TriggerPurchaseQuip(player: Player, itemId: string)
 	if entry == nil then
 		return
 	end
-	local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
-	if evt == nil then
+	sendCornerToTargets(entry, { player }, 4.6)
+end
+
+function DialogueService.TriggerDefeatTaunt(stageKey: string, targets: { Player }?)
+	local list = DialogueConfig.Reactions.Defeat[stageKey]
+	if list == nil then
 		return
 	end
-	evt:FireClient(player, {
-		Mode = "Quip",
-		Text = entry.Text,
-		Portrait = entry.Portrait,
-		Duration = 4.6,
-	})
+	local entry = pickNonRepeating("Defeat_" .. stageKey, list)
+	trySendCorner(entry, targets, "Defeat_" .. stageKey, 5, true, 6.0)
+end
+
+function DialogueService.TriggerVictoryQuip(stageKey: string, targets: { Player }?)
+	local entry = DialogueConfig.Reactions.Victory[stageKey]
+	trySendCorner(entry, targets, "Victory_" .. stageKey, 5, true, 6.0)
+end
+
+function DialogueService.TriggerPlayerDowned(player: Player, targets: { Player }?)
+	local nameLower = string.lower(player.DisplayName .. " " .. player.Name)
+	local namedEntry: DialogueConfig.QuipEntry? = nil
+	if
+		string.find(nameLower, "алис", 1, true) ~= nil
+		or string.find(nameLower, "alis", 1, true) ~= nil
+	then
+		namedEntry = DialogueConfig.Reactions.PlayerDownedNamed.alisa
+	elseif
+		string.find(nameLower, "лиз", 1, true) ~= nil
+		or string.find(nameLower, "liz", 1, true) ~= nil
+	then
+		namedEntry = DialogueConfig.Reactions.PlayerDownedNamed.liza
+	elseif
+		string.find(nameLower, "макс", 1, true) ~= nil
+		or string.find(nameLower, "max", 1, true) ~= nil
+	then
+		namedEntry = DialogueConfig.Reactions.PlayerDownedNamed.max
+	end
+
+	local entry = if namedEntry ~= nil and math.random() < 0.7
+		then namedEntry
+		else pickNonRepeating("PlayerDowned", DialogueConfig.Reactions.PlayerDowned)
+
+	trySendCorner(entry, targets, "PlayerDowned", 12, false, 4.8)
+end
+
+function DialogueService.TriggerPlayerRevived(targets: { Player }?)
+	local entry = pickNonRepeating("PlayerRevived", DialogueConfig.Reactions.PlayerRevived)
+	trySendCorner(entry, targets, "PlayerRevived", 14, false, 4.6)
+end
+
+function DialogueService.TriggerMoment(momentKey: string, targets: { Player }?)
+	local entry = DialogueConfig.Reactions.Moments[momentKey]
+	trySendCorner(entry, targets, "Moment_" .. momentKey, DEFAULT_MOMENT_COOLDOWN, false, 4.8)
+end
+
+function DialogueService.TriggerHint(hintKey: string, targets: { Player }?, cooldownSec: number?)
+	local entry = DialogueConfig.Reactions.Hints[hintKey]
+	trySendCorner(
+		entry,
+		targets,
+		"Hint_" .. hintKey,
+		cooldownSec or DEFAULT_HINT_COOLDOWN,
+		false,
+		5.2
+	)
 end
 
 function DialogueService.BroadcastBanner(treeId: string)
@@ -153,20 +292,6 @@ function DialogueService.Start()
 			end
 		end
 	end
-
-	_trove:Connect(GameStateService.StageCompleted, function(stage: number)
-		if stage == 1 then
-			DialogueService.BroadcastBanner("KioskAct2")
-		elseif stage == 2 then
-			DialogueService.BroadcastBanner("KioskAct3")
-		end
-	end)
-
-	_trove:Connect(Workspace:GetAttributeChangedSignal("ArchiveCompleted"), function()
-		if GameStateService.IsArchiveCompleted() then
-			DialogueService.BroadcastBanner("KioskAct3_Code")
-		end
-	end)
 
 	_trove:Connect(GameStateService.PhaseChanged, function(phase: string)
 		if phase == "Finale" then

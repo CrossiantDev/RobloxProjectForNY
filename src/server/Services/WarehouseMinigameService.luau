@@ -9,6 +9,7 @@ local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
 local MonsterService = require(script.Parent.MonsterService)
@@ -950,6 +951,7 @@ local function finishRound(success: boolean, reason: string)
 		end
 	end
 
+	local finishedParticipants = table.clone(_participants)
 	table.clear(_roles)
 	table.clear(_participants)
 	table.clear(_rotationOrder)
@@ -969,6 +971,11 @@ local function finishRound(success: boolean, reason: string)
 		Result = if success then "Victory" else "Aborted",
 		Notice = reason,
 	})
+	if success then
+		DialogueService.TriggerVictoryQuip("Warehouse", finishedParticipants)
+	else
+		DialogueService.TriggerDefeatTaunt("Warehouse", finishedParticipants)
+	end
 end
 
 local function completeCurrentCrate(player: Player)
@@ -1147,6 +1154,7 @@ local function handleClientAction(player: Player, payload: unknown)
 				Feedback = "CodeFail",
 				Notice = "Ошибка кода! Зуммер привлёк Дежурного!",
 			})
+			DialogueService.TriggerHint("Warehouse_Code", _participants, 45)
 		end
 		return
 	end
@@ -1180,6 +1188,7 @@ local function handleClientAction(player: Player, payload: unknown)
 				Feedback = "ClampFail",
 				Notice = "Срыв зажима! Монстр идёт на шум!",
 			})
+			DialogueService.TriggerMoment("ClampMiss", _participants)
 		end
 		return
 	end

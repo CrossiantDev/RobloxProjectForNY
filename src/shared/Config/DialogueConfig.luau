@@ -103,6 +103,210 @@ DialogueConfig.PurchaseQuips = {
 	},
 } :: { [string]: QuipEntry }
 
+-- Реакции, насмешки, победы и подсказки в угловой мини-плашке
+DialogueConfig.Reactions = {
+	Defeat = {
+		Warehouse = {
+			{
+				Text = 'Итак. Три ящика на складе, ноль у меня, три тела на полу. Выдаю утешительные <font color="#FFEE44">10 талонов</font> и по 15 за ящик, плакать можно бесплатно.',
+				Portrait = "KioskSmug",
+			},
+			{
+				Text = 'Код горел <font color="#FFEE44">10 секунд</font>. Десять! Я за десять секунд успеваю налить чай, выдать сдачу и обидеться, что её не забрали.',
+				Portrait = "KioskAnnoyed",
+			},
+			{
+				Text = 'Петрович просил передать спасибо за <font color="#FF6666">шум 55</font>. Его сто лет никуда не звали, а тут аж втроём на обед.',
+				Portrait = "KioskCreepy",
+			},
+		},
+		Cabin = {
+			{
+				Text = "Шесть досок на окно. Петрович считал их вслух, вы не слышали? А я слышал.",
+				Portrait = "KioskCreepy",
+			},
+			{
+				Text = 'Печь погасла: время <font color="#FFEE44">0.5x</font>, холод <font color="#FF6666">1.45x</font>. Даже я, железный, так быстро не остываю.',
+				Portrait = "KioskAnnoyed",
+			},
+			{
+				Text = 'С лёгким паром не вышло. Сухие дрова на чердаке, <font color="#FFEE44">+40 тепла</font>, лежат там до сих пор. Уютно лежат.',
+				Portrait = "KioskSmug",
+			},
+			{
+				Text = "Какая гадость эта ваша оборона. Окно пробито, печь холодная, рация молчит — полный комплект.",
+				Portrait = "KioskSmug",
+			},
+		},
+		Archive = {
+			{
+				Text = 'Ошибка кода, <font color="#FF6666">шум 130</font>. Петрович даже тапки снял, чтобы бежать быстрее.',
+				Portrait = "KioskCreepy",
+			},
+			{
+				Text = 'Я же говорил про шкаф. А, не говорил. Говорю сейчас: <font color="#FFEE44">14 секунд</font>, дальше воздух кончается.',
+				Portrait = "KioskAnnoyed",
+			},
+			{
+				Text = "На корточках вы были бы почти невидимками. Но нет, надо было ходить в полный рост, как на дискотеке в ДК.",
+				Portrait = "KioskSmug",
+			},
+			{
+				Text = "Архив пополнен: три новых личных дела. Срок хранения бессрочный.",
+				Portrait = "KioskCreepy",
+			},
+		},
+		RadioTower = {
+			{
+				Text = "Дрезина ездит не на бензине, а на вас. Но никто не пришёл…",
+				Portrait = "KioskAnnoyed",
+			},
+			{
+				Text = 'Втроём тележка шла бы на <font color="#FFEE44">1.72x</font>. Вы поставили другой рекорд: ноль целых ноль десятых.',
+				Portrait = "KioskSmug",
+			},
+			{
+				Text = 'Сиг…нал не… пробит. Новый год перенесён на… ОШИБКА: <font color="#FF6666">год 00 не найден</font>.',
+				Portrait = "KioskGlitch",
+			},
+			{
+				Text = "Я устал. Я ухожу. …Шучу, я к полу на болтах. А вот вы ушли в закат, кажись.",
+				Portrait = "KioskGlitch",
+			},
+		},
+	} :: { [string]: { QuipEntry } },
+
+	Victory = {
+		Warehouse = {
+			Text = 'Три ящика! Приняты, проштампованы, <font color="#FFEE44">+75 талонов</font>. Кажется, я горжусь — сейчас проверю в инструкции, можно ли мне.',
+			Portrait = "KioskHappy",
+		},
+		Cabin = {
+			Text = 'Две минуты — и дом стоит. Петрович ушёл ни с чем, <font color="#FFEE44">+100 талонов</font>, доски оставьте себе.',
+			Portrait = "KioskSmug",
+		},
+		Archive = {
+			Text = 'Код верный! <font color="#FFEE44">+95 талонов</font>. Архивариус гордился бы, если бы Петрович его не… неважно.',
+			Portrait = "KioskHappy",
+		},
+		RadioTower = {
+			Text = 'Сигнал… ПРОБИТ. <font color="#FFEE44">+110 талонов</font>. Алиса, Лиза, Макс, я впервые слышу что-то, кроме метели… Это куранты?',
+			Portrait = "KioskGlitch",
+		},
+	} :: { [string]: QuipEntry },
+
+	PlayerDowned = {
+		{
+			Text = "Минус один на ногах. Петрович такие цифры обожает.",
+			Portrait = "KioskCreepy",
+		},
+		{
+			Text = "Пункт 4.2: лежать на смене запрещено. Пункт 4.3: умирать тоже, не нарушайте оба сразу.",
+			Portrait = "KioskAnnoyed",
+		},
+		{
+			Text = "Пульс… ищу… ищу… Нашёл. Так и запишем…",
+			Portrait = "KioskGlitch",
+		},
+	} :: { QuipEntry },
+
+	PlayerDownedNamed = {
+		alisa = {
+			Text = "Алиса на полу. Петрович, это не тебе. Петрович, положи.",
+			Portrait = "KioskCreepy",
+		},
+		liza = {
+			Text = "Лиза, снег не матрас. Вставай, я тебе ещё сдачу не выдал.",
+			Portrait = "KioskAnnoyed",
+		},
+		max = {
+			Text = "Макс упал. Пишу «пал смертью храбрых», встанет — сотру.",
+			Portrait = "KioskSmug",
+		},
+	} :: { [string]: QuipEntry },
+
+	PlayerRevived = {
+		{
+			Text = "Подняли! Ставлю в журнал галочку «взаимовыручка». Первая за всю смену, между прочим.",
+			Portrait = "KioskHappy",
+		},
+		{
+			Text = "Отряхнитесь и делайте вид, что так и задумано. Я никому не скажу, только журналу.",
+			Portrait = "KioskSmug",
+		},
+		{
+			Text = "Поднять товарища — правильно. Упасть ещё раз — неправильно. Запомните последовательность.",
+			Portrait = "KioskAnnoyed",
+		},
+	} :: { QuipEntry },
+
+	Moments = {
+		NoiseHigh = {
+			Text = '<font color="#FF6666">Шум на пределе</font>. Слышите шарканье? Это Петрович тапки надевает.',
+			Portrait = "KioskCreepy",
+		},
+		ClampMiss = {
+			Text = 'Промах по зажиму, <font color="#FF6666">шум 65</font>. Вы ящик снимаете или на барабанах играете?',
+			Portrait = "KioskAnnoyed",
+		},
+		RedButtonFail = {
+			Text = "Красная кнопка… Зачем. ЗАЧЕМ. Её же специально красным покрасили, даже Петрович понял бы.",
+			Portrait = "KioskGlitch",
+		},
+	} :: { [string]: QuipEntry },
+
+	Hints = {
+		Warehouse_Sirens = {
+			Text = 'Координатор, у тебя <font color="#FFEE44">три сирены</font>. Не береги их на праздник, перезарядка всего 14 секунд.',
+			Portrait = "KioskSmug",
+		},
+		Warehouse_Gates = {
+			Text = "Диспетчер, шлюзов четыре, а закрыто ноль. Петрович очень ценит открытые двери.",
+			Portrait = "KioskAnnoyed",
+		},
+		Warehouse_Code = {
+			Text = 'Бегун, код горит <font color="#FFEE44">10 секунд</font>. Не любуйся, запоминай.',
+			Portrait = "Kiosk",
+		},
+		Cabin_Radio = {
+			Text = 'Рация сломана, время ползёт на <font color="#FF6666">0.2x</font>. С такой скоростью куранты пробьют к Восьмому марта.',
+			Portrait = "KioskGlitch",
+		},
+		Cabin_Furnace = {
+			Text = 'Печка остывает, а вы стоите. Полено со двора даёт <font color="#FFEE44">+32</font>, дрова с чердака — <font color="#FFEE44">+40</font>.',
+			Portrait = "KioskAnnoyed",
+		},
+		Cabin_Window = {
+			Text = "Окно трещит. Досок можно до шести, хватит любоваться — заколачивайте.",
+			Portrait = "KioskCreepy",
+		},
+		Archive_Locker = {
+			Text = 'Душно в шкафу, да? Через <font color="#FF6666">14 секунд</font> шкаф сам решит, что ты лишний.',
+			Portrait = "KioskCreepy",
+		},
+		Archive_Crouch = {
+			Text = "Пригнись. На корточках тебя почти не слышно, а «почти» лучше, чем «очень».",
+			Portrait = "Kiosk",
+		},
+		Archive_Code = {
+			Text = 'Код вводите аккуратно. Одна ошибка — и <font color="#FF6666">130</font> на весь архив.',
+			Portrait = "KioskAnnoyed",
+		},
+		RadioTower_Push = {
+			Text = 'Дрезина стоит, потому что рядом никого. Она не обидчивая, просто без вас не едет: <font color="#FFEE44">радиус 18</font>, подойдите.',
+			Portrait = "KioskAnnoyed",
+		},
+		RadioTower_Emp = {
+			Text = 'ЭМП на <font color="#FFEE44">100%</font>! Соберите их поближе к тележке, будет красиво.',
+			Portrait = "KioskHappy",
+		},
+		RadioTower_Lever = {
+			Text = 'Рычаг нажат, теперь <font color="#FFEE44">12 секунд</font> продержаться. Не разбегайтесь.',
+			Portrait = "Kiosk",
+		},
+	} :: { [string]: QuipEntry },
+}
+
 DialogueConfig.Trees = {
 	-- 1. Перед Складом
 	KioskIntro = {
