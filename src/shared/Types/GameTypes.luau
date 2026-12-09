@@ -45,6 +45,8 @@ export type FriendProfile = {
 	GiftMessage: string,
 }
 
+export type DialoguePortrait = "Kiosk" | "KioskHappy" | "Player"
+
 export type DialogueChoice = {
 	Label: string,
 	NextNodeId: string?,
@@ -54,7 +56,9 @@ export type DialogueNode = {
 	Id: string,
 	Speaker: string,
 	Text: string,
+	Portrait: DialoguePortrait?,
 	VoiceCue: string?,
+	SoundId: string?,
 	NextNodeId: string?,
 	Choices: { DialogueChoice }?,
 }

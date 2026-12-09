@@ -9,6 +9,7 @@ local ShopCatalog = require(ReplicatedStorage.Shared.Config.ShopCatalog)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local DialogueService = require(script.Parent.DialogueService)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
 
@@ -281,6 +282,7 @@ function EconomyService.Start()
 
 			local okMsg = string.format("Куплено: %s", item.Title)
 			sendShopFeedback(player, true, item.Id, okMsg)
+			DialogueService.TriggerPurchaseQuip(player, item.Id)
 			return {
 				Success = true,
 				Message = okMsg,
