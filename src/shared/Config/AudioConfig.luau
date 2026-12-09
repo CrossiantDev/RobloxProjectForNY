@@ -60,7 +60,7 @@ AudioConfig.Music = {
 	},
 	Finale = {
 		Id = "Finale",
-		SoundId = "rbxassetid://72970074955291",
+		SoundId = "rbxassetid://116076001115009",
 		Volume = 0.45,
 		Looped = true,
 	},

@@ -28,6 +28,8 @@ RemoteNames.Events = {
 	FlashlightState = "FlashlightState",
 	ItemEffect = "ItemEffect",
 	MonsterRadarUpdate = "MonsterRadarUpdate",
+	PultCommand = "PultCommand",
+	PultState = "PultState",
 }
 
 RemoteNames.Functions = {

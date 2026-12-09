@@ -664,7 +664,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 
 	-- Плавный цикл движения поезда (Heartbeat)
 	_roundTrove:Connect(RunService.Heartbeat, function(dt: number)
-		if not _active then
+		if not _active or Workspace:GetAttribute("Paused") == true then
 			return
 		end
 		local clampedDt = math.min(dt, 0.1)
@@ -675,7 +675,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		if _phase == "PushToStation1" or _phase == "PushToStation2" or _phase == "PushToTower" then
 			if pCount > 0 then
 				local mult = RT_CFG.SpeedMultipliersByPushers[math.clamp(pCount, 1, 4)] or 1.0
-				local nextX = _cartCurrentX + RT_CFG.BasePushSpeed * mult * clampedDt
+				local balCart = Workspace:GetAttribute("Bal_S4_CartSpeed")
+				local cartMult = if typeof(balCart) == "number" then balCart else 1.0
+				local nextX = _cartCurrentX + RT_CFG.BasePushSpeed * mult * cartMult * clampedDt
 
 				if _phase == "PushToStation1" and nextX >= RT_CFG.Station1X then
 					setCartX(RT_CFG.Station1X)
@@ -715,6 +717,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	-- Цикл зарядки ЭМП, зарядки Вышки, спавна волн и синхронизации HUD
 	local spawnAcc = 0
 	local idlePushSec = 0
+	local lastEmpForce = 0
 	_roundTrove:Add(task.spawn(function()
 		local tickStep = 0.25
 		while _active do
@@ -722,8 +725,22 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			if not _active then
 				break
 			end
+			if Workspace:GetAttribute("Paused") == true then
+				continue
+			end
 
-			local empRate = 100 / RT_CFG.EmpChargeSeconds
+			local forceEmp = Workspace:GetAttribute("Pult_ForceEmpReady")
+			if typeof(forceEmp) == "number" and forceEmp > lastEmpForce then
+				lastEmpForce = forceEmp
+				_empCharge = 100
+				updateEmpVisuals(_empCharge)
+			end
+
+			local empCdAttr = Workspace:GetAttribute("Bal_S4_EmpCooldown")
+			local empCd = if typeof(empCdAttr) == "number" and empCdAttr > 0
+				then empCdAttr
+				else RT_CFG.EmpChargeSeconds
+			local empRate = 100 / empCd
 			local pushBonus = if _pushersCount > 0 then 1.25 else 0.9
 			if _empCharge < 100 then
 				local wasReady = _empCharge >= 99.5

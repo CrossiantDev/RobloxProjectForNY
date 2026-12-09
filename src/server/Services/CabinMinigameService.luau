@@ -1221,9 +1221,28 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			if not _active then
 				break
 			end
+			if Workspace:GetAttribute("Paused") == true then
+				continue
+			end
+
+			local heatDelta = Workspace:GetAttribute("Pult_HeatDelta")
+			if typeof(heatDelta) == "number" and heatDelta ~= 0 then
+				Workspace:SetAttribute("Pult_HeatDelta", 0)
+				_furnaceHeat = math.clamp(_furnaceHeat + heatDelta, 0, 100)
+			end
+			local timerDelta = Workspace:GetAttribute("Pult_CabinTimerDelta")
+			if typeof(timerDelta) == "number" and timerDelta ~= 0 then
+				Workspace:SetAttribute("Pult_CabinTimerDelta", 0)
+				_remainingSeconds = math.max(1, _remainingSeconds - timerDelta)
+			end
+
+			local pressure = Workspace:GetAttribute("Bal_Pressure")
+			local pMult = if typeof(pressure) == "number" then pressure else 1.0
+			local decayAttr = Workspace:GetAttribute("Bal_S2_HeatDecay")
+			local dMult = if typeof(decayAttr) == "number" then decayAttr else 1.0
 
 			_elapsedSeconds += tickStep
-			_furnaceHeat = math.max(0, _furnaceHeat - heatDecayPerPlayer * tickStep)
+			_furnaceHeat = math.max(0, _furnaceHeat - heatDecayPerPlayer * pMult * dMult * tickStep)
 			updateFurnaceVisuals(_furnaceRef, _furnaceHeat)
 
 			local furnaceOut = _furnaceHeat <= 0

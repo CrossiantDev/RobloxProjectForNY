@@ -16,6 +16,7 @@ local ItemService = require(script.Services.ItemService)
 local CabinMonsterService = require(script.Services.CabinMonsterService)
 local MonsterService = require(script.Services.MonsterService)
 local NoiseService = require(script.Services.NoiseService)
+local PultService = require(script.Services.PultService)
 local RadioTowerHordeService = require(script.Services.RadioTowerHordeService)
 local RadioTowerMinigameService = require(script.Services.RadioTowerMinigameService)
 local RagdollService = require(script.Services.RagdollService)
@@ -67,6 +68,7 @@ local services = {
 	InventoryService,
 	EconomyService,
 	DialogueService,
+	PultService,
 	ZoneService,
 	NoiseService,
 	RagdollService,

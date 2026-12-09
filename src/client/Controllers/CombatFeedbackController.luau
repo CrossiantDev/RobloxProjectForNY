@@ -226,7 +226,12 @@ function CombatFeedbackController.Start()
 			if typeof(mRoot) == "Instance" and mRoot:IsA("BasePart") then
 				playFinisherCamera(mRoot, impactDelay)
 			end
-			AudioController.PlaySfx("JumpscareScream")
+			local screamerMode = Workspace:GetAttribute("ScreamerMode")
+			if screamerMode ~= "Off" then
+				AudioController.PlaySfx("JumpscareScream", {
+					VolumeScale = if screamerMode == "Soft" then 0.35 else 1,
+				})
+			end
 			AudioController.TriggerChaseMusic(10)
 		elseif kind == "FinisherImpact" then
 			if payload.Instakill ~= true then

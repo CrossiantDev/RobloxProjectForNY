@@ -4,6 +4,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
 
 local DialogueConfig = require(ReplicatedStorage.Shared.Config.DialogueConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
@@ -1220,7 +1221,16 @@ function DialogueController.Start()
 	end)
 
 	buildGui(playerGui)
-	playIntroCredits(playerGui)
+
+	if Workspace:GetAttribute("ShiftStarted") == true then
+		playIntroCredits(playerGui)
+	else
+		_trove:Connect(Workspace:GetAttributeChangedSignal("ShiftStarted"), function()
+			if Workspace:GetAttribute("ShiftStarted") == true then
+				playIntroCredits(playerGui)
+			end
+		end)
+	end
 
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
 	if evt ~= nil then
@@ -1244,7 +1254,40 @@ function DialogueController.Start()
 				then data.Anchor
 				else nil
 
-			if (data.Mode == "Quip" or data.Mode == "Corner") and typeof(data.Text) == "string" then
+			if data.Mode == "Mute" then
+				_cornerSeq += 1
+				if _cornerFrame ~= nil then
+					_cornerFrame.Visible = false
+				end
+				if _isQuickQuip then
+					closeDialogue()
+				end
+			elseif data.Mode == "LargeVoice" and typeof(data.Text) == "string" then
+				_activeTree = nil
+				_currentNode = nil
+				_activeAnchor = nil
+				_isQuickQuip = true
+				_isPlayerEcho = false
+				_pendingAutoCloseSeq += 1
+				local closeSeq = _pendingAutoCloseSeq
+				AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.25 })
+				startTypewriter(
+					"Дежурный",
+					data.Text,
+					data.Portrait or "Kiosk",
+					nil,
+					nil,
+					nil,
+					nil
+				)
+				task.delay(data.Duration or 5.5, function()
+					if _pendingAutoCloseSeq == closeSeq and _isQuickQuip then
+						closeDialogue()
+					end
+				end)
+			elseif
+				(data.Mode == "Quip" or data.Mode == "Corner") and typeof(data.Text) == "string"
+			then
 				openQuickQuip(data.Text, data.Portrait, data.Duration)
 			elseif data.Mode == "Poke" and typeof(data.Text) == "string" then
 				openPoke(data.Text, data.Portrait, data.RepeatTreeId, anchor)

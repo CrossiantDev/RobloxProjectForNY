@@ -1,0 +1,723 @@
+--!strict
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TextService = game:GetService("TextService")
+local Workspace = game:GetService("Workspace")
+
+local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
+local PultConfig = require(ReplicatedStorage.Shared.Config.PultConfig)
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local EconomyService = require(script.Parent.EconomyService)
+local GameStateService = require(script.Parent.GameStateService)
+local NoiseService = require(script.Parent.NoiseService)
+local ReviveService = require(script.Parent.ReviveService)
+
+local PultService = {}
+
+local _trove = Trove.new()
+local _initialized = false
+
+local _savedRoles: { [number]: PultConfig.StoryRoleId } = {}
+local _soundReady: { [number]: boolean } = {}
+local _deathsByUser: { [number]: number } = {}
+local _nervesByUser: { [number]: number } = {}
+local _trollBlockedUntil: { [number]: number } = {}
+local _lastActionUse: { [string]: number } = {}
+local _stageActionUses: { [string]: number } = {}
+local _actionLog: { string } = {}
+local _balanceUndo: { { Name: string, Value: number } } = {}
+local _smoothTokens: { [string]: {} } = {}
+
+local _pressureLevel = 3
+local _autoDirector = true
+local _smoothBalance = true
+local _invisibleHand = true
+local _kioskAutoReply = true
+local _screamerMode = "Normal"
+local _midnightAt = 0
+local _activeStage = 1
+
+local function isHost(player: Player): boolean
+	if RunService:IsStudio() then
+		return true
+	end
+	return PultConfig.IsAdminPlayer(player)
+end
+
+local function addLog(text: string)
+	local stamp = os.date("%H:%M:%S")
+	table.insert(_actionLog, 1, string.format("%s %s", tostring(stamp), text))
+	while #_actionLog > 10 do
+		table.remove(_actionLog)
+	end
+end
+
+local function getRoleDisplay(player: Player): string
+	local role = player:GetAttribute("StoryRole")
+	if typeof(role) == "string" then
+		local meta = PultConfig.Roles[role :: PultConfig.StoryRoleId]
+		if meta ~= nil then
+			return meta.Label
+		end
+	end
+	return player.DisplayName
+end
+
+local function assignRole(player: Player, nextRole: PultConfig.StoryRoleId?)
+	local prevRole = player:GetAttribute("StoryRole")
+	if nextRole ~= nil then
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other ~= player and other:GetAttribute("StoryRole") == nextRole then
+				other:SetAttribute("StoryRole", prevRole)
+				if typeof(prevRole) == "string" then
+					_savedRoles[other.UserId] = prevRole :: PultConfig.StoryRoleId
+				else
+					_savedRoles[other.UserId] = nil
+				end
+			end
+		end
+		player:SetAttribute("StoryRole", nextRole)
+		_savedRoles[player.UserId] = nextRole
+	else
+		player:SetAttribute("StoryRole", nil)
+		_savedRoles[player.UserId] = nil
+	end
+end
+
+local function autoAssignRoles()
+	local taken: { [string]: boolean } = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local r = plr:GetAttribute("StoryRole")
+		if typeof(r) == "string" then
+			taken[r] = true
+		end
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr:GetAttribute("StoryRole") == nil then
+			if isHost(plr) and not taken["Host"] then
+				assignRole(plr, "Host")
+				taken["Host"] = true
+			else
+				for _, roleId in ipairs(PultConfig.RoleOrder) do
+					if not taken[roleId] then
+						assignRole(plr, roleId)
+						taken[roleId] = true
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
+local function setBalanceValue(name: string, value: number, smooth: boolean)
+	local def = PultConfig.BalanceDefs[name]
+	if def == nil then
+		return
+	end
+	local clamped = math.clamp(value, def.Min, def.Max)
+	local current = Workspace:GetAttribute("Bal_" .. name)
+	local prevVal = if typeof(current) == "number" then current else def.Default
+	table.insert(_balanceUndo, { Name = name, Value = prevVal })
+	if #_balanceUndo > 15 then
+		table.remove(_balanceUndo, 1)
+	end
+
+	local token = {}
+	_smoothTokens[name] = token
+	if not smooth then
+		Workspace:SetAttribute("Bal_" .. name, clamped)
+		return
+	end
+	task.spawn(function()
+		local steps = 20
+		for i = 1, steps do
+			if _smoothTokens[name] ~= token then
+				return
+			end
+			local interp = prevVal + (clamped - prevVal) * (i / steps)
+			Workspace:SetAttribute("Bal_" .. name, interp)
+			task.wait(0.25)
+		end
+	end)
+end
+
+local function setPressureLevel(level: number)
+	local clamped = math.clamp(math.floor(level), 1, 5)
+	_pressureLevel = clamped
+	local info = PultConfig.PressureLevels[clamped]
+	Workspace:SetAttribute("PressureLevel", clamped)
+	Workspace:SetAttribute("Bal_Pressure", info.Multiplier)
+	addLog("Давление: " .. info.Label)
+end
+
+local function setPaused(paused: boolean)
+	Workspace:SetAttribute("Paused", paused)
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("Model") and desc:GetAttribute("IsMonster") == true then
+			local root = desc:FindFirstChild("HumanoidRootPart")
+			if root ~= nil and root:IsA("BasePart") then
+				root.Anchored = paused
+			end
+		end
+	end
+	addLog(if paused then "ТЕХПЕРЕРЫВ ВКЛ" else "ТЕХПЕРЕРЫВ ВЫКЛ")
+end
+
+local function formatVoiceVariables(raw: string, targetPlayer: Player?): string
+	local targetName = if targetPlayer ~= nil then getRoleDisplay(targetPlayer) else "смена"
+	local deaths = if targetPlayer ~= nil then (_deathsByUser[targetPlayer.UserId] or 0) else 0
+	local leaderName = "никто"
+	local maxDeaths = -1
+	for _, p in ipairs(Players:GetPlayers()) do
+		local d = _deathsByUser[p.UserId] or 0
+		if d > maxDeaths then
+			maxDeaths = d
+			leaderName = getRoleDisplay(p)
+		end
+	end
+	local remMin = if _midnightAt > 0
+		then math.max(0, math.floor((_midnightAt - os.time()) / 60))
+		else 0
+	local toMidnight = string.format("%d мин", remMin)
+
+	local out = raw
+	out = string.gsub(out, "{имя}", targetName)
+	out = string.gsub(out, "{смерти}", tostring(deaths))
+	out = string.gsub(out, "{этап}", tostring(_activeStage))
+	out = string.gsub(out, "{до_полуночи}", toMidnight)
+	out = string.gsub(out, "{лидер}", leaderName)
+	return out
+end
+
+local function resolveTargets(targetUserId: unknown): ({ Player }?, Player?)
+	if typeof(targetUserId) == "number" and targetUserId > 0 then
+		local plr = Players:GetPlayerByUserId(targetUserId)
+		if plr ~= nil then
+			return { plr }, plr
+		end
+	end
+	return nil, nil
+end
+
+local function sendKioskVoice(
+	text: string,
+	emotion: GameTypes.DialoguePortrait,
+	targets: { Player }?,
+	large: boolean?
+)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
+	if evt == nil then
+		return
+	end
+	local payload = {
+		Mode = if large == true then "LargeVoice" else "Corner",
+		Text = text,
+		Portrait = emotion,
+		Duration = if large == true then 6.0 else 5.2,
+	}
+	if targets ~= nil then
+		for _, p in ipairs(targets) do
+			if p.Parent == Players then
+				evt:FireClient(p, payload)
+			end
+		end
+	else
+		evt:FireAllClients(payload)
+	end
+end
+
+local function bumpNerves(player: Player, delta: number)
+	local uid = player.UserId
+	local nextVal = math.clamp((_nervesByUser[uid] or 0) + delta, 0, 5)
+	_nervesByUser[uid] = nextVal
+	if nextVal >= 4 and delta > 0 then
+		_trollBlockedUntil[uid] = os.clock() + 60
+	end
+end
+
+local function detectActiveStage(): number
+	if GameStateService.GetCurrentPhase() == "Finale" then
+		return 5
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		local z = p:GetAttribute("CurrentZone")
+		if z == "Zone_Warehouse" then
+			return 1
+		elseif z == "Zone_Cabin" then
+			return 2
+		elseif z == "Zone_ArchiveArena" then
+			return 3
+		elseif z == "Zone_RadioTower" then
+			return 4
+		end
+	end
+	if GameStateService.IsArchiveCompleted() then
+		return 4
+	elseif GameStateService.IsStageCompleted(2) then
+		return 3
+	elseif GameStateService.IsStageCompleted(1) then
+		return 2
+	end
+	return 1
+end
+
+local function handleStageAction(_host: Player, actionId: string, args: { [string]: any })
+	local meta = PultConfig.GetActionMeta(actionId)
+	if meta == nil then
+		return
+	end
+	local now = os.clock()
+	if _lastActionUse[actionId] ~= nil and now - _lastActionUse[actionId] < meta.Cooldown then
+		return
+	end
+	if meta.Limit ~= nil and (_stageActionUses[actionId] or 0) >= meta.Limit then
+		return
+	end
+
+	local targets, singleTarget = resolveTargets(args.TargetUserId)
+	if meta.Troll == true and singleTarget ~= nil then
+		if (_trollBlockedUntil[singleTarget.UserId] or 0) > now then
+			return
+		end
+		bumpNerves(singleTarget, 1)
+	end
+
+	-- Реальные эффекты действий
+	if actionId == "S1_A2" or actionId == "S3_A1" then
+		NoiseService.Reset()
+	elseif actionId == "S1_A3" then
+		local list = targets or Players:GetPlayers()
+		for _, p in ipairs(list) do
+			local char = p.Character
+			local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+			if hum ~= nil then
+				local old = hum.WalkSpeed
+				hum.WalkSpeed = math.max(old, 21)
+				task.delay(20, function()
+					if hum.Parent ~= nil and hum.WalkSpeed >= 20 then
+						hum.WalkSpeed = 16
+					end
+				end)
+			end
+		end
+	elseif actionId == "S2_A1" then
+		Workspace:SetAttribute(
+			"Pult_HeatDelta",
+			(Workspace:GetAttribute("Pult_HeatDelta") or 0) + 25
+		)
+	elseif actionId == "S2_A2" then
+		for _, p in ipairs(Players:GetPlayers()) do
+			p:SetAttribute("ColdLevel", 0)
+			p:SetAttribute("ThermosUntil", Workspace:GetServerTimeNow() + 25)
+		end
+	elseif actionId == "S2_A3" then
+		Workspace:SetAttribute(
+			"Pult_CabinTimerDelta",
+			(Workspace:GetAttribute("Pult_CabinTimerDelta") or 0) + 15
+		)
+	elseif actionId == "S2_B1" then
+		Workspace:SetAttribute(
+			"Pult_HeatDelta",
+			(Workspace:GetAttribute("Pult_HeatDelta") or 0) - 10
+		)
+	elseif actionId == "S4_A1" then
+		setBalanceValue("S4_CartSpeed", 1.5, false)
+		task.delay(15, function()
+			setBalanceValue("S4_CartSpeed", 1.0, true)
+		end)
+	elseif actionId == "S4_A2" then
+		Workspace:SetAttribute("Pult_ForceEmpReady", os.clock())
+	elseif actionId == "S1_C1" then
+		GameStateService.MarkStageCompleted(1)
+		GameStateService.SetAct(2)
+	elseif actionId == "S2_C1" then
+		GameStateService.MarkStageCompleted(2)
+		GameStateService.SetAct(3)
+	elseif actionId == "S3_C1" then
+		GameStateService.SetRadioTowerCode("6699")
+		Workspace:SetAttribute("RadioTowerUnlocked", true)
+	elseif actionId == "S4_C1" then
+		GameStateService.MarkStageCompleted(3)
+		GameStateService.SetPhase("Finale")
+	end
+
+	_lastActionUse[actionId] = now
+	_stageActionUses[actionId] = (_stageActionUses[actionId] or 0) + 1
+	addLog(string.format("[%s] %s", meta.Code, meta.Label))
+
+	if meta.Troll == true and _invisibleHand and meta.KioskComment ~= nil then
+		sendKioskVoice(meta.KioskComment, meta.KioskEmotion or "KioskSmug", targets, false)
+	end
+end
+
+local function handleCommand(player: Player, payload: unknown)
+	if typeof(payload) ~= "table" then
+		return
+	end
+	local data = payload :: { ActionId: string?, Args: { [string]: any }? }
+	local actionId = data.ActionId
+	if typeof(actionId) ~= "string" then
+		return
+	end
+	local args = if typeof(data.Args) == "table" then data.Args else {}
+
+	-- Подтверждение звука может прислать любой игрок
+	if actionId == "SYS_SOUND_ACK" then
+		_soundReady[player.UserId] = true
+		return
+	end
+
+	if not isHost(player) then
+		return
+	end
+
+	if actionId == "SYS_ROLE" then
+		local uid = tonumber(args.UserId)
+		local target = if uid ~= nil then Players:GetPlayerByUserId(uid) else nil
+		if target == nil then
+			return
+		end
+		local cur = target:GetAttribute("StoryRole")
+		local nextIdx = 1
+		for idx, rId in ipairs(PultConfig.RoleOrder) do
+			if rId == cur then
+				nextIdx = (idx % #PultConfig.RoleOrder) + 1
+				break
+			end
+		end
+		assignRole(target, PultConfig.RoleOrder[nextIdx])
+		addLog(string.format("Роль %s -> %s", target.Name, PultConfig.RoleOrder[nextIdx]))
+	elseif actionId == "SYS_AUTO_ROLES" then
+		autoAssignRoles()
+		addLog("Авто-раздача ролей")
+	elseif actionId == "SYS_SOUND_CHECK" then
+		table.clear(_soundReady)
+		local evt = RemoteNames.GetEvent(RemoteNames.Events.PultState)
+		if evt ~= nil then
+			evt:FireAllClients({ Kind = "SoundCheck" })
+		end
+		sendKioskVoice(
+			"Проверка связи. Если слышите — нажмите «СЛЫШУ».",
+			"Kiosk",
+			nil,
+			false
+		)
+		addLog("Проверка связи")
+	elseif actionId == "SYS_START" then
+		local startStage = tonumber(args.StartStage) or 1
+		autoAssignRoles()
+		Workspace:SetAttribute("ShiftStarted", true)
+		if startStage == 5 then
+			GameStateService.SetPhase("Finale")
+		elseif startStage >= 3 then
+			GameStateService.MarkStageCompleted(1)
+			GameStateService.MarkStageCompleted(2)
+			GameStateService.SetAct(3)
+			if startStage == 4 then
+				GameStateService.SetRadioTowerCode("6699")
+				Workspace:SetAttribute("RadioTowerUnlocked", true)
+			end
+		elseif startStage == 2 then
+			GameStateService.MarkStageCompleted(1)
+			GameStateService.SetAct(2)
+		else
+			GameStateService.SetPhase("Act1")
+		end
+		local evt = RemoteNames.GetEvent(RemoteNames.Events.PultState)
+		if evt ~= nil then
+			evt:FireAllClients({ Kind = "ShiftStarted", StartStage = startStage })
+		end
+		addLog("СТАРТ СМЕНЫ (Этап " .. tostring(startStage) .. ")")
+	elseif actionId == "SYS_MIDNIGHT" then
+		local sec = tonumber(args.Seconds)
+		if sec ~= nil then
+			_midnightAt = os.time() + math.clamp(sec, 0, 86400)
+		end
+	elseif actionId == "SYS_SCREAMER_MODE" then
+		local nextMode = if _screamerMode == "Normal"
+			then "Soft"
+			elseif _screamerMode == "Soft" then "Off"
+			else "Normal"
+		_screamerMode = nextMode
+		Workspace:SetAttribute("ScreamerMode", nextMode)
+		addLog("Скримеры: " .. nextMode)
+	elseif actionId == "G_PAUSE" then
+		setPaused(Workspace:GetAttribute("Paused") ~= true)
+	elseif actionId == "G_PANIC" then
+		for _, p in ipairs(Players:GetPlayers()) do
+			ReviveService.RevivePlayer(p)
+			p:SetAttribute("ColdLevel", 0)
+			local char = p.Character
+			local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+			if hum ~= nil then
+				hum.Health = hum.MaxHealth
+			end
+		end
+		NoiseService.Reset()
+		sendKioskVoice(
+			"Аварийный протокол! Всем поднять головы, 15 секунд передышки.",
+			"KioskHappy",
+			nil,
+			false
+		)
+		addLog("ВСЁ ПЛОХО! Спасение команды")
+	elseif actionId == "G_TOKENS" then
+		for _, p in ipairs(Players:GetPlayers()) do
+			EconomyService.AddTokens(p, 50)
+		end
+		addLog("+50 талонов всем")
+	elseif actionId == "G_REVIVE" then
+		local uid = tonumber(args.UserId)
+		local target = if uid ~= nil then Players:GetPlayerByUserId(uid) else nil
+		if target ~= nil then
+			ReviveService.RevivePlayer(target)
+			addLog("Воскрешён: " .. getRoleDisplay(target))
+		end
+	elseif actionId == "G_TP_TO_HOST" then
+		local uid = tonumber(args.UserId)
+		local target = if uid ~= nil then Players:GetPlayerByUserId(uid) else nil
+		local hChar = player.Character
+		local hRoot = if hChar ~= nil then hChar:FindFirstChild("HumanoidRootPart") else nil
+		if target ~= nil and target.Character ~= nil and hRoot ~= nil and hRoot:IsA("BasePart") then
+			target.Character:PivotTo(hRoot.CFrame * CFrame.new(0, 0, -4))
+			addLog("ТП к хосту: " .. getRoleDisplay(target))
+		end
+	elseif actionId == "G_FINALE_NOW" then
+		GameStateService.SetPhase("Finale")
+		ReviveService.ResetAllToHub()
+		sendKioskVoice(
+			"00:00! Буран прошёл, все к ёлке!",
+			"KioskHappy",
+			nil,
+			true
+		)
+		addLog("ФИНАЛ СЕЙЧАС")
+	elseif actionId == "BAL_PRESSURE" then
+		local delta = tonumber(args.Delta) or 0
+		setPressureLevel(_pressureLevel + delta)
+	elseif actionId == "BAL_SET" then
+		if typeof(args.Name) == "string" and typeof(args.Value) == "number" then
+			setBalanceValue(args.Name, args.Value, _smoothBalance)
+			addLog(string.format("Баланс %s = %.2f", args.Name, args.Value))
+		end
+	elseif actionId == "BAL_RESET" then
+		if typeof(args.Name) == "string" then
+			local def = PultConfig.BalanceDefs[args.Name]
+			if def ~= nil then
+				setBalanceValue(args.Name, def.Default, false)
+			end
+		end
+	elseif actionId == "BAL_UNDO" then
+		local last = table.remove(_balanceUndo)
+		if last ~= nil then
+			_smoothTokens[last.Name] = {}
+			Workspace:SetAttribute("Bal_" .. last.Name, last.Value)
+			addLog("Отмена: " .. last.Name)
+		end
+	elseif actionId == "BAL_TOGGLE_AUTO" then
+		_autoDirector = not _autoDirector
+		Workspace:SetAttribute("AutoDirector", _autoDirector)
+	elseif actionId == "BAL_TOGGLE_SMOOTH" then
+		_smoothBalance = not _smoothBalance
+		Workspace:SetAttribute("SmoothBalance", _smoothBalance)
+	elseif actionId == "V_TOGGLE_AUTO" then
+		_kioskAutoReply = not _kioskAutoReply
+		Workspace:SetAttribute("KioskAutoReply", _kioskAutoReply)
+	elseif actionId == "V_TOGGLE_INVISIBLE" then
+		_invisibleHand = not _invisibleHand
+		Workspace:SetAttribute("InvisibleHand", _invisibleHand)
+	elseif actionId == "V_PRESET" then
+		local rawText = args.Text
+		local emotion = (args.Emotion or "Kiosk") :: GameTypes.DialoguePortrait
+		if typeof(rawText) == "string" and rawText ~= "" then
+			local targets, single = resolveTargets(args.TargetUserId)
+			local formatted = formatVoiceVariables(rawText, single)
+			sendKioskVoice(formatted, emotion, targets, args.Large == true)
+			addLog("Голос: " .. string.sub(formatted, 1, 24))
+		end
+	elseif actionId == "V_FREE" then
+		local rawText = args.Text
+		local emotion = (args.Emotion or "Kiosk") :: GameTypes.DialoguePortrait
+		if typeof(rawText) ~= "string" then
+			return
+		end
+		local len = utf8.len(rawText)
+		if len == nil or len == 0 or len > 80 then
+			return
+		end
+		local targets, single = resolveTargets(args.TargetUserId)
+		local formatted = formatVoiceVariables(rawText, single)
+		task.spawn(function()
+			local ok, filterObj = pcall(function()
+				return TextService:FilterStringAsync(formatted, player.UserId)
+			end)
+			if not ok or filterObj == nil then
+				return
+			end
+			local ok2, safe = pcall(function()
+				return filterObj:GetNonChatStringForBroadcastAsync()
+			end)
+			if ok2 and typeof(safe) == "string" then
+				sendKioskVoice(safe, emotion, targets, args.Large == true)
+				addLog("Свой текст: " .. string.sub(safe, 1, 22))
+			end
+		end)
+	elseif actionId == "V_MUTE" then
+		local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
+		if evt ~= nil then
+			evt:FireAllClients({ Mode = "Mute" })
+		end
+	else
+		handleStageAction(player, actionId, args)
+	end
+end
+
+local function buildSnapshot(): { [string]: any }
+	_activeStage = detectActiveStage()
+	local playersInfo = {}
+	local now = os.clock()
+	for _, p in ipairs(Players:GetPlayers()) do
+		local char = p.Character
+		local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+		local alive = hum ~= nil and hum.Health > 0 and p:GetAttribute("IsDowned") ~= true
+		table.insert(playersInfo, {
+			UserId = p.UserId,
+			Name = p.Name,
+			DisplayName = p.DisplayName,
+			Role = p:GetAttribute("StoryRole"),
+			Alive = alive,
+			Downed = p:GetAttribute("IsDowned") == true,
+			SoundReady = _soundReady[p.UserId] == true,
+			Nerves = _nervesByUser[p.UserId] or 0,
+			TrollBlocked = (_trollBlockedUntil[p.UserId] or 0) > now,
+		})
+	end
+
+	local cdRemaining: { [string]: number } = {}
+	for _, meta in ipairs(PultConfig.StageActions) do
+		local last = _lastActionUse[meta.Id]
+		if last ~= nil then
+			local rem = meta.Cooldown - (now - last)
+			if rem > 0 then
+				cdRemaining[meta.Id] = math.ceil(rem)
+			end
+		end
+	end
+
+	local balValues: { [string]: number } = {}
+	for id, def in pairs(PultConfig.BalanceDefs) do
+		local v = Workspace:GetAttribute("Bal_" .. id)
+		balValues[id] = if typeof(v) == "number" then v else def.Default
+	end
+
+	local remMidnight = if _midnightAt > 0 then math.max(0, _midnightAt - os.time()) else -1
+
+	return {
+		Kind = "Snapshot",
+		ShiftStarted = Workspace:GetAttribute("ShiftStarted") == true,
+		Paused = Workspace:GetAttribute("Paused") == true,
+		Stage = _activeStage,
+		Phase = GameStateService.GetCurrentPhase(),
+		PressureLevel = _pressureLevel,
+		PressureMult = PultConfig.PressureLevels[_pressureLevel].Multiplier,
+		AutoDirector = _autoDirector,
+		SmoothBalance = _smoothBalance,
+		InvisibleHand = _invisibleHand,
+		KioskAutoReply = _kioskAutoReply,
+		ScreamerMode = _screamerMode,
+		Players = playersInfo,
+		Cooldowns = cdRemaining,
+		Uses = table.clone(_stageActionUses),
+		BalanceValues = balValues,
+		Log = table.clone(_actionLog),
+		MidnightRemainingSec = remMidnight,
+	}
+end
+
+function PultService.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+
+	Workspace:SetAttribute("ShiftStarted", false)
+	Workspace:SetAttribute("Paused", false)
+	Workspace:SetAttribute("PressureLevel", _pressureLevel)
+	Workspace:SetAttribute("Bal_Pressure", 1.0)
+	Workspace:SetAttribute("AutoDirector", _autoDirector)
+	Workspace:SetAttribute("SmoothBalance", _smoothBalance)
+	Workspace:SetAttribute("InvisibleHand", _invisibleHand)
+	Workspace:SetAttribute("KioskAutoReply", _kioskAutoReply)
+	Workspace:SetAttribute("ScreamerMode", _screamerMode)
+
+	for id, def in pairs(PultConfig.BalanceDefs) do
+		Workspace:SetAttribute("Bal_" .. id, def.Default)
+	end
+end
+
+function PultService.Start()
+	local function onPlayerAdded(player: Player)
+		if isHost(player) then
+			player:SetAttribute("IsPultAdmin", true)
+		end
+		local saved = _savedRoles[player.UserId]
+		if saved ~= nil then
+			player:SetAttribute("StoryRole", saved)
+			addLog("Вернулся: " .. player.Name .. " (" .. saved .. ")")
+		end
+		_trove:Connect(player:GetAttributeChangedSignal("IsDowned"), function()
+			if player:GetAttribute("IsDowned") == true then
+				_deathsByUser[player.UserId] = (_deathsByUser[player.UserId] or 0) + 1
+				bumpNerves(player, 1)
+			end
+		end)
+	end
+
+	_trove:Connect(Players.PlayerAdded, onPlayerAdded)
+	for _, p in ipairs(Players:GetPlayers()) do
+		onPlayerAdded(p)
+	end
+
+	local cmdEvt = RemoteNames.GetEvent(RemoteNames.Events.PultCommand)
+	if cmdEvt ~= nil then
+		_trove:Connect(cmdEvt.OnServerEvent, handleCommand)
+	end
+
+	-- Снимок состояния админам каждые 0.5с + спад «Нервов» каждые 60с
+	local lastNerveDecay = os.clock()
+	_trove:Add(task.spawn(function()
+		while true do
+			task.wait(0.5)
+			local now = os.clock()
+			if now - lastNerveDecay >= 60 then
+				lastNerveDecay = now
+				for uid, val in pairs(_nervesByUser) do
+					if val > 0 then
+						_nervesByUser[uid] = val - 1
+					end
+				end
+			end
+
+			local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.PultState)
+			if stateEvt ~= nil then
+				local snap = buildSnapshot()
+				for _, p in ipairs(Players:GetPlayers()) do
+					if isHost(p) then
+						stateEvt:FireClient(p, snap)
+					end
+				end
+			end
+		end
+	end))
+end
+
+function PultService.Destroy()
+	_trove:Clean()
+end
+
+return PultService

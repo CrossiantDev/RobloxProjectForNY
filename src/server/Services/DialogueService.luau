@@ -120,6 +120,9 @@ local function trySendCorner(
 	if entry == nil then
 		return false
 	end
+	if not priority and Workspace:GetAttribute("KioskAutoReply") == false then
+		return false
+	end
 	local now = os.clock()
 	if not priority then
 		if now - _lastGlobalCornerAt < GLOBAL_CORNER_COOLDOWN then
@@ -181,20 +184,24 @@ function DialogueService.TriggerVictoryQuip(stageKey: string, targets: { Player 
 end
 
 function DialogueService.TriggerPlayerDowned(player: Player, targets: { Player }?)
+	local storyRole = player:GetAttribute("StoryRole")
 	local nameLower = string.lower(player.DisplayName .. " " .. player.Name)
 	local namedEntry: DialogueConfig.QuipEntry? = nil
 	if
-		string.find(nameLower, "алис", 1, true) ~= nil
+		storyRole == "Alisa"
+		or string.find(nameLower, "алис", 1, true) ~= nil
 		or string.find(nameLower, "alis", 1, true) ~= nil
 	then
 		namedEntry = DialogueConfig.Reactions.PlayerDownedNamed.alisa
 	elseif
-		string.find(nameLower, "лиз", 1, true) ~= nil
+		storyRole == "Liza"
+		or string.find(nameLower, "лиз", 1, true) ~= nil
 		or string.find(nameLower, "liz", 1, true) ~= nil
 	then
 		namedEntry = DialogueConfig.Reactions.PlayerDownedNamed.liza
 	elseif
-		string.find(nameLower, "макс", 1, true) ~= nil
+		storyRole == "Max"
+		or string.find(nameLower, "макс", 1, true) ~= nil
 		or string.find(nameLower, "max", 1, true) ~= nil
 	then
 		namedEntry = DialogueConfig.Reactions.PlayerDownedNamed.max
