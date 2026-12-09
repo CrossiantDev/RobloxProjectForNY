@@ -983,31 +983,46 @@ local function buildSharedOverlay(playerGui: PlayerGui)
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "PultSharedOverlay"
 	gui.ResetOnSpawn = false
-	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	gui.IgnoreGuiInset = true
 	gui.DisplayOrder = 30
 	gui.Parent = playerGui
 	_trove:Add(gui)
 
+	-- Для обычных игроков — чёрный экран ожидания, пока ведущий не нажмёт Старт
+	-- У самого ведущего экрана нет, чтобы он видел хаб и настраивал пульт
 	local waitBar = Instance.new("Frame")
 	waitBar.Name = "WaitingForHost"
-	waitBar.Visible = Workspace:GetAttribute("ShiftStarted") ~= true
-	waitBar.AnchorPoint = Vector2.new(0.5, 0)
-	waitBar.Position = UDim2.fromScale(0.5, 0.02)
-	waitBar.Size = UDim2.fromScale(0.52, 0.065)
+	waitBar.Visible = (not _isAdmin) and (Workspace:GetAttribute("ShiftStarted") ~= true)
+	waitBar.Size = UDim2.fromScale(1, 1)
 	waitBar.BackgroundColor3 = PAL.Screen
+	waitBar.BorderSizePixel = 0
 	waitBar.Parent = gui
-	addStroke(waitBar, PAL.Amber, 2)
 	_waitBanner = waitBar
 
 	local waitLbl = Instance.new("TextLabel")
-	waitLbl.Size = UDim2.fromScale(1, 1)
+	waitLbl.AnchorPoint = Vector2.new(0.5, 0.5)
+	waitLbl.Position = UDim2.fromScale(0.5, 0.46)
+	waitLbl.Size = UDim2.fromScale(0.76, 0.12)
 	waitLbl.BackgroundTransparency = 1
 	waitLbl.FontFace = PIXEL_FONT
 	waitLbl.TextScaled = true
+	waitLbl.TextWrapped = true
 	waitLbl.TextColor3 = PAL.Amber
 	waitLbl.Text = "ОЖИДАНИЕ НАЧАЛЬНИКА СМЕНЫ..."
 	waitLbl.Parent = waitBar
-	addTextLimit(waitLbl, 8, 14)
+	addTextLimit(waitLbl, 10, 22)
+
+	local waitSub = Instance.new("TextLabel")
+	waitSub.AnchorPoint = Vector2.new(0.5, 0.5)
+	waitSub.Position = UDim2.fromScale(0.5, 0.56)
+	waitSub.Size = UDim2.fromScale(0.68, 0.06)
+	waitSub.BackgroundTransparency = 1
+	waitSub.FontFace = PIXEL_FONT
+	waitSub.TextScaled = true
+	waitSub.TextColor3 = PAL.Muted
+	waitSub.Text = "Смена №66 скоро начнётся"
+	waitSub.Parent = waitBar
+	addTextLimit(waitSub, 8, 13)
 
 	local pauseOv = Instance.new("Frame")
 	pauseOv.Name = "PauseOverlay"
@@ -1360,7 +1375,7 @@ function PultController.Start()
 
 	_trove:Connect(Workspace:GetAttributeChangedSignal("ShiftStarted"), function()
 		if _waitBanner ~= nil then
-			_waitBanner.Visible = Workspace:GetAttribute("ShiftStarted") ~= true
+			_waitBanner.Visible = not _isAdmin and (Workspace:GetAttribute("ShiftStarted") ~= true)
 		end
 	end)
 
