@@ -70,6 +70,7 @@ local _selectedTargetUserId = 0 -- 0 = ВСЕМ
 local _selectedEmotion: GameTypes.DialoguePortrait = "KioskSmug"
 local _selectedVoiceCategory = "Подкол"
 local _voiceLarge = false
+local _isHoldingAction = false
 
 local _lastSnap: { [string]: any }? = nil
 
@@ -164,6 +165,7 @@ local function bindHoldButton(btn: TextButton, seconds: number, onConfirm: () ->
 			return
 		end
 		holding = true
+		_isHoldingAction = true
 		local started = os.clock()
 		task.spawn(function()
 			while holding and btn.Parent ~= nil do
@@ -171,6 +173,7 @@ local function bindHoldButton(btn: TextButton, seconds: number, onConfirm: () ->
 				fill.Size = UDim2.fromScale(p, 1)
 				if p >= 1 then
 					holding = false
+					_isHoldingAction = false
 					fill.Size = UDim2.fromScale(0, 1)
 					AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.7 })
 					onConfirm()
@@ -178,13 +181,18 @@ local function bindHoldButton(btn: TextButton, seconds: number, onConfirm: () ->
 				end
 				task.wait()
 			end
+			_isHoldingAction = false
 			if fill.Parent ~= nil then
 				fill.Size = UDim2.fromScale(0, 1)
 			end
 		end)
 	end)
-	btn.InputEnded:Connect(function()
-		holding = false
+	btn.InputEnded:Connect(function(input: InputObject)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+			holding = false
+			_isHoldingAction = false
+		end
 	end)
 end
 
@@ -1376,7 +1384,7 @@ function PultController.Start()
 			elseif data.Kind == "Snapshot" and _isAdmin then
 				_lastSnap = data
 				updateHeadersFromSnapshot(data)
-				if _viewMode == "Open" then
+				if _viewMode == "Open" and not _isHoldingAction then
 					rebuildActiveTab()
 				end
 			end
