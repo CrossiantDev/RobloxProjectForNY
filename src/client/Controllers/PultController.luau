@@ -71,6 +71,8 @@ local _selectedEmotion: GameTypes.DialoguePortrait = "KioskSmug"
 local _selectedVoiceCategory = "Подкол"
 local _voiceLarge = false
 local _isHoldingAction = false
+local _voiceDraftText = ""
+local _uiFreezeUntil = 0
 
 local _lastSnap: { [string]: any }? = nil
 
@@ -144,6 +146,10 @@ local function makePixelButton(
 	pad.PaddingTop = UDim.new(0, 4)
 	pad.PaddingBottom = UDim.new(0, 4)
 	pad.Parent = btn
+
+	btn.InputBegan:Connect(function()
+		_uiFreezeUntil = math.max(_uiFreezeUntil, os.clock() + 1.4)
+	end)
 	return btn
 end
 
@@ -658,11 +664,72 @@ local function buildTabBalance(scroll: ScrollingFrame, snap: { [string]: any })
 	end)
 end
 
+local function buildTargetBar(parent: Instance, snap: { [string]: any }, order: number): number
+	local pList = if typeof(snap.Players) == "table" then snap.Players else {}
+	local bar = Instance.new("Frame")
+	bar.LayoutOrder = order
+	bar.Size = UDim2.new(1, 0, 0, 28)
+	bar.BackgroundTransparency = 1
+	bar.Parent = parent
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.Padding = UDim.new(0.012, 0)
+	layout.Parent = bar
+
+	local total = math.min(4, #pList) + 1
+	local w = math.clamp((1 - 0.012 * (total - 1)) / total, 0.18, 0.48)
+
+	local allBtn = makePixelButton(
+		bar,
+		"ВСЕМ",
+		if _selectedTargetUserId == 0 then PAL.VoiceBg else PAL.DarkBtn,
+		if _selectedTargetUserId == 0 then PAL.Yellow else PAL.Muted,
+		if _selectedTargetUserId == 0 then PAL.Yellow else PAL.White,
+		28
+	)
+	allBtn.Size = UDim2.fromScale(w, 1)
+	allBtn.Activated:Connect(function()
+		_selectedTargetUserId = 0
+		_uiFreezeUntil = os.clock() + 0.6
+		rebuildActiveTab()
+	end)
+
+	for i = 1, math.min(4, #pList) do
+		local p = pList[i]
+		local roleId = p.Role
+		local roleMeta = if typeof(roleId) == "string"
+			then PultConfig.Roles[roleId :: PultConfig.StoryRoleId]
+			else nil
+		local label = if roleMeta ~= nil then roleMeta.Label else string.sub(tostring(p.Name), 1, 6)
+		local col = if roleMeta ~= nil then roleMeta.Color else PAL.White
+		local isSel = (_selectedTargetUserId == p.UserId)
+
+		local pb = makePixelButton(
+			bar,
+			label,
+			if isSel then PAL.VoiceBg else PAL.DarkBtn,
+			if isSel then PAL.Yellow else col,
+			if isSel then PAL.Yellow else col,
+			28
+		)
+		pb.Size = UDim2.fromScale(w, 1)
+		pb.Activated:Connect(function()
+			_selectedTargetUserId = p.UserId
+			_uiFreezeUntil = os.clock() + 0.6
+			rebuildActiveTab()
+		end)
+	end
+	return order + 1
+end
+
 local function buildTabStage(scroll: ScrollingFrame, snap: { [string]: any })
 	local order = 1
 	local curStage = math.clamp(tonumber(snap.Stage) or 1, 1, 4)
 	local cds = if typeof(snap.Cooldowns) == "table" then snap.Cooldowns else {}
 	local uses = if typeof(snap.Uses) == "table" then snap.Uses else {}
+
+	order = buildTargetBar(scroll, snap, order)
 
 	local invBtn = makePixelButton(
 		scroll,
@@ -740,6 +807,7 @@ end
 
 local function buildTabVoice(scroll: ScrollingFrame, snap: { [string]: any })
 	local order = 1
+	order = buildTargetBar(scroll, snap, order)
 	makeSectionHeader(scroll, "ЭМОЦИЯ ДЕЖУРНОГО", order)
 	order += 1
 
@@ -785,12 +853,19 @@ local function buildTabVoice(scroll: ScrollingFrame, snap: { [string]: any })
 	box.TextScaled = true
 	box.ClearTextOnFocus = false
 	box.PlaceholderText = "Введи реплику..."
-	box.Text = ""
+	box.Text = _voiceDraftText
 	box.TextColor3 = PAL.White
 	box.Parent = scroll
 	addStroke(box, PAL.Voice, 2)
 	addTextLimit(box, 8, 12)
 	_voiceInputBox = box
+	box:GetPropertyChangedSignal("Text"):Connect(function()
+		_voiceDraftText = box.Text
+		_uiFreezeUntil = math.max(_uiFreezeUntil, os.clock() + 1.5)
+	end)
+	box.Focused:Connect(function()
+		_uiFreezeUntil = math.max(_uiFreezeUntil, os.clock() + 2.0)
+	end)
 
 	local sendRow = Instance.new("Frame")
 	sendRow.LayoutOrder = order
@@ -803,14 +878,21 @@ local function buildTabVoice(scroll: ScrollingFrame, snap: { [string]: any })
 		makePixelButton(sendRow, "▶ ОТПРАВИТЬ", PAL.HelpBg, PAL.Help, PAL.Yellow, 36)
 	sendBtn.Size = UDim2.fromScale(0.42, 1)
 	sendBtn.Activated:Connect(function()
-		if _voiceInputBox ~= nil and _voiceInputBox.Text ~= "" then
+		local textToSend = if _voiceInputBox ~= nil and _voiceInputBox.Text ~= ""
+			then _voiceInputBox.Text
+			else _voiceDraftText
+		if textToSend ~= "" then
+			AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.6 })
 			sendCmd("V_FREE", {
-				Text = _voiceInputBox.Text,
+				Text = textToSend,
 				Emotion = _selectedEmotion,
 				TargetUserId = _selectedTargetUserId,
 				Large = _voiceLarge,
 			})
-			_voiceInputBox.Text = ""
+			_voiceDraftText = ""
+			if _voiceInputBox ~= nil then
+				_voiceInputBox.Text = ""
+			end
 		end
 	end)
 
@@ -1396,10 +1478,21 @@ function PultController.Start()
 				if _soundCheckBtn ~= nil then
 					_soundCheckBtn.Visible = true
 				end
+			elseif data.Kind == "PlaySfx" and typeof(data.SfxId) == "string" then
+				AudioController.PlaySfx(data.SfxId, {
+					VolumeScale = if typeof(data.VolumeScale) == "number"
+						then data.VolumeScale
+						else 0.9,
+				})
 			elseif data.Kind == "Snapshot" and _isAdmin then
 				_lastSnap = data
 				updateHeadersFromSnapshot(data)
-				if _viewMode == "Open" and not _isHoldingAction then
+				if
+					_viewMode == "Open"
+					and not _isHoldingAction
+					and _activeTab ~= "Voice"
+					and os.clock() >= _uiFreezeUntil
+				then
 					rebuildActiveTab()
 				end
 			end

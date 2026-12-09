@@ -797,6 +797,15 @@ function RadioTowerMinigameService.Abort()
 	finishRound(false, "Сопровождение к Радиовышке прервано")
 end
 
+function RadioTowerMinigameService.ForceComplete()
+	if _active then
+		finishRound(
+			true,
+			"Радиовышка засчитана начальником смены!"
+		)
+	end
+end
+
 function RadioTowerMinigameService.Init()
 	if _initialized then
 		return

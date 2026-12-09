@@ -1044,6 +1044,12 @@ function ArchiveMinigameService.Abort()
 	finishRound(false, "Поиск в Архиве прерван")
 end
 
+function ArchiveMinigameService.ForceComplete()
+	if _active then
+		finishRound(true, "Код Архива засчитан начальником смены!")
+	end
+end
+
 function ArchiveMinigameService.Init()
 	if _initialized then
 		return

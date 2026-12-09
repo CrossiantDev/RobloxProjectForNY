@@ -1557,6 +1557,12 @@ function WarehouseMinigameService.Abort()
 	finishRound(false, "Смена на складе отменена")
 end
 
+function WarehouseMinigameService.ForceComplete()
+	if _active then
+		finishRound(true, "Склад засчитан начальником смены!")
+	end
+end
+
 function WarehouseMinigameService.Init()
 	if _initialized then
 		return

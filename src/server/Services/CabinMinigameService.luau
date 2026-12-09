@@ -1496,6 +1496,15 @@ function CabinMinigameService.Abort()
 	finishRound(false, "Оборона дома прервана")
 end
 
+function CabinMinigameService.ForceComplete()
+	if _active then
+		finishRound(
+			true,
+			"Оборона дома засчитана начальником смены!"
+		)
+	end
+end
+
 function CabinMinigameService.Init()
 	if _initialized then
 		return

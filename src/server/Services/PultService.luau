@@ -11,10 +11,16 @@ local PultConfig = require(ReplicatedStorage.Shared.Config.PultConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local ArchiveMinigameService = require(script.Parent.ArchiveMinigameService)
+local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
+local CabinMinigameService = require(script.Parent.CabinMinigameService)
 local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
+local MonsterService = require(script.Parent.MonsterService)
 local NoiseService = require(script.Parent.NoiseService)
+local RadioTowerMinigameService = require(script.Parent.RadioTowerMinigameService)
 local ReviveService = require(script.Parent.ReviveService)
+local WarehouseMinigameService = require(script.Parent.WarehouseMinigameService)
 
 local PultService = {}
 
@@ -231,6 +237,27 @@ local function sendKioskVoice(
 	end
 end
 
+local function playSfxForTargets(sfxId: string, targets: { Player }?, volScale: number?)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.PultState)
+	if evt == nil then
+		return
+	end
+	local payload = {
+		Kind = "PlaySfx",
+		SfxId = sfxId,
+		VolumeScale = volScale or 0.9,
+	}
+	if targets ~= nil then
+		for _, p in ipairs(targets) do
+			if p.Parent == Players then
+				evt:FireClient(p, payload)
+			end
+		end
+	else
+		evt:FireAllClients(payload)
+	end
+end
+
 local function bumpNerves(player: Player, delta: number)
 	local uid = player.UserId
 	local nextVal = math.clamp((_nervesByUser[uid] or 0) + delta, 0, 5)
@@ -243,6 +270,15 @@ end
 local function detectActiveStage(): number
 	if GameStateService.GetCurrentPhase() == "Finale" then
 		return 5
+	end
+	if WarehouseMinigameService.IsActive() then
+		return 1
+	elseif CabinMinigameService.IsActive() then
+		return 2
+	elseif ArchiveMinigameService.IsActive() then
+		return 3
+	elseif RadioTowerMinigameService.IsActive() then
+		return 4
 	end
 	for _, p in ipairs(Players:GetPlayers()) do
 		local z = p:GetAttribute("CurrentZone")
@@ -266,7 +302,7 @@ local function detectActiveStage(): number
 	return 1
 end
 
-local function handleStageAction(_host: Player, actionId: string, args: { [string]: any })
+local function handleStageAction(host: Player, actionId: string, args: { [string]: any })
 	local meta = PultConfig.GetActionMeta(actionId)
 	if meta == nil then
 		return
@@ -287,8 +323,11 @@ local function handleStageAction(_host: Player, actionId: string, args: { [strin
 		bumpNerves(singleTarget, 1)
 	end
 
-	-- Реальные эффекты действий
-	if actionId == "S1_A2" or actionId == "S3_A1" then
+	-- Этап 1: Склад #66
+	if actionId == "S1_A1" then
+		MonsterService.Stun(15)
+		MonsterService.ResetToFarWaypoint()
+	elseif actionId == "S1_A2" then
 		NoiseService.Reset()
 	elseif actionId == "S1_A3" then
 		local list = targets or Players:GetPlayers()
@@ -296,8 +335,7 @@ local function handleStageAction(_host: Player, actionId: string, args: { [strin
 			local char = p.Character
 			local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 			if hum ~= nil then
-				local old = hum.WalkSpeed
-				hum.WalkSpeed = math.max(old, 21)
+				hum.WalkSpeed = 21
 				task.delay(20, function()
 					if hum.Parent ~= nil and hum.WalkSpeed >= 20 then
 						hum.WalkSpeed = 16
@@ -305,6 +343,24 @@ local function handleStageAction(_host: Player, actionId: string, args: { [strin
 				end)
 			end
 		end
+	elseif actionId == "S1_B1" then
+		playSfxForTargets("MonsterGrowl", targets, 0.9)
+	elseif actionId == "S1_B2" then
+		playSfxForTargets("StaticGlitch", targets, 0.9)
+	elseif actionId == "S1_C1" then
+		if WarehouseMinigameService.IsActive() then
+			WarehouseMinigameService.ForceComplete()
+		else
+			GameStateService.MarkStageCompleted(1)
+			GameStateService.SetAct(2)
+		end
+	elseif actionId == "S1_C2" then
+		WarehouseMinigameService.Abort()
+		task.delay(0.6, function()
+			WarehouseMinigameService.StartRound(host)
+		end)
+
+	-- Этап 2: Дом / Котельная
 	elseif actionId == "S2_A1" then
 		Workspace:SetAttribute(
 			"Pult_HeatDelta",
@@ -325,6 +381,47 @@ local function handleStageAction(_host: Player, actionId: string, args: { [strin
 			"Pult_HeatDelta",
 			(Workspace:GetAttribute("Pult_HeatDelta") or 0) - 10
 		)
+		playSfxForTargets("MetalDoorOpen", targets, 0.95)
+	elseif actionId == "S2_B2" then
+		playSfxForTargets("MonsterImpact", targets, 0.75)
+	elseif actionId == "S2_C1" then
+		if CabinMinigameService.IsActive() then
+			CabinMinigameService.ForceComplete()
+		else
+			GameStateService.MarkStageCompleted(2)
+			GameStateService.SetAct(3)
+		end
+	elseif actionId == "S2_C2" then
+		CabinMinigameService.Abort()
+		task.delay(0.6, function()
+			CabinMinigameService.StartRound(host)
+		end)
+
+	-- Этап 3: Архив #66
+	elseif actionId == "S3_A1" then
+		NoiseService.Reset()
+		ArchiveMonsterService.Stun(12)
+	elseif actionId == "S3_A2" then
+		ArchiveMonsterService.ResetToFarWaypoint()
+		playSfxForTargets("RadarBeep", targets, 0.7)
+	elseif actionId == "S3_B1" then
+		playSfxForTargets("Heartbeat", targets, 0.95)
+	elseif actionId == "S3_B2" then
+		playSfxForTargets("Defeat", targets, 0.7)
+	elseif actionId == "S3_C1" then
+		if ArchiveMinigameService.IsActive() then
+			ArchiveMinigameService.ForceComplete()
+		else
+			GameStateService.SetRadioTowerCode("6699")
+			Workspace:SetAttribute("RadioTowerUnlocked", true)
+		end
+	elseif actionId == "S3_C2" then
+		ArchiveMinigameService.Abort()
+		task.delay(0.6, function()
+			ArchiveMinigameService.StartRound(host)
+		end)
+
+	-- Этап 4: Радиовышка
 	elseif actionId == "S4_A1" then
 		setBalanceValue("S4_CartSpeed", 1.5, false)
 		task.delay(15, function()
@@ -332,18 +429,22 @@ local function handleStageAction(_host: Player, actionId: string, args: { [strin
 		end)
 	elseif actionId == "S4_A2" then
 		Workspace:SetAttribute("Pult_ForceEmpReady", os.clock())
-	elseif actionId == "S1_C1" then
-		GameStateService.MarkStageCompleted(1)
-		GameStateService.SetAct(2)
-	elseif actionId == "S2_C1" then
-		GameStateService.MarkStageCompleted(2)
-		GameStateService.SetAct(3)
-	elseif actionId == "S3_C1" then
-		GameStateService.SetRadioTowerCode("6699")
-		Workspace:SetAttribute("RadioTowerUnlocked", true)
+	elseif actionId == "S4_B1" then
+		playSfxForTargets("MonsterGrowl", targets, 0.85)
+	elseif actionId == "S4_B2" then
+		playSfxForTargets("EmpBlast", targets, 0.75)
 	elseif actionId == "S4_C1" then
-		GameStateService.MarkStageCompleted(3)
-		GameStateService.SetPhase("Finale")
+		if RadioTowerMinigameService.IsActive() then
+			RadioTowerMinigameService.ForceComplete()
+		else
+			GameStateService.MarkStageCompleted(3)
+			GameStateService.SetPhase("Finale")
+		end
+	elseif actionId == "S4_C2" then
+		RadioTowerMinigameService.Abort()
+		task.delay(0.6, function()
+			RadioTowerMinigameService.StartRound(host)
+		end)
 	end
 
 	_lastActionUse[actionId] = now
@@ -366,7 +467,6 @@ local function handleCommand(player: Player, payload: unknown)
 	end
 	local args = if typeof(data.Args) == "table" then data.Args else {}
 
-	-- Подтверждение звука может прислать любой игрок
 	if actionId == "SYS_SOUND_ACK" then
 		_soundReady[player.UserId] = true
 		return
@@ -459,6 +559,8 @@ local function handleCommand(player: Player, payload: unknown)
 			end
 		end
 		NoiseService.Reset()
+		MonsterService.Stun(15)
+		ArchiveMonsterService.Stun(15)
 		sendKioskVoice(
 			"Аварийный протокол! Всем поднять головы, 15 секунд передышки.",
 			"KioskHappy",
@@ -548,6 +650,7 @@ local function handleCommand(player: Player, payload: unknown)
 		end
 		local len = utf8.len(rawText)
 		if len == nil or len == 0 or len > 80 then
+			addLog("Текст пуст или >80 симв.")
 			return
 		end
 		local targets, single = resolveTargets(args.TargetUserId)
@@ -557,14 +660,33 @@ local function handleCommand(player: Player, payload: unknown)
 				return TextService:FilterStringAsync(formatted, player.UserId)
 			end)
 			if not ok or filterObj == nil then
+				addLog("Фильтр Roblox отклонил текст")
 				return
 			end
 			local ok2, safe = pcall(function()
 				return filterObj:GetNonChatStringForBroadcastAsync()
 			end)
-			if ok2 and typeof(safe) == "string" then
+			if ok2 and typeof(safe) == "string" and safe ~= "" then
 				sendKioskVoice(safe, emotion, targets, args.Large == true)
 				addLog("Свой текст: " .. string.sub(safe, 1, 22))
+			else
+				-- Запасной вариант по конкретному игроку, если Broadcast вернул ошибку
+				local recipList = targets or Players:GetPlayers()
+				local sentAny = false
+				for _, recip in ipairs(recipList) do
+					local ok3, chatStr = pcall(function()
+						return filterObj:GetChatForUserAsync(recip.UserId)
+					end)
+					if ok3 and typeof(chatStr) == "string" and chatStr ~= "" then
+						sendKioskVoice(chatStr, emotion, { recip }, args.Large == true)
+						sentAny = true
+					end
+				end
+				addLog(
+					if sentAny
+						then "Свой текст (чат-фильтр)"
+						else "Ошибка фильтра Roblox"
+				)
 			end
 		end)
 	elseif actionId == "V_MUTE" then
@@ -688,7 +810,6 @@ function PultService.Start()
 		_trove:Connect(cmdEvt.OnServerEvent, handleCommand)
 	end
 
-	-- Снимок состояния админам каждые 0.5с + спад «Нервов» каждые 60с
 	local lastNerveDecay = os.clock()
 	_trove:Add(task.spawn(function()
 		while true do
