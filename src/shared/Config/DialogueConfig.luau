@@ -53,6 +53,105 @@ DialogueConfig.Trees = {
 			},
 		},
 	} :: GameTypes.DialogueTree,
+	KioskAct2 = {
+		Id = "KioskAct2",
+		StartNodeId = "act2_1",
+		Nodes = {
+			act2_1 = {
+				Id = "act2_1",
+				Speaker = "Киоск «Дежурный»",
+				Text = "План по складу закрыт. Теперь за стеной буран и Дом #66 — там держится холод.",
+				VoiceCue = "[треск реле и лёгкий свист ветра в динамике]",
+				NextNodeId = "act2_2",
+			},
+			act2_2 = {
+				Id = "act2_2",
+				Speaker = "Киоск «Дежурный»",
+				Text = "О чём напомнить смене перед входом?",
+				Choices = {
+					{
+						Label = "Как выжить в Доме?",
+						NextNodeId = "act2_tips",
+					},
+					{
+						Label = "Кто стучит в окна?",
+						NextNodeId = "act2_monster",
+					},
+				},
+			},
+			act2_tips = {
+				Id = "act2_tips",
+				Speaker = "Киоск «Дежурный»",
+				Text = "Подкидывайте поленья в котёл и чините рацию. Берите термос: если {Friend1} или кто-то замёрзнет, вытаскивайте его сразу.",
+				NextNodeId = nil,
+			},
+			act2_monster = {
+				Id = "act2_monster",
+				Speaker = "Киоск «Дежурный»",
+				Text = "Светите фонарём прямо в окно, когда оно трещит. Если {Friend2} снова рванёт в угол — прикрывайте друг друга.",
+				NextNodeId = nil,
+			},
+		},
+	} :: GameTypes.DialogueTree,
+	KioskAct3 = {
+		Id = "KioskAct3",
+		StartNodeId = "act3_1",
+		Nodes = {
+			act3_1 = {
+				Id = "act3_1",
+				Speaker = "Киоск «Дежурный»",
+				Text = "Без пяти двенадцать, смена. До новогоднего прорыва остался Архив и вышка на улице.",
+				VoiceCue = "[прерывистая радиосвязь, хрип кассеты]",
+				NextNodeId = "act3_2",
+			},
+			act3_2 = {
+				Id = "act3_2",
+				Speaker = "Киоск «Дежурный»",
+				Text = "Что проверить по инструкции?",
+				Choices = {
+					{
+						Label = "Как пройти Архив?",
+						NextNodeId = "act3_archive",
+					},
+					{
+						Label = "Как довезти тележку к вышке?",
+						NextNodeId = "act3_tower",
+					},
+				},
+			},
+			act3_archive = {
+				Id = "act3_archive",
+				Speaker = "Киоск «Дежурный»",
+				Text = "Ищите 4 цифры на полках тихо, на корточках. {Friend3}, шкафы вдоль стен — ваше единственное укрытие.",
+				NextNodeId = "act3_tower",
+			},
+			act3_tower = {
+				Id = "act3_tower",
+				Speaker = "Киоск «Дежурный»",
+				Text = "На путях держитесь рядом с дрезиной: чем вас больше у тележки, тем быстрее она едет. Зарядите ЭМП против орды.",
+				NextNodeId = nil,
+			},
+		},
+	} :: GameTypes.DialogueTree,
+	KioskFinale = {
+		Id = "KioskFinale",
+		StartNodeId = "fin_1",
+		Nodes = {
+			fin_1 = {
+				Id = "fin_1",
+				Speaker = "Киоск «Дежурный»",
+				Text = "Сигнал пробит, метель отступила! Смена №66 официально закрыта в 00:00.",
+				VoiceCue = "[тёплый перезвон курантов, чистый сигнал]",
+				NextNodeId = "fin_2",
+			},
+			fin_2 = {
+				Id = "fin_2",
+				Speaker = "Киоск «Дежурный»",
+				Text = "{Host}, {Friend1}, {Friend2} и {Friend3} — заберите свои новогодние коробки под ёлкой.",
+				NextNodeId = nil,
+			},
+		},
+	} :: GameTypes.DialogueTree,
 }
 
 DialogueConfig.Notes = {

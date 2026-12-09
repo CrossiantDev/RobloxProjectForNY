@@ -8,6 +8,7 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 
 local ArchiveMinigameService = require(script.Services.ArchiveMinigameService)
 local ArchiveMonsterService = require(script.Services.ArchiveMonsterService)
+local DialogueService = require(script.Services.DialogueService)
 local EconomyService = require(script.Services.EconomyService)
 local GameStateService = require(script.Services.GameStateService)
 local InventoryService = require(script.Services.InventoryService)
@@ -65,6 +66,7 @@ local services = {
 	GameStateService,
 	InventoryService,
 	EconomyService,
+	DialogueService,
 	ZoneService,
 	NoiseService,
 	RagdollService,
