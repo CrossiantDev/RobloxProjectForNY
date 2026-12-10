@@ -70,6 +70,7 @@ local _radioBeaconLight: PointLight? = nil
 local _atticPrompt: ProximityPrompt? = nil
 local _atticCooldownUntil = 0
 local _furnaceOutWarned = false
+local _furnaceLowWarned = false
 local _furnaceRef: Instance? = nil
 
 local function getArena(): Instance?
@@ -809,6 +810,8 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	_remainingSeconds = CABIN_CFG.DurationSeconds
 	_elapsedSeconds = 0
 	_furnaceHeat = CABIN_CFG.StartingHeat
+	_furnaceOutWarned = false
+	_furnaceLowWarned = false
 	_indoorWoodLeft = CABIN_CFG.BaseIndoorWood + #playersList
 	_actionsDone = 0
 	_breached = false
@@ -1246,6 +1249,12 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			updateFurnaceVisuals(_furnaceRef, _furnaceHeat)
 
 			local furnaceOut = _furnaceHeat <= 0
+			if _furnaceHeat > 45 then
+				_furnaceLowWarned = false
+			elseif not furnaceOut and _furnaceHeat <= 30 and not _furnaceLowWarned then
+				_furnaceLowWarned = true
+				DialogueService.TriggerHint("Cabin_Furnace", _participants, 40)
+			end
 			if furnaceOut and not _furnaceOutWarned then
 				_furnaceOutWarned = true
 				broadcastState({
@@ -1451,6 +1460,13 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 									CabinMonsterService.PlayWindowStrike(win.Frame.Position)
 									local brokenBoard = win.BoardParts[win.BoardsCount]
 									win.BoardsCount = math.max(0, win.BoardsCount - 1)
+									if win.BoardsCount <= 3 then
+										DialogueService.TriggerHint(
+											"Cabin_Window",
+											_participants,
+											38
+										)
+									end
 									_strikesDoneOnWindow += 1
 									_strikesLeftOnWindow -= 1
 									if brokenBoard ~= nil then

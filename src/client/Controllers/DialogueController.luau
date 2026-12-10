@@ -1,8 +1,10 @@
 --!strict
 
+local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -13,6 +15,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local StoryConfig = require(ReplicatedStorage.Shared.Config.StoryConfig)
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local VoiceAtlasConfig = require(ReplicatedStorage.Shared.Config.VoiceAtlasConfig)
 
 local AudioController = require(script.Parent.AudioController)
 
@@ -67,6 +70,10 @@ local _activeTree: GameTypes.DialogueTree? = nil
 local _currentNode: GameTypes.DialogueNode? = nil
 local _activeAnchor: BasePart? = nil
 local _activeVoiceSound: Sound? = nil
+local _atlasSounds: { [number]: Sound } = {}
+local _voiceSeq = 0
+local _voiceWatchConn: RBXScriptConnection? = nil
+local _visitedNodes: { [string]: boolean } = {}
 
 local _typewriterSeq = 0
 local _isTyping = false
@@ -103,7 +110,53 @@ local function addTextConstraint(obj: TextLabel | TextButton, minSize: number, m
 	c.Parent = obj
 end
 
+local function ensureVoiceAtlasSounds()
+	local voiceGroup = SoundService:FindFirstChild("Voice")
+	local parent: Instance = if voiceGroup ~= nil then voiceGroup else SoundService
+	local toPreload: { Instance } = {}
+
+	for atlasIdx, assetId in pairs(VoiceAtlasConfig.AtlasSoundIds) do
+		if typeof(assetId) == "string" and assetId ~= "" then
+			local snd = _atlasSounds[atlasIdx]
+			if snd == nil or snd.Parent == nil then
+				snd = Instance.new("Sound")
+				snd.Name = "DezhurnyVoiceAtlas_" .. tostring(atlasIdx)
+				snd.Looped = false
+				snd.Volume = VoiceAtlasConfig.VoiceVolume
+				if voiceGroup ~= nil and voiceGroup:IsA("SoundGroup") then
+					snd.SoundGroup = voiceGroup
+				end
+				snd.Parent = parent
+				_atlasSounds[atlasIdx] = snd
+				_trove:Add(snd)
+			end
+			if snd.SoundId ~= assetId then
+				snd.SoundId = assetId
+			end
+			table.insert(toPreload, snd)
+		end
+	end
+
+	if #toPreload > 0 then
+		task.spawn(function()
+			pcall(function()
+				ContentProvider:PreloadAsync(toPreload)
+			end)
+		end)
+	end
+end
+
 local function stopActiveVoice()
+	_voiceSeq += 1
+	if _voiceWatchConn ~= nil then
+		_voiceWatchConn:Disconnect()
+		_voiceWatchConn = nil
+	end
+	for _, snd in pairs(_atlasSounds) do
+		if snd.IsPlaying then
+			snd:Stop()
+		end
+	end
 	if _activeVoiceSound ~= nil then
 		_activeVoiceSound:Stop()
 		_activeVoiceSound:Destroy()
@@ -111,12 +164,106 @@ local function stopActiveVoice()
 	end
 end
 
+local function playVoiceClip(voiceRef: string?): number
+	stopActiveVoice()
+	if voiceRef == nil or voiceRef == "" then
+		return 0
+	end
+
+	local seq = _voiceSeq
+	local spec = VoiceAtlasConfig.Clips[voiceRef]
+	if spec ~= nil then
+		local assetId = VoiceAtlasConfig.AtlasSoundIds[spec.Atlas]
+		if assetId == nil or assetId == "" then
+			return 0
+		end
+		ensureVoiceAtlasSounds()
+		local atlasSound = _atlasSounds[spec.Atlas]
+		if atlasSound == nil then
+			return 0
+		end
+		local clipDur = math.max(0.2, spec.End - spec.Start)
+
+		local function startAtOffset()
+			if _voiceSeq ~= seq or atlasSound.Parent == nil then
+				return
+			end
+			atlasSound:Stop()
+			atlasSound.Volume = VoiceAtlasConfig.VoiceVolume
+			atlasSound.TimePosition = spec.Start
+			atlasSound:Play()
+
+			local startedAt = os.clock()
+			local maxWait = clipDur + 0.20
+			_voiceWatchConn = RunService.Heartbeat:Connect(function()
+				if _voiceSeq ~= seq then
+					if _voiceWatchConn ~= nil then
+						_voiceWatchConn:Disconnect()
+						_voiceWatchConn = nil
+					end
+					return
+				end
+				if
+					not atlasSound.IsPlaying
+					or atlasSound.TimePosition >= spec.End
+					or (os.clock() - startedAt) >= maxWait
+				then
+					if atlasSound.IsPlaying then
+						atlasSound:Stop()
+					end
+					if _voiceWatchConn ~= nil then
+						_voiceWatchConn:Disconnect()
+						_voiceWatchConn = nil
+					end
+				end
+			end)
+		end
+
+		if atlasSound.IsLoaded then
+			startAtOffset()
+		else
+			task.spawn(function()
+				local waitStart = os.clock()
+				while
+					not atlasSound.IsLoaded
+					and _voiceSeq == seq
+					and (os.clock() - waitStart) < 2.0
+				do
+					task.wait(0.05)
+				end
+				if _voiceSeq == seq and atlasSound.IsLoaded then
+					startAtOffset()
+				end
+			end)
+		end
+
+		return clipDur
+	end
+
+	if string.sub(voiceRef, 1, 13) == "rbxassetid://" then
+		local snd = Instance.new("Sound")
+		snd.Name = "DialogueVoice"
+		snd.SoundId = voiceRef
+		snd.Volume = VoiceAtlasConfig.VoiceVolume
+		local voiceGroup = SoundService:FindFirstChild("Voice")
+		if voiceGroup ~= nil and voiceGroup:IsA("SoundGroup") then
+			snd.SoundGroup = voiceGroup
+		end
+		snd.Parent = _gui or SoundService
+		snd:Play()
+		_activeVoiceSound = snd
+		return 3.0
+	end
+
+	return 0
+end
+
 local function clearChoices()
 	if _choicesBar == nil then
 		return
 	end
 	for _, child in ipairs(_choicesBar:GetChildren()) do
-		if child:IsA("TextButton") then
+		if child:IsA("TextButton") or (child:IsA("Frame") and child.Name == "ChoiceRow") then
 			child:Destroy()
 		end
 	end
@@ -330,6 +477,85 @@ local startTypewriter: (
 	onChoicePicked: ((choice: GameTypes.DialogueChoice) -> ())?
 ) -> ()
 
+local function filterChoices(
+	rawChoices: { GameTypes.DialogueChoice }?
+): { GameTypes.DialogueChoice }?
+	if rawChoices == nil then
+		return nil
+	end
+	local filtered: { GameTypes.DialogueChoice } = {}
+	for _, choice in ipairs(rawChoices) do
+		local hiddenByOnce = choice.Once == true
+			and choice.NextNodeId ~= nil
+			and _visitedNodes[choice.NextNodeId] == true
+		local missingReq = choice.RequiresVisited ~= nil
+			and _visitedNodes[choice.RequiresVisited] ~= true
+		if not hiddenByOnce and not missingReq then
+			table.insert(filtered, choice)
+		end
+	end
+	if #filtered == 0 then
+		return nil
+	end
+	return filtered
+end
+
+local function createChoiceButton(
+	choice: GameTypes.DialogueChoice,
+	idx: number,
+	widthScale: number,
+	heightScale: number,
+	parent: Instance,
+	onChoicePicked: ((choice: GameTypes.DialogueChoice) -> ())?
+)
+	local btn = Instance.new("TextButton")
+	btn.Name = "Choice_" .. tostring(idx)
+	btn.LayoutOrder = idx
+	btn.AutomaticSize = Enum.AutomaticSize.None
+	btn.Size = UDim2.fromScale(widthScale, heightScale)
+	btn.BackgroundColor3 = COLORS.Black
+	btn.FontFace = PIXEL_FONT
+	btn.TextScaled = true
+	btn.TextWrapped = true
+	btn.TextColor3 = COLORS.ChoiceHover
+	btn.Text = "▶ " .. StoryConfig.FormatText(choice.Label)
+	btn.Parent = parent
+
+	local stroke = Instance.new("UIStroke")
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Color = COLORS.FrameBorder
+	stroke.Thickness = 2
+	stroke.Parent = btn
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 8)
+	pad.PaddingRight = UDim.new(0, 8)
+	pad.PaddingTop = UDim.new(0, 4)
+	pad.PaddingBottom = UDim.new(0, 4)
+	pad.Parent = btn
+
+	addTextConstraint(btn, 8, 13)
+
+	btn.Activated:Connect(function()
+		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.65 })
+		clearChoices()
+		if onChoicePicked ~= nil then
+			onChoicePicked(choice)
+		else
+			_isPlayerEcho = true
+			startTypewriter(
+				Players.LocalPlayer.DisplayName,
+				StoryConfig.FormatText(choice.Label),
+				"Player",
+				nil,
+				nil,
+				choice.NextNodeId,
+				nil
+			)
+		end
+	end)
+end
+
 local function renderChoices(
 	choices: { GameTypes.DialogueChoice },
 	onChoicePicked: ((choice: GameTypes.DialogueChoice) -> ())?
@@ -343,56 +569,62 @@ local function renderChoices(
 		_playerBadgeImg.Image = _localAvatarUrl
 	end
 
-	for idx, choice in ipairs(choices) do
-		local btn = Instance.new("TextButton")
-		btn.Name = "Choice_" .. tostring(idx)
-		btn.LayoutOrder = idx
-		btn.AutomaticSize = Enum.AutomaticSize.None
-		btn.BackgroundColor3 = COLORS.Black
-		btn.FontFace = PIXEL_FONT
-		btn.TextScaled = true
-		btn.TextWrapped = true
-		btn.TextColor3 = COLORS.ChoiceHover
-		btn.Text = "▶ " .. StoryConfig.FormatText(choice.Label)
-		btn.Parent = _choicesBar
+	local layout = _choicesBar:FindFirstChildWhichIsA("UIListLayout")
+	local badgeHolder = _choicesBar:FindFirstChild("PlayerAvatarBadge")
+	local count = #choices
 
-		local stroke = Instance.new("UIStroke")
-		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		stroke.Color = COLORS.FrameBorder
-		stroke.Thickness = 2
-		stroke.Parent = btn
-
-		local pad = Instance.new("UIPadding")
-		pad.PaddingLeft = UDim.new(0, 8)
-		pad.PaddingRight = UDim.new(0, 8)
-		pad.PaddingTop = UDim.new(0, 4)
-		pad.PaddingBottom = UDim.new(0, 4)
-		pad.Parent = btn
-
-		addTextConstraint(btn, 8, 13)
-
-		local count = #choices
+	if count <= 3 then
+		_choicesBar.Position = UDim2.fromScale(0.5, 0)
+		_choicesBar.Size = UDim2.fromScale(1, 0.27)
+		if layout ~= nil then
+			layout.FillDirection = Enum.FillDirection.Horizontal
+		end
+		if badgeHolder ~= nil and badgeHolder:IsA("GuiObject") then
+			badgeHolder.Visible = true
+		end
 		local availWidth = 0.86 - (count - 1) * 0.015
-		btn.Size = UDim2.fromScale(availWidth / count, 0.92)
+		local w = availWidth / count
+		for idx, choice in ipairs(choices) do
+			createChoiceButton(choice, idx, w, 0.92, _choicesBar, onChoicePicked)
+		end
+	else
+		_choicesBar.Position = UDim2.fromScale(0.5, -0.17)
+		_choicesBar.Size = UDim2.fromScale(1, 0.44)
+		if layout ~= nil then
+			layout.FillDirection = Enum.FillDirection.Vertical
+		end
+		if badgeHolder ~= nil and badgeHolder:IsA("GuiObject") then
+			badgeHolder.Visible = false
+		end
+		local topCount = math.ceil(count / 2)
+		local rowRanges = {
+			{ startIdx = 1, endIdx = topCount, order = 1 },
+			{ startIdx = topCount + 1, endIdx = count, order = 2 },
+		}
+		for _, r in ipairs(rowRanges) do
+			local rowCount = r.endIdx - r.startIdx + 1
+			if rowCount > 0 then
+				local row = Instance.new("Frame")
+				row.Name = "ChoiceRow"
+				row.LayoutOrder = r.order
+				row.Size = UDim2.fromScale(1, 0.46)
+				row.BackgroundTransparency = 1
+				row.Parent = _choicesBar
 
-		btn.Activated:Connect(function()
-			AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.65 })
-			clearChoices()
-			if onChoicePicked ~= nil then
-				onChoicePicked(choice)
-			else
-				_isPlayerEcho = true
-				startTypewriter(
-					Players.LocalPlayer.DisplayName,
-					StoryConfig.FormatText(choice.Label),
-					"Player",
-					nil,
-					nil,
-					choice.NextNodeId,
-					nil
-				)
+				local rowLayout = Instance.new("UIListLayout")
+				rowLayout.FillDirection = Enum.FillDirection.Horizontal
+				rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+				rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+				rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
+				rowLayout.Padding = UDim.new(0.015, 0)
+				rowLayout.Parent = row
+
+				local w = (0.98 - (rowCount - 1) * 0.015) / rowCount
+				for idx = r.startIdx, r.endIdx do
+					createChoiceButton(choices[idx], idx, w, 0.94, row, onChoicePicked)
+				end
 			end
-		end)
+		end
 	end
 
 	_choicesBar.Visible = true
@@ -472,15 +704,8 @@ startTypewriter = function(
 		_continueHint.Visible = false
 	end
 
-	if voiceSoundId ~= nil and voiceSoundId ~= "" then
-		local snd = Instance.new("Sound")
-		snd.Name = "DialogueVoice"
-		snd.SoundId = voiceSoundId
-		snd.Volume = 0.9
-		snd.Parent = _gui
-		snd:Play()
-		_activeVoiceSound = snd
-	end
+	local voiceDur = playVoiceClip(voiceSoundId)
+	local hasVoice = voiceDur > 0
 
 	local plainLen = utf8.len(stripRichTags(formatted)) or #formatted
 	local stepDelay = 1 / TYPEWRITER_CPS
@@ -499,7 +724,7 @@ startTypewriter = function(
 			if _bodyLabel ~= nil then
 				_bodyLabel.MaxVisibleGraphemes = i
 			end
-			if i % 3 == 1 and voiceSoundId == nil then
+			if i % 3 == 1 and not hasVoice then
 				AudioController.PlaySfx("FlashlightClick", {
 					VolumeScale = 0.18,
 					PlaybackSpeed = voicePitch,
@@ -538,16 +763,23 @@ showNode = function(nodeId: string?)
 		closeDialogue()
 		return
 	end
+	local alreadyVisited = _visitedNodes[nodeId] == true
+	_visitedNodes[nodeId] = true
 	_currentNode = node
+	local visibleChoices = filterChoices(node.Choices)
+	local voiceRef: string? = if alreadyVisited then nil else (node.VoiceId or node.SoundId)
 	startTypewriter(
 		node.Speaker,
 		node.Text,
 		node.Portrait or "Kiosk",
-		node.SoundId,
-		node.Choices,
+		voiceRef,
+		visibleChoices,
 		node.NextNodeId,
 		nil
 	)
+	if alreadyVisited and visibleChoices ~= nil and #visibleChoices > 0 then
+		finishTypingImmediately()
+	end
 end
 
 local function handleBoxTap()
@@ -588,6 +820,7 @@ local function openTree(treeId: string, anchor: BasePart?)
 	_pendingAutoCloseSeq += 1
 	_activeTree = tree
 	_activeAnchor = anchor
+	_visitedNodes = {}
 	_isQuickQuip = false
 	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.28 })
 	showNode(tree.StartNodeId)
@@ -597,7 +830,8 @@ local function openPoke(
 	text: string,
 	portrait: GameTypes.DialoguePortrait?,
 	repeatTreeId: string?,
-	anchor: BasePart?
+	anchor: BasePart?,
+	voiceId: string?
 )
 	_pendingAutoCloseSeq += 1
 	_activeTree = nil
@@ -620,7 +854,7 @@ local function openPoke(
 		"Дежурный",
 		text,
 		portrait or "Kiosk",
-		nil,
+		voiceId,
 		choices,
 		nil,
 		function(choice)
@@ -636,7 +870,8 @@ end
 local function openQuickQuip(
 	text: string,
 	portrait: GameTypes.DialoguePortrait?,
-	durationSec: number?
+	durationSec: number?,
+	voiceId: string?
 )
 	if _cornerFrame == nil or _cornerBody == nil or _cornerSpeaker == nil then
 		return
@@ -673,11 +908,16 @@ local function openQuickQuip(
 		{ Position = _cornerPosShown }
 	):Play()
 
+	local voiceDur = playVoiceClip(voiceId)
 	-- Мягкий одиночный щелчок без навязчивого спама бипами в бою
 	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.14 })
 
 	local plainLen = utf8.len(stripRichTags(formatted)) or #formatted
+	local typeSeconds = plainLen / 56
 	local holdSeconds = durationSec or math.clamp(3.2 + plainLen * 0.032, 4.2, 6.2)
+	if voiceDur > 0 then
+		holdSeconds = math.max(holdSeconds, math.max(1.2, voiceDur - typeSeconds + 0.55))
+	end
 
 	task.spawn(function()
 		local talkOpen = false
@@ -818,6 +1058,7 @@ local function playIntroCredits(playerGui: PlayerGui)
 		end
 		finished = true
 		lineSeq += 1
+		stopActiveVoice()
 		local fade = TweenService:Create(
 			bg,
 			TweenInfo.new(0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
@@ -859,6 +1100,8 @@ local function playIntroCredits(playerGui: PlayerGui)
 		lineLabel.Text = "* " .. raw
 		lineLabel.MaxVisibleGraphemes = 0
 		local plainLen = utf8.len(stripRichTags(lineLabel.Text)) or #lineLabel.Text
+		local introVoiceId = DialogueConfig.IntroCreditVoiceIds[idx]
+		local hasIntroVoice = playVoiceClip(introVoiceId) > 0
 
 		task.spawn(function()
 			for i = 1, plainLen do
@@ -866,7 +1109,7 @@ local function playIntroCredits(playerGui: PlayerGui)
 					return
 				end
 				lineLabel.MaxVisibleGraphemes = i
-				if i % 3 == 1 then
+				if i % 3 == 1 and not hasIntroVoice then
 					AudioController.PlaySfx("FlashlightClick", {
 						VolumeScale = 0.14,
 						PlaybackSpeed = 1.35,
@@ -1221,6 +1464,7 @@ function DialogueController.Start()
 	end)
 
 	buildGui(playerGui)
+	ensureVoiceAtlasSounds()
 
 	if Workspace:GetAttribute("ShiftStarted") == true then
 		playIntroCredits(playerGui)
@@ -1244,6 +1488,7 @@ function DialogueController.Start()
 				RepeatTreeId: string?,
 				Text: string?,
 				Portrait: GameTypes.DialoguePortrait?,
+				VoiceId: string?,
 				Duration: number?,
 				Anchor: BasePart?,
 				ToastOnly: boolean?,
@@ -1255,6 +1500,7 @@ function DialogueController.Start()
 				else nil
 
 			if data.Mode == "Mute" then
+				stopActiveVoice()
 				_cornerSeq += 1
 				if _cornerFrame ~= nil then
 					_cornerFrame.Visible = false
@@ -1275,7 +1521,7 @@ function DialogueController.Start()
 					"Дежурный",
 					data.Text,
 					data.Portrait or "Kiosk",
-					nil,
+					data.VoiceId,
 					nil,
 					nil,
 					nil
@@ -1288,15 +1534,20 @@ function DialogueController.Start()
 			elseif
 				(data.Mode == "Quip" or data.Mode == "Corner") and typeof(data.Text) == "string"
 			then
-				openQuickQuip(data.Text, data.Portrait, data.Duration)
+				openQuickQuip(data.Text, data.Portrait, data.Duration, data.VoiceId)
 			elseif data.Mode == "Poke" and typeof(data.Text) == "string" then
-				openPoke(data.Text, data.Portrait, data.RepeatTreeId, anchor)
+				openPoke(data.Text, data.Portrait, data.RepeatTreeId, anchor, data.VoiceId)
 			elseif typeof(data.TreeId) == "string" then
 				if data.ToastOnly == true then
 					local tree = DialogueConfig.Trees[data.TreeId]
 					local firstNode = if tree ~= nil then tree.Nodes[tree.StartNodeId] else nil
 					if firstNode ~= nil then
-						openQuickQuip(firstNode.Text, firstNode.Portrait, 5.5)
+						openQuickQuip(
+							firstNode.Text,
+							firstNode.Portrait,
+							5.5,
+							firstNode.VoiceId or firstNode.SoundId
+						)
 					end
 				else
 					openTree(data.TreeId, anchor)

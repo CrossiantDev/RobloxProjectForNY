@@ -96,6 +96,7 @@ local function sendCornerToTargets(
 		Mode = "Corner",
 		Text = entry.Text,
 		Portrait = entry.Portrait,
+		VoiceId = entry.VoiceId,
 		Duration = durationSec,
 	}
 	if targets ~= nil then
@@ -219,19 +220,31 @@ function DialogueService.TriggerPlayerRevived(targets: { Player }?)
 	trySendCorner(entry, targets, "PlayerRevived", 14, false, 4.6)
 end
 
-function DialogueService.TriggerMoment(momentKey: string, targets: { Player }?)
+function DialogueService.TriggerMoment(momentKey: string, targets: { Player }?, priority: boolean?)
 	local entry = DialogueConfig.Reactions.Moments[momentKey]
-	trySendCorner(entry, targets, "Moment_" .. momentKey, DEFAULT_MOMENT_COOLDOWN, false, 4.8)
+	trySendCorner(
+		entry,
+		targets,
+		"Moment_" .. momentKey,
+		DEFAULT_MOMENT_COOLDOWN,
+		priority == true,
+		4.8
+	)
 end
 
-function DialogueService.TriggerHint(hintKey: string, targets: { Player }?, cooldownSec: number?)
+function DialogueService.TriggerHint(
+	hintKey: string,
+	targets: { Player }?,
+	cooldownSec: number?,
+	priority: boolean?
+)
 	local entry = DialogueConfig.Reactions.Hints[hintKey]
 	trySendCorner(
 		entry,
 		targets,
 		"Hint_" .. hintKey,
 		cooldownSec or DEFAULT_HINT_COOLDOWN,
-		false,
+		priority == true,
 		5.2
 	)
 end
@@ -287,6 +300,7 @@ function DialogueService.Start()
 								Mode = "Poke",
 								Text = poke.Text,
 								Portrait = poke.Portrait,
+								VoiceId = poke.VoiceId,
 								RepeatTreeId = treeId,
 								Anchor = _kioskAnchor,
 							})

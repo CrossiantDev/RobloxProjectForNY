@@ -534,6 +534,9 @@ local function applyState(data: { [string]: any })
 	local routePct = if typeof(data.RouteProgress) == "number" then data.RouteProgress else 0
 	local towerPct = if typeof(data.TowerCharge) == "number" then data.TowerCharge else 0
 	local empPct = if typeof(data.EmpCharge) == "number" then data.EmpCharge else 0
+	local holdRem = if typeof(data.StationHoldRemaining) == "number"
+		then data.StationHoldRemaining
+		else 0
 	local pushers = if typeof(data.PushersCount) == "number" then data.PushersCount else 0
 	local horde = if typeof(data.HordeAlive) == "number" then data.HordeAlive else 0
 
@@ -550,6 +553,11 @@ local function applyState(data: { [string]: any })
 			_phaseLabel.Text = "СТАНЦИЯ №1 • ОТКРОЙ СЕМАФОР!"
 			_phaseLabel.BackgroundColor3 = PALETTE.Amber
 			_phaseLabel.TextColor3 = PALETTE.Ink
+		elseif phase == "HoldStation1" then
+			_phaseLabel.Text =
+				string.format("ВОРОТА №1 ОТКРЫВАЮТСЯ • %dс!", holdRem)
+			_phaseLabel.BackgroundColor3 = PALETTE.SovietRed
+			_phaseLabel.TextColor3 = PALETTE.CreamText
 		elseif phase == "PushToStation2" then
 			_phaseLabel.Text = "ЭТАП 2: ТОЛКАЙ К СТАНЦИИ №2"
 			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood
@@ -558,6 +566,11 @@ local function applyState(data: { [string]: any })
 			_phaseLabel.Text = "СТАНЦИЯ №2 • ОТКРОЙ СЕМАФОР!"
 			_phaseLabel.BackgroundColor3 = PALETTE.Amber
 			_phaseLabel.TextColor3 = PALETTE.Ink
+		elseif phase == "HoldStation2" then
+			_phaseLabel.Text =
+				string.format("ВОРОТА №2 ОТКРЫВАЮТСЯ • %dс!", holdRem)
+			_phaseLabel.BackgroundColor3 = PALETTE.SovietRed
+			_phaseLabel.TextColor3 = PALETTE.CreamText
 		elseif phase == "PushToTower" then
 			_phaseLabel.Text = "ЭТАП 3: ДОТЯНИ К РАДИОВЫШКЕ"
 			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood

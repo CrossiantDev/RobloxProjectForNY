@@ -18,8 +18,10 @@ local ReviveService = require(script.Parent.ReviveService)
 export type RadioPhase =
 	"PushToStation1"
 	| "WaitStation1"
+	| "HoldStation1"
 	| "PushToStation2"
 	| "WaitStation2"
+	| "HoldStation2"
 	| "PushToTower"
 	| "ChargeTower"
 
@@ -53,6 +55,7 @@ local _dockGlow: BasePart? = nil
 
 local _empCharge = 100
 local _towerCharge = 0
+local _stationHoldRemaining = 0
 local _pushersCount = 0
 local _stationCleared = { [1] = false, [2] = false }
 local _segmentsCleared = 0
@@ -221,6 +224,7 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 		RouteProgress = math.floor(computeRouteProgress() + 0.5),
 		TowerCharge = math.floor(_towerCharge + 0.5),
 		EmpCharge = math.floor(_empCharge + 0.5),
+		StationHoldRemaining = math.ceil(_stationHoldRemaining),
 		PushersCount = _pushersCount,
 		HordeAlive = RadioTowerHordeService.GetAliveCount(),
 	}
@@ -480,6 +484,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	_phase = "PushToStation1"
 	_empCharge = 100
 	_towerCharge = 0
+	_stationHoldRemaining = 0
 	_pushersCount = 0
 	_segmentsCleared = 0
 	_stationCleared[1] = false
@@ -581,31 +586,31 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 						return
 					end
 					if stIdx == 1 and _phase == "WaitStation1" then
-						_stationCleared[1] = true
-						_segmentsCleared = math.max(_segmentsCleared, 1)
 						lPrompt.Enabled = false
-						updateStationVisuals(arena, 1, true)
-						_phase = "PushToStation2"
-						spawnWaveAround(RT_CFG.Station1X + 45, 3)
+						_phase = "HoldStation1"
+						_stationHoldRemaining = RT_CFG.StationHoldSeconds
+						spawnWaveAround(RT_CFG.Station1X + 35, 3)
 						broadcastState({
 							Notice = string.format(
-								"%s открыл семафор Станции №1! Толкаем дальше!",
-								player.DisplayName
+								"%s нажал рычаг Станции №1! Держитесь %d сек, пока ворота открываются!",
+								player.DisplayName,
+								RT_CFG.StationHoldSeconds
 							),
 						})
+						DialogueService.TriggerHint("RadioTower_Lever", _participants, 10, true)
 					elseif stIdx == 2 and _phase == "WaitStation2" then
-						_stationCleared[2] = true
-						_segmentsCleared = math.max(_segmentsCleared, 2)
 						lPrompt.Enabled = false
-						updateStationVisuals(arena, 2, true)
-						_phase = "PushToTower"
-						spawnWaveAround(RT_CFG.Station2X + 45, 3)
+						_phase = "HoldStation2"
+						_stationHoldRemaining = RT_CFG.StationHoldSeconds
+						spawnWaveAround(RT_CFG.Station2X + 35, 3)
 						broadcastState({
 							Notice = string.format(
-								"%s открыл путь к Радиовышке! Последний рывок!",
-								player.DisplayName
+								"%s нажал рычаг Станции №2! Держитесь %d сек, пока ворота открываются!",
+								player.DisplayName,
+								RT_CFG.StationHoldSeconds
 							),
 						})
+						DialogueService.TriggerHint("RadioTower_Lever", _participants, 10, true)
 					end
 				end)
 			end
@@ -762,6 +767,27 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				end
 			else
 				idlePushSec = 0
+			end
+
+			if _phase == "HoldStation1" or _phase == "HoldStation2" then
+				_stationHoldRemaining = math.max(0, _stationHoldRemaining - tickStep)
+				if _stationHoldRemaining <= 0 then
+					local stIdx = if _phase == "HoldStation1" then 1 else 2
+					_stationCleared[stIdx] = true
+					_segmentsCleared = math.max(_segmentsCleared, stIdx)
+					updateStationVisuals(arena, stIdx, true)
+					if stIdx == 1 then
+						_phase = "PushToStation2"
+						broadcastState({
+							Notice = "Ворота Станции №1 открыты! Толкаем дальше!",
+						})
+					else
+						_phase = "PushToTower"
+						broadcastState({
+							Notice = "Путь к Радиовышке открыт! Последний рывок!",
+						})
+					end
+				end
 			end
 
 			if _phase == "ChargeTower" then

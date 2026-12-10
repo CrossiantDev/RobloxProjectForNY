@@ -57,6 +57,8 @@ export type DialoguePortrait =
 export type DialogueChoice = {
 	Label: string,
 	NextNodeId: string?,
+	Once: boolean?,
+	RequiresVisited: string?,
 }
 
 export type DialogueNode = {
@@ -64,6 +66,7 @@ export type DialogueNode = {
 	Speaker: string,
 	Text: string,
 	Portrait: DialoguePortrait?,
+	VoiceId: string?,
 	VoiceCue: string?,
 	SoundId: string?,
 	NextNodeId: string?,

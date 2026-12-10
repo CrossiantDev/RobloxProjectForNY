@@ -1006,8 +1006,9 @@ function ArchiveMinigameService.StartRound(
 		Notice = "Найдите 4 части кода Радиовышки (на 1-м и 2-м этажах) и выходите через дверь! Уйти можно в любой момент.",
 	})
 
-	-- Основной тик: таймер пряток в шкафах и синхронизация состояния тревоги монстра
+	-- Основной тик: таймер пряток в шкафах, подсказка приседания и синхронизация тревоги монстра
 	_roundTrove:Add(task.spawn(function()
+		local standingWalkSec: { [Player]: number } = {}
 		while _active do
 			task.wait(0.25)
 			if not _active then
@@ -1017,6 +1018,7 @@ function ArchiveMinigameService.StartRound(
 			for _, player in ipairs(_participants) do
 				if player.Parent ~= nil then
 					if _playerLocker[player] ~= nil then
+						standingWalkSec[player] = 0
 						local elapsed = now - (_hideEnteredAt[player] or now)
 						if elapsed >= 8.5 and elapsed < 9.0 then
 							DialogueService.TriggerHint("Archive_Locker", { player }, 40)
@@ -1028,8 +1030,35 @@ function ArchiveMinigameService.StartRound(
 								"Закончился воздух! Тебя вытолкнуло из шкафа!"
 							)
 						end
-					elseif ReviveService.IsDowned(player) then
+					elseif ReviveService.IsDowned(player) or _deadPlayers[player] == true then
+						standingWalkSec[player] = 0
 						player:SetAttribute("IsCrouching", false)
+					else
+						local char = player.Character
+						local root = if char ~= nil
+							then char:FindFirstChild("HumanoidRootPart")
+							else nil
+						if
+							root ~= nil
+							and root:IsA("BasePart")
+							and player:GetAttribute("IsCrouching") ~= true
+						then
+							local vel = root.AssemblyLinearVelocity
+							local flatSpeed = math.sqrt(vel.X * vel.X + vel.Z * vel.Z)
+							if flatSpeed >= 6.0 then
+								local acc = (standingWalkSec[player] or 0) + 0.25
+								if acc >= 3.5 then
+									standingWalkSec[player] = 0
+									DialogueService.TriggerHint("Archive_Crouch", { player }, 45)
+								else
+									standingWalkSec[player] = acc
+								end
+							else
+								standingWalkSec[player] = 0
+							end
+						else
+							standingWalkSec[player] = 0
+						end
 					end
 				end
 			end

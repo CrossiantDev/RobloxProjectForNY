@@ -67,6 +67,8 @@ local _usedCrateIndices: { [number]: boolean } = {}
 local _lastCrateSector = ""
 
 local _decoyReadyAt: { [number]: number } = { [1] = 0, [2] = 0, [3] = 0 }
+local _sirensUsedCount = 0
+local _roundStartedAt = 0
 local _gateStates: { [number]: boolean } = { [1] = true, [2] = true, [3] = true, [4] = true }
 local _lastGateToggle: { [Player]: number } = {}
 local _lastActionTime: { [Player]: number } = {}
@@ -84,6 +86,16 @@ local _roleTransitionHold = false
 local _transitionSeq = 0
 local _rotationOrder: { Player } = {}
 local _activeCameras: { [Player]: number } = {}
+
+local function getPlayersWithRole(role: WarehouseRole): { Player }
+	local list: { Player } = {}
+	for _, p in ipairs(_participants) do
+		if p.Parent ~= nil and _roles[p] == role then
+			table.insert(list, p)
+		end
+	end
+	return list
+end
 
 local function getSectorFromPos(pos: Vector3): string
 	local east = pos.X > -66
@@ -744,6 +756,7 @@ local function triggerDecoyAlarm(player: Player, decoyIndex: number)
 		return
 	end
 	_decoyReadyAt[decoyIndex] = now + WH_CFG.DecoyCooldownSeconds
+	_sirensUsedCount += 1
 
 	-- Создаём мигающую лампу-сирену в целевом секторе
 	local beacon = Instance.new("Part")
@@ -1095,6 +1108,10 @@ local function handleClientAction(player: Player, payload: unknown)
 						ttl
 					),
 				})
+				local runners = getPlayersWithRole("Runner")
+				if #runners > 0 then
+					DialogueService.TriggerHint("Warehouse_Code", runners, 60)
+				end
 			else
 				enterDecryptPause(WH_CFG.DecryptOffSeconds or 0.28)
 				broadcastState({
@@ -1113,6 +1130,7 @@ local function handleClientAction(player: Player, payload: unknown)
 				Feedback = "DecryptFail",
 				Notice = "Красная кнопка! Прогресс сброшен, начинай заново!",
 			})
+			DialogueService.TriggerMoment("RedButtonFail", _participants)
 		end
 		return
 	end
@@ -1154,7 +1172,7 @@ local function handleClientAction(player: Player, payload: unknown)
 				Feedback = "CodeFail",
 				Notice = "Ошибка кода! Зуммер привлёк Дежурного!",
 			})
-			DialogueService.TriggerHint("Warehouse_Code", _participants, 45)
+			DialogueService.TriggerHint("Warehouse_Code", { player }, 45)
 		end
 		return
 	end
@@ -1495,6 +1513,8 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	_participants = playersList
 	_rotationOrder = table.clone(playersList)
 	_decoyReadyAt = { [1] = 0, [2] = 0, [3] = 0 }
+	_sirensUsedCount = 0
+	_roundStartedAt = os.clock()
 
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
@@ -1545,6 +1565,27 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 					})
 				else
 					broadcastState(nil)
+				end
+
+				local roundElapsed = now - _roundStartedAt
+				local noiseNow = NoiseService.GetLevel()
+				if
+					roundElapsed >= 25
+					and noiseNow >= 35
+					and _gateStates[1]
+					and _gateStates[2]
+					and _gateStates[3]
+					and _gateStates[4]
+				then
+					local dispatchers = getPlayersWithRole("Dispatcher")
+					if #dispatchers > 0 then
+						DialogueService.TriggerHint("Warehouse_Gates", dispatchers, 55)
+					end
+				elseif roundElapsed >= 35 and _sirensUsedCount == 0 and noiseNow >= 50 then
+					local coordinators = getPlayersWithRole("Coordinator")
+					if #coordinators > 0 then
+						DialogueService.TriggerHint("Warehouse_Sirens", coordinators, 55)
+					end
 				end
 			end
 		end
