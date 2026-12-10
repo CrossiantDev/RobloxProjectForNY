@@ -1019,11 +1019,16 @@ function ArchiveMinigameService.StartRound(
 				if player.Parent ~= nil then
 					if _playerLocker[player] ~= nil then
 						standingWalkSec[player] = 0
+						local hideAttr = Workspace:GetAttribute("Bal_S3_HideSeconds")
+						local maxHide = if typeof(hideAttr) == "number" and hideAttr >= 4
+							then hideAttr
+							else ARCH_CFG.MaxHideSeconds
+						local warnAt = math.max(3.5, maxHide - 5.5)
 						local elapsed = now - (_hideEnteredAt[player] or now)
-						if elapsed >= 8.5 and elapsed < 9.0 then
+						if elapsed >= warnAt and elapsed < warnAt + 0.5 then
 							DialogueService.TriggerHint("Archive_Locker", { player }, 40)
 						end
-						if elapsed >= ARCH_CFG.MaxHideSeconds then
+						if elapsed >= maxHide then
 							exitLocker(
 								player,
 								false,

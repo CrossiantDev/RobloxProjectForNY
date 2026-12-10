@@ -218,8 +218,10 @@ local function unhidePlayer(player: Player)
 		char:PivotTo(state.ExitCFrame)
 	end
 	if hum ~= nil and not ReviveService.IsDowned(player) then
+		local carryAttr = Workspace:GetAttribute("Bal_S1_CarrySpeed")
+		local carryMult = if typeof(carryAttr) == "number" then carryAttr else 1.0
 		local baseSpeed = if _carryingPlayer == player
-			then WH_CFG.CarryWalkSpeed
+			then WH_CFG.CarryWalkSpeed * carryMult
 			else WH_CFG.DefaultWalkSpeed
 		hum.WalkSpeed = baseSpeed * getSpeedMultiplier(player)
 		hum.JumpPower = 50
@@ -755,7 +757,9 @@ local function triggerDecoyAlarm(player: Player, decoyIndex: number)
 	if now < (_decoyReadyAt[decoyIndex] or 0) then
 		return
 	end
-	_decoyReadyAt[decoyIndex] = now + WH_CFG.DecoyCooldownSeconds
+	local cdAttr = Workspace:GetAttribute("Bal_S1_SirenCooldown")
+	local cdMult = if typeof(cdAttr) == "number" then math.clamp(cdAttr, 0.3, 2.5) else 1.0
+	_decoyReadyAt[decoyIndex] = now + WH_CFG.DecoyCooldownSeconds * cdMult
 	_sirensUsedCount += 1
 
 	-- Создаём мигающую лампу-сирену в целевом секторе
@@ -1001,7 +1005,9 @@ local function completeCurrentCrate(player: Player)
 	local char = player.Character
 	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 	if hum ~= nil then
-		hum.WalkSpeed = WH_CFG.CarryWalkSpeed * getSpeedMultiplier(player)
+		local carryAttr = Workspace:GetAttribute("Bal_S1_CarrySpeed")
+		local carryMult = if typeof(carryAttr) == "number" then carryAttr else 1.0
+		hum.WalkSpeed = WH_CFG.CarryWalkSpeed * carryMult * getSpeedMultiplier(player)
 	end
 
 	broadcastState({

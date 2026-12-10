@@ -907,9 +907,19 @@ function ArchiveMonsterService.Activate(
 				local goalSnap = _heardPos
 				local seqSnap = _heardSeq
 				local stateSnap = _state
-				humLoop.WalkSpeed = if stateSnap == "Hunt"
-					then ARCH_CFG.MonsterHuntSpeed
-					else ARCH_CFG.MonsterInvestigateSpeed
+				local pAttr = Workspace:GetAttribute("Bal_Pressure")
+				local s3Attr = Workspace:GetAttribute("Bal_S3_MonsterSpeed")
+				local spdScale = math.clamp(
+					(if typeof(pAttr) == "number" then pAttr else 1.0)
+						* (if typeof(s3Attr) == "number" then s3Attr else 1.0),
+					0.45,
+					2.0
+				)
+				humLoop.WalkSpeed = (
+					if stateSnap == "Hunt"
+						then ARCH_CFG.MonsterHuntSpeed
+						else ARCH_CFG.MonsterInvestigateSpeed
+				) * spdScale
 				setLocomotionTrack("Run", if stateSnap == "Hunt" then 1.25 else 1.05)
 
 				local arrived = false
@@ -959,7 +969,15 @@ function ArchiveMonsterService.Activate(
 					end
 				end
 			else
-				humLoop.WalkSpeed = ARCH_CFG.MonsterPatrolSpeed
+				local pAttr = Workspace:GetAttribute("Bal_Pressure")
+				local s3Attr = Workspace:GetAttribute("Bal_S3_MonsterSpeed")
+				local spdScale = math.clamp(
+					(if typeof(pAttr) == "number" then pAttr else 1.0)
+						* (if typeof(s3Attr) == "number" then s3Attr else 1.0),
+					0.45,
+					2.0
+				)
+				humLoop.WalkSpeed = ARCH_CFG.MonsterPatrolSpeed * spdScale
 				setLocomotionTrack("Walk", 0.95)
 				local targetWp = pickPatrolWaypoint(mRoot.Position, lastVisitedWp)
 				if targetWp ~= nil then

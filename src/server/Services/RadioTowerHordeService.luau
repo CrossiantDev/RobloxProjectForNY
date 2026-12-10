@@ -48,21 +48,21 @@ local ARCHETYPE_SPECS: {
 	{
 		StationWatcher = {
 			AnimFolder = "MonsterAnimations",
-			Speed = 12.6,
+			Speed = 10.5,
 			AttackTrack = "Attack",
 			HasIdle = false,
 			HasStun = false,
 		},
 		CabinMonster = {
 			AnimFolder = "CabinMonsterAnimations",
-			Speed = 14.2,
+			Speed = 11.8,
 			AttackTrack = "Attack",
 			HasIdle = true,
 			HasStun = true,
 		},
 		ArchiveMonster = {
 			AnimFolder = "ArchiveMonsterAnimations",
-			Speed = 13.6,
+			Speed = 11.2,
 			AttackTrack = "Kill",
 			HasIdle = true,
 			HasStun = true,
@@ -335,23 +335,35 @@ function RadioTowerHordeService.StunInRange(
 	end
 
 	local now = os.clock()
-	for _, agent in ipairs(_agents) do
+	for idx = #_agents, 1, -1 do
+		local agent = _agents[idx]
 		if agent.Model.Parent ~= nil then
 			local mPos = agent.Root.Position
-			if distXZ(mPos, center) <= radius then
-				agent.StunUntil = math.max(agent.StunUntil, now + durationSeconds)
-				agent.CombatLock = false
-				agent.Humanoid.WalkSpeed = 0
-				agent.Humanoid:MoveTo(mPos)
-				setAgentLoco(agent, nil)
-				if ARCHETYPE_SPECS[agent.Archetype].HasStun then
-					playAgentAction(agent, "Stun", 1.0)
-				end
-				if pushOutSpeed ~= nil and pushOutSpeed > 0 then
-					local dir = computeHorizontalDir(center, mPos)
-					agent.Root.AssemblyLinearVelocity = dir * pushOutSpeed + Vector3.new(0, 14, 0)
-				end
+			local d = distXZ(mPos, center)
+			if d <= radius then
 				table.insert(hitPositions, mPos)
+				-- В ближней зоне катушки (<=16 стадов) или по уже оглушённым ЭМП испаряет монстра
+				if d <= 16 or agent.StunUntil > now then
+					if agent.AnimHandle ~= nil then
+						agent.AnimHandle:Destroy()
+					end
+					agent.Model:Destroy()
+					table.remove(_agents, idx)
+				else
+					agent.StunUntil = math.max(agent.StunUntil, now + durationSeconds)
+					agent.CombatLock = false
+					agent.Humanoid.WalkSpeed = 0
+					agent.Humanoid:MoveTo(mPos)
+					setAgentLoco(agent, nil)
+					if ARCHETYPE_SPECS[agent.Archetype].HasStun then
+						playAgentAction(agent, "Stun", 1.0)
+					end
+					if pushOutSpeed ~= nil and pushOutSpeed > 0 then
+						local dir = computeHorizontalDir(center, mPos)
+						agent.Root.AssemblyLinearVelocity = dir * pushOutSpeed
+							+ Vector3.new(0, 14, 0)
+					end
+				end
 			end
 		end
 	end
@@ -521,7 +533,15 @@ function RadioTowerHordeService.Activate(targetFilter: ((Player) -> boolean)?): 
 					continue
 				end
 
-				agent.Humanoid.WalkSpeed = agent.BaseSpeed
+				local pAttr = Workspace:GetAttribute("Bal_Pressure")
+				local s4Attr = Workspace:GetAttribute("Bal_S4_HordeSpeed")
+				local spdScale = math.clamp(
+					(if typeof(pAttr) == "number" then pAttr else 1.0)
+						* (if typeof(s4Attr) == "number" then s4Attr else 1.0),
+					0.45,
+					2.0
+				)
+				agent.Humanoid.WalkSpeed = agent.BaseSpeed * spdScale
 				setAgentLoco(agent, "Run", 1.15)
 
 				if canWalkDirect(agent, tRoot.Position) then

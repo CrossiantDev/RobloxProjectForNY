@@ -1128,7 +1128,15 @@ function MonsterService.Start()
 				task.wait(0.15)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
 				tryBreachClosedWarehouseGate()
-				hum.WalkSpeed = GameConfig.MONSTER_CHASE_SPEED
+				local pAttr = Workspace:GetAttribute("Bal_Pressure")
+				local s1Attr = Workspace:GetAttribute("Bal_S1_MonsterSpeed")
+				local spdScale = math.clamp(
+					(if typeof(pAttr) == "number" then pAttr else 1.0)
+						* (if typeof(s1Attr) == "number" then s1Attr else 1.0),
+					0.45,
+					2.0
+				)
+				hum.WalkSpeed = GameConfig.MONSTER_CHASE_SPEED * spdScale
 				setLocomotionTrack("Run", 1.1)
 
 				local target = _chaseTarget
@@ -1168,7 +1176,15 @@ function MonsterService.Start()
 				end
 			elseif _state == "Investigate" and _investigateTarget ~= nil then
 				tryBreachClosedWarehouseGate()
-				hum.WalkSpeed = GameConfig.MONSTER_INVESTIGATE_SPEED
+				local pAttr = Workspace:GetAttribute("Bal_Pressure")
+				local s1Attr = Workspace:GetAttribute("Bal_S1_MonsterSpeed")
+				local spdScale = math.clamp(
+					(if typeof(pAttr) == "number" then pAttr else 1.0)
+						* (if typeof(s1Attr) == "number" then s1Attr else 1.0),
+					0.45,
+					2.0
+				)
+				hum.WalkSpeed = GameConfig.MONSTER_INVESTIGATE_SPEED * spdScale
 				setLocomotionTrack("Walk", 1.25)
 				local targetPos = _investigateTarget
 				_investigateTarget = nil
@@ -1179,7 +1195,15 @@ function MonsterService.Start()
 				end
 			else
 				tryBreachClosedWarehouseGate()
-				hum.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED
+				local pAttr = Workspace:GetAttribute("Bal_Pressure")
+				local s1Attr = Workspace:GetAttribute("Bal_S1_MonsterSpeed")
+				local spdScale = math.clamp(
+					(if typeof(pAttr) == "number" then pAttr else 1.0)
+						* (if typeof(s1Attr) == "number" then s1Attr else 1.0),
+					0.45,
+					2.0
+				)
+				hum.WalkSpeed = GameConfig.MONSTER_PATROL_SPEED * spdScale
 				setLocomotionTrack("Walk", 1.0)
 				local targetWp = pickSmartPatrolWaypoint(mRoot.Position, lastVisitedWp)
 				if targetWp ~= nil then

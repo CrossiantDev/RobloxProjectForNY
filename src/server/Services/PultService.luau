@@ -47,6 +47,11 @@ local _screamerMode = "Normal"
 local _midnightAt = 0
 local _activeStage = 1
 
+local _lastDownedAt = 0
+local _lastAutoDirCheckAt = 0
+
+local broadcastSnapshotToHosts: () -> ()
+
 local function isHost(player: Player): boolean
 	if RunService:IsStudio() then
 		return true
@@ -697,6 +702,8 @@ local function handleCommand(player: Player, payload: unknown)
 	else
 		handleStageAction(player, actionId, args)
 	end
+
+	broadcastSnapshotToHosts()
 end
 
 local function buildSnapshot(): { [string]: any }
@@ -761,6 +768,19 @@ local function buildSnapshot(): { [string]: any }
 	}
 end
 
+broadcastSnapshotToHosts = function()
+	local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.PultState)
+	if stateEvt == nil then
+		return
+	end
+	local snap = buildSnapshot()
+	for _, p in ipairs(Players:GetPlayers()) do
+		if isHost(p) then
+			stateEvt:FireClient(p, snap)
+		end
+	end
+end
+
 function PultService.Init()
 	if _initialized then
 		return
@@ -794,6 +814,7 @@ function PultService.Start()
 		end
 		_trove:Connect(player:GetAttributeChangedSignal("IsDowned"), function()
 			if player:GetAttribute("IsDowned") == true then
+				_lastDownedAt = os.clock()
 				_deathsByUser[player.UserId] = (_deathsByUser[player.UserId] or 0) + 1
 				bumpNerves(player, 1)
 			end
@@ -824,15 +845,34 @@ function PultService.Start()
 				end
 			end
 
-			local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.PultState)
-			if stateEvt ~= nil then
-				local snap = buildSnapshot()
+			if
+				_autoDirector
+				and Workspace:GetAttribute("ShiftStarted") == true
+				and Workspace:GetAttribute("Paused") ~= true
+				and now - _lastAutoDirCheckAt >= 20
+			then
+				_lastAutoDirCheckAt = now
+				local downedCount = 0
 				for _, p in ipairs(Players:GetPlayers()) do
-					if isHost(p) then
-						stateEvt:FireClient(p, snap)
+					if p:GetAttribute("IsDowned") == true then
+						downedCount += 1
 					end
 				end
+				if downedCount >= 2 and _pressureLevel > 1 then
+					setPressureLevel(_pressureLevel - 1)
+					addLog("Авто-режиссёр: давление снижено")
+				elseif
+					downedCount == 0
+					and _pressureLevel < 3
+					and _lastDownedAt > 0
+					and (now - _lastDownedAt) >= 75
+				then
+					setPressureLevel(_pressureLevel + 1)
+					addLog("Авто-режиссёр: давление к штатному")
+				end
 			end
+
+			broadcastSnapshotToHosts()
 		end
 	end))
 end

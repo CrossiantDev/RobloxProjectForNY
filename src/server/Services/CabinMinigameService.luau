@@ -964,7 +964,11 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				return
 			end
 			local isDry = _carryingDryWood[player] == true
-			local heatGain = if isDry then CABIN_CFG.DryWoodHeatGain else CABIN_CFG.WoodHeatGain
+			local woodGainAttr = Workspace:GetAttribute("Bal_S2_WoodGain")
+			local normalWoodGain = if typeof(woodGainAttr) == "number"
+				then woodGainAttr
+				else CABIN_CFG.WoodHeatGain
+			local heatGain = if isDry then CABIN_CFG.DryWoodHeatGain else normalWoodGain
 			setCarryingWood(player, false)
 			_furnaceHeat = math.min(100, _furnaceHeat + heatGain)
 			if _furnaceHeat > 0 then
@@ -1450,11 +1454,19 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 								end
 							elseif mState == "Patrol" and distToWindow <= 6.5 then
 								if now >= _nextStrikeAt then
-									local interval = if _remainingSeconds
+									local baseInterval = if _remainingSeconds
 												<= CABIN_CFG.PanicRemainingSeconds
 											or _furnaceHeat <= 0
 										then CABIN_CFG.PanicMonsterStrikeInterval
 										else CABIN_CFG.BaseMonsterStrikeInterval
+									local atkAttr = Workspace:GetAttribute("Bal_S2_AttackRate")
+									local atkMult = if typeof(atkAttr) == "number"
+										then atkAttr
+										else 1.0
+									local pAttr = Workspace:GetAttribute("Bal_Pressure")
+									local pScale = if typeof(pAttr) == "number" then pAttr else 1.0
+									local interval = baseInterval
+										/ math.clamp(atkMult * pScale, 0.4, 2.2)
 									_nextStrikeAt = now + interval
 
 									CabinMonsterService.PlayWindowStrike(win.Frame.Position)

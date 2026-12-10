@@ -804,9 +804,12 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			end
 
 			spawnAcc += tickStep
-			local spawnInterval = if _phase == "ChargeTower"
+			local baseSpawnInterval = if _phase == "ChargeTower"
 				then RT_CFG.DefenseHordeInterval
 				else RT_CFG.HordeSpawnInterval
+			local pAttr = Workspace:GetAttribute("Bal_Pressure")
+			local pScale = if typeof(pAttr) == "number" then math.clamp(pAttr, 0.5, 1.6) else 1.0
+			local spawnInterval = baseSpawnInterval / pScale
 			if spawnAcc >= spawnInterval then
 				spawnAcc = 0
 				spawnWaveAround(_cartCurrentX, 2)

@@ -529,6 +529,7 @@ local function buildTabBalance(scroll: ScrollingFrame, snap: { [string]: any })
 	minusBtn.Position = UDim2.fromScale(0.02, 0.08)
 	minusBtn.Size = UDim2.fromScale(0.14, 0.84)
 	minusBtn.Activated:Connect(function()
+		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
 		sendCmd("BAL_PRESSURE", { Delta = -1 })
 	end)
 
@@ -547,6 +548,7 @@ local function buildTabBalance(scroll: ScrollingFrame, snap: { [string]: any })
 	plusBtn.Position = UDim2.fromScale(0.84, 0.08)
 	plusBtn.Size = UDim2.fromScale(0.14, 0.84)
 	plusBtn.Activated:Connect(function()
+		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
 		sendCmd("BAL_PRESSURE", { Delta = 1 })
 	end)
 
@@ -567,6 +569,7 @@ local function buildTabBalance(scroll: ScrollingFrame, snap: { [string]: any })
 	)
 	autoBtn.Size = UDim2.fromScale(0.48, 1)
 	autoBtn.Activated:Connect(function()
+		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
 		sendCmd("BAL_TOGGLE_AUTO", {})
 	end)
 
@@ -581,6 +584,7 @@ local function buildTabBalance(scroll: ScrollingFrame, snap: { [string]: any })
 	smBtn.Position = UDim2.fromScale(0.52, 0)
 	smBtn.Size = UDim2.fromScale(0.48, 1)
 	smBtn.Activated:Connect(function()
+		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
 		sendCmd("BAL_TOGGLE_SMOOTH", {})
 	end)
 
@@ -620,6 +624,7 @@ local function buildTabBalance(scroll: ScrollingFrame, snap: { [string]: any })
 			mBtn.Position = UDim2.fromScale(0.50, 0.1)
 			mBtn.Size = UDim2.fromScale(0.10, 0.8)
 			mBtn.Activated:Connect(function()
+				AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
 				sendCmd("BAL_SET", { Name = def.Id, Value = curVal - def.Step })
 			end)
 
@@ -638,6 +643,7 @@ local function buildTabBalance(scroll: ScrollingFrame, snap: { [string]: any })
 			plBtn.Position = UDim2.fromScale(0.78, 0.1)
 			plBtn.Size = UDim2.fromScale(0.10, 0.8)
 			plBtn.Activated:Connect(function()
+				AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
 				sendCmd("BAL_SET", { Name = def.Id, Value = curVal + def.Step })
 			end)
 
@@ -999,6 +1005,7 @@ rebuildActiveTab = function()
 	if _activeTab == "Voice" and _voiceInputBox ~= nil and _voiceInputBox:IsFocused() then
 		return
 	end
+	local savedPos = _contentScroll.CanvasPosition
 	clearScroll()
 	updateTabButtonVisuals()
 	if _activeTab == "Shift" then
@@ -1010,6 +1017,7 @@ rebuildActiveTab = function()
 	elseif _activeTab == "Voice" then
 		buildTabVoice(_contentScroll, _lastSnap)
 	end
+	_contentScroll.CanvasPosition = savedPos
 end
 
 local function updateHeadersFromSnapshot(snap: { [string]: any })
