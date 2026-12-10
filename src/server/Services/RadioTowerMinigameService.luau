@@ -3,27 +3,54 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
+local Layout = require(ReplicatedStorage.Shared.Config.RadioTowerLayout)
 local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local Tuning = require(ReplicatedStorage.Shared.Config.RadioTowerTuning)
 
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
+local RadioTowerGreybox = require(script.Parent.Parent.Util.RadioTowerGreybox)
 local RadioTowerHordeService = require(script.Parent.RadioTowerHordeService)
 local ReviveService = require(script.Parent.ReviveService)
 
 export type RadioPhase =
-	"PushToStation1"
-	| "WaitStation1"
-	| "HoldStation1"
-	| "PushToStation2"
-	| "WaitStation2"
-	| "HoldStation2"
-	| "PushToTower"
-	| "ChargeTower"
+	"RideMain"
+	| "WaitTunnelBreaker"
+	| "OpenTunnelGate"
+	| "WaitSwitch"
+	| "RideBranch"
+	| "WaitRubble"
+	| "RideClimb"
+	| "FinalAntennas"
+
+type AntennaState = {
+	Name: string,
+	Title: string,
+	Color: Color3,
+	Model: Model,
+	Panel: BasePart,
+	Lamp: BasePart?,
+	BaseFreq: number,
+	PhaseOffset: number,
+	TuneProgress: number,
+	TunedUntil: number,
+	ActiveTuner: Player?,
+	TunerFreq: number,
+}
+
+type BoothState = {
+	Name: string,
+	Dispenser: BasePart,
+	Stock: number,
+	MaxStock: number,
+	RestockAt: number,
+}
 
 local RadioTowerMinigameService = {}
 
@@ -32,41 +59,98 @@ local RT_CFG = MinigameConfig.RadioTower
 local _serviceTrove = Trove.new()
 local _roundTrove: any = nil
 local _initialized = false
-
 local _active = false
-local _phase: RadioPhase = "PushToStation1"
+
+local _stage: Model? = nil
+local _originCF: CFrame = CFrame.new(0, 6, 3000)
 local _participants: { Player } = {}
+local _phase: RadioPhase = "RideMain"
 
+-- Дрезина и маршрут
 local _cartModel: Model? = nil
-local _cartBaseCFrame: CFrame? = nil
-local _cartCurrentX = RT_CFG.StartX
+local _cartDeck: BasePart? = nil
 local _cartPartOffsets: { { Part: BasePart, Offset: CFrame } } = {}
-local _pushRing: BasePart? = nil
+local _cartWheelEntries: { { Part: BasePart, Offset: CFrame } } = {}
+local _pumpHandleEntries: { { Part: BasePart, Offset: CFrame, PhaseSign: number } } = {}
+local _fuseBulbParts: { BasePart } = {}
+local _wheelSpinAngle = 0
+local _pumpSwingPhase = 0
 local _empEmitter: BasePart? = nil
-local _empPrompt: ProximityPrompt? = nil
+local _headLampSpot: SpotLight? = nil
+local _wireParts: { [string]: BasePart } = {}
 
-local _station1LeverPrompt: ProximityPrompt? = nil
-local _station2LeverPrompt: ProximityPrompt? = nil
-local _station1GateOrig: CFrame? = nil
-local _station2GateOrig: CFrame? = nil
+local _routePoints: { Layout.TrackPoint } = {}
+local _segLengths: { number } = {}
+local _segCumDist: { number } = {}
+local _totalRouteLen = 924
+local _routeDist = 0
+local _cartSpeed = 0
+local _currentZone = "Depot"
+local _chosenBranch = "Long"
+local _branchLocked = false
 
-local _towerBeaconCore: BasePart? = nil
-local _dockGlow: BasePart? = nil
+-- Ритм-качалка
+local _beatOrigin = 0
+local _pumpOccupants: { Front: Player?, Back: Player? } = { Front = nil, Back = nil }
+local _pumpScores: { [Player]: { number } } = {}
+local _lastPumpBeatIdx: { [Player]: number } = {}
+local _lastGoodBeatBySlot: { Front: number, Back: number } = { Front = -1, Back = -1 }
+local _missStreak: { [Player]: number } = {}
+local _syncHintShown = false
+local _idleCartSec = 0
 
-local _empCharge = 100
-local _towerCharge = 0
-local _stationHoldRemaining = 0
-local _pushersCount = 0
-local _stationCleared = { [1] = false, [2] = false }
+-- Предохранители
+local _cartFuses = 2
+local _fuseBurnAccum = 0
+local _carryingFuse: { [Player]: boolean } = {}
+local _fuseProps: { [Player]: BasePart } = {}
+local _booths: { BoothState } = {}
+local _fuseLowHinted = false
+local _fuseEmptyHinted = false
+
+-- Провод, ЭМП, перегрев
+local _wireCutSocket: string? = nil
+local _empCharge = 35
+local _empOverheatUntil = 0
+local _empWeakHinted = false
+local _empFullHinted = false
+
+-- События
+local _blackoutActive = false
+local _tunnelGate: BasePart? = nil
+local _tunnelGateOrigCF: CFrame? = nil
+local _tunnelBreakerDone = false
+local _tunnelGateTimer = 0
+local _watcherHinted = false
+
+local _switchTimer = 0
+local _switchTouched = false
+
+local _rubbleLeft: { [string]: BasePart } = {}
+local _rubbleWaitSec = 0
+
+local _stowawayModel: Model? = nil
+local _stowawayHp = 0
+local _stowawaySpawned = false
+local _lastStowawaySwipe = 0
+
+-- Финал: 3 антенны и сигнал
+local _antennas: { AntennaState } = {}
+local _towerBeacon: BasePart? = nil
+local _signalProgress = 0 -- 0..100
+local _signal50Hinted = false
+local _signal90Hinted = false
+
+-- Режиссёр волн и давление (0..3)
+local _pressure = 0
+local _pressureChangedAt = 0
+local _reliefUntil = 0
+local _stingerActive = false
+local _spawnPoints: { { Pos: Vector3, Zone: string, Kind: string } } = {}
 local _segmentsCleared = 0
-local _hordeSpawns: { BasePart } = {}
 
-local function getArena(): Instance?
-	local map = Workspace:FindFirstChild("Map")
-	if map == nil then
-		return nil
-	end
-	return map:FindFirstChild("RadioTowerArena")
+local function toWorld(localPos: Vector3): Vector3
+	return _originCF:PointToWorldSpace(localPos)
 end
 
 local function isParticipant(player: Player): boolean
@@ -78,156 +162,349 @@ local function isParticipant(player: Player): boolean
 	return false
 end
 
-local function getCartPosition(): Vector3
-	if _cartModel ~= nil and _cartModel.PrimaryPart ~= nil then
-		return _cartModel.PrimaryPart.Position
-	end
-	return Vector3.new(_cartCurrentX, 8, 0)
-end
-
-local function setCartX(newX: number)
-	_cartCurrentX = newX
-	local baseCf = _cartBaseCFrame
-	if baseCf == nil then
-		return
-	end
-	local deltaX = newX - RT_CFG.StartX
-	local targetOrigin = baseCf + Vector3.new(deltaX, 0, 0)
-	for _, entry in ipairs(_cartPartOffsets) do
-		if entry.Part.Parent ~= nil then
-			entry.Part.CFrame = targetOrigin * entry.Offset
+local function countAliveParticipants(): number
+	local alive = 0
+	for _, p in ipairs(_participants) do
+		if p.Parent ~= nil and not ReviveService.IsDowned(p) then
+			alive += 1
 		end
 	end
+	return alive
 end
 
-local function countPushersNearCart(): (number, { Player })
-	local cartPos = getCartPosition()
-	local near: { Player } = {}
-	for _, player in ipairs(_participants) do
-		if player.Parent ~= nil and not ReviveService.IsDowned(player) then
-			local char = player.Character
-			local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-			if root ~= nil and root:IsA("BasePart") then
-				local dx = root.Position.X - cartPos.X
-				local dz = root.Position.Z - cartPos.Z
-				if math.sqrt(dx * dx + dz * dz) <= RT_CFG.PushRadius then
-					table.insert(near, player)
+local function getCartCF(): CFrame
+	if _cartDeck ~= nil and _cartDeck.Parent ~= nil then
+		return _cartDeck.CFrame
+	end
+	return _originCF * CFrame.new(0, 1.4, 0) * CFrame.Angles(0, math.rad(180), 0)
+end
+
+local function getCartPos(): Vector3
+	return getCartCF().Position
+end
+
+local function getLocalCartPos(): Vector3
+	return _originCF:PointToObjectSpace(getCartPos())
+end
+
+local function rebuildRouteTables(branch: string)
+	_routePoints = Layout.GetRoute(branch)
+	table.clear(_segLengths)
+	table.clear(_segCumDist)
+	local acc = 0
+	_segCumDist[1] = 0
+	for i = 1, #_routePoints - 1 do
+		local len = (_routePoints[i + 1].Pos - _routePoints[i].Pos).Magnitude
+		_segLengths[i] = len
+		acc += len
+		_segCumDist[i + 1] = acc
+	end
+	_totalRouteLen = math.max(1, acc)
+end
+
+local function getStopDistance(stopName: string): number
+	for i, wp in ipairs(_routePoints) do
+		if wp.Name == stopName then
+			return _segCumDist[i] or 0
+		end
+	end
+	return _totalRouteLen
+end
+
+local function sampleRouteCFrame(dist: number): CFrame
+	local clamped = math.clamp(dist, 0, _totalRouteLen)
+	local segIdx = 1
+	for i = 1, #_segLengths do
+		if clamped <= (_segCumDist[i + 1] or _totalRouteLen) or i == #_segLengths then
+			segIdx = i
+			break
+		end
+	end
+	local p0 = _routePoints[segIdx].Pos
+	local p1 = _routePoints[math.min(#_routePoints, segIdx + 1)].Pos
+	local segLen = math.max(0.01, _segLengths[segIdx] or 1)
+	local alpha = math.clamp((clamped - (_segCumDist[segIdx] or 0)) / segLen, 0, 1)
+	local localPos = p0:Lerp(p1, alpha) + Vector3.new(0, 1.4, 0)
+	local localNext = localPos + (p1 - p0).Unit
+	local worldPos = toWorld(localPos)
+	local worldNext = toWorld(localNext)
+	-- LookVector платформы = вперёд по движению (локальный -Z платформы)
+	return CFrame.lookAt(worldPos, worldNext)
+end
+
+local function setCartAtDistance(dist: number, dtForAnim: number?)
+	local oldCF = getCartCF()
+	local prevDist = _routeDist
+	_routeDist = math.clamp(dist, 0, _totalRouteLen)
+	local newCF = sampleRouteCFrame(_routeDist)
+	local movedDist = _routeDist - prevDist
+
+	if dtForAnim ~= nil and dtForAnim > 0 then
+		_wheelSpinAngle = (_wheelSpinAngle + movedDist * 1.15) % (math.pi * 20)
+		local anyPumping = _pumpOccupants.Front ~= nil or _pumpOccupants.Back ~= nil
+		if anyPumping and _cartSpeed > 0.3 then
+			_pumpSwingPhase = (_pumpSwingPhase + dtForAnim * 7.5) % (math.pi * 20)
+		end
+	end
+
+	for _, entry in ipairs(_cartPartOffsets) do
+		if entry.Part.Parent ~= nil then
+			entry.Part.CFrame = newCF * entry.Offset
+		end
+	end
+	for _, entry in ipairs(_cartWheelEntries) do
+		if entry.Part.Parent ~= nil then
+			entry.Part.CFrame = newCF * entry.Offset * CFrame.Angles(_wheelSpinAngle, 0, 0)
+		end
+	end
+	for _, entry in ipairs(_pumpHandleEntries) do
+		if entry.Part.Parent ~= nil then
+			local rock = math.sin(_pumpSwingPhase) * 0.42 * entry.PhaseSign
+			entry.Part.CFrame = newCF * entry.Offset * CFrame.new(0, rock, 0)
+		end
+	end
+
+	-- Плавно везём игроков, стоящих на платформе дрезины или держащих рычаг
+	if math.abs(movedDist) > 0.001 then
+		local deltaCF = newCF * oldCF:Inverse()
+		for _, p in ipairs(_participants) do
+			if p.Parent ~= nil and not ReviveService.IsDowned(p) then
+				local char = p.Character
+				local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+				if root ~= nil and root:IsA("BasePart") then
+					local localPos = oldCF:PointToObjectSpace(root.Position)
+					local onDeck = math.abs(localPos.X) <= 4.6
+						and math.abs(localPos.Z) <= 7.6
+						and localPos.Y >= -0.5
+						and localPos.Y <= 7.5
+					if onDeck or _pumpOccupants.Front == p or _pumpOccupants.Back == p then
+						root.CFrame = deltaCF * root.CFrame
+					end
 				end
 			end
 		end
 	end
-	return #near, near
-end
 
-local function updatePushRingVisual(pushers: number)
-	if _pushRing == nil then
-		return
-	end
-	if _phase == "ChargeTower" then
-		_pushRing.Color = Color3.fromRGB(85, 225, 255)
-		_pushRing.Transparency = 0.78
-	elseif pushers > 0 then
-		_pushRing.Color = Color3.fromRGB(68, 225, 130)
-		_pushRing.Transparency = 0.65
-	else
-		_pushRing.Color = Color3.fromRGB(220, 75, 65)
-		_pushRing.Transparency = 0.72
+	-- Перемещаем безбилетника вместе с дрезиной
+	if _stowawayModel ~= nil and _stowawayModel.Parent ~= nil then
+		local seatCF = newCF * CFrame.new(0, 3.8, 2.8)
+		_stowawayModel:PivotTo(seatCF)
 	end
 end
 
-local function updateEmpVisuals(charge: number)
-	local frac = math.clamp(charge / 100, 0, 1)
-	local ready = charge >= 100
-	if _empEmitter ~= nil then
-		_empEmitter.Transparency = 1
+local function detectZoneFromLocal(localPos: Vector3): string
+	for _, z in ipairs(Layout.Zones) do
+		local half = z.Size * 0.5
+		if
+			math.abs(localPos.X - z.Center.X) <= half.X
+			and math.abs(localPos.Z - z.Center.Z) <= half.Z
+		then
+			return z.Id
+		end
+	end
+	return _currentZone
+end
+
+local function setCarryingFuse(player: Player, carrying: boolean)
+	_carryingFuse[player] = carrying
+	player:SetAttribute("CarryingFuse", carrying)
+
+	local oldProp = _fuseProps[player]
+	if oldProp ~= nil then
+		oldProp:Destroy()
+		_fuseProps[player] = nil
+	end
+
+	local char = player.Character
+	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if hum ~= nil and not ReviveService.IsDowned(player) then
+		hum.WalkSpeed = if carrying then 16 * Tuning.Fuse.CarryWalkSpeedMul else 16
+	end
+
+	if carrying and char ~= nil then
+		local root = char:FindFirstChild("HumanoidRootPart")
+		if root ~= nil and root:IsA("BasePart") then
+			local prop = Instance.new("Part")
+			prop.Name = "CarriedFuseProp"
+			prop.Shape = Enum.PartType.Cylinder
+			prop.Size = Vector3.new(1.5, 0.55, 0.55)
+			prop.Color = Color3.fromRGB(53, 224, 255)
+			prop.Material = Enum.Material.Neon
+			prop.CanCollide = false
+			prop.Massless = true
+			prop.CastShadow = false
+			prop.CFrame = root.CFrame * CFrame.new(0, 2.8, 0)
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = root
+			weld.Part1 = prop
+			weld.Parent = prop
+			prop.Parent = char
+			_fuseProps[player] = prop
+		end
+	end
+end
+
+local function leavePump(player: Player)
+	if _pumpOccupants.Front == player then
+		_pumpOccupants.Front = nil
+	end
+	if _pumpOccupants.Back == player then
+		_pumpOccupants.Back = nil
+	end
+	player:SetAttribute("OnPumpHandle", nil)
+end
+
+local function leaveAntenna(player: Player)
+	for _, ant in ipairs(_antennas) do
+		if ant.ActiveTuner == player then
+			ant.ActiveTuner = nil
+		end
+	end
+end
+
+local function getEmpTier(charge: number): {
+	Name: string,
+	From: number,
+	Radius: number,
+	Damage: number,
+	Stun: number,
+}?
+	local best = nil
+	for _, tier in ipairs(Tuning.Emp.Tiers) do
+		if charge >= tier.From then
+			best = tier
+		end
+	end
+	return best
+end
+
+local function updateCartVisuals()
+	if _empEmitter ~= nil and _empEmitter.Parent ~= nil then
 		local light = _empEmitter:FindFirstChildOfClass("PointLight")
+		local isOverheat = os.clock() < _empOverheatUntil
+		if _wireCutSocket ~= nil then
+			_empEmitter.Color = Color3.fromRGB(255, 70, 60)
+		elseif isOverheat then
+			_empEmitter.Color = Color3.fromRGB(255, 130, 40)
+		elseif _empCharge >= 100 then
+			_empEmitter.Color = Color3.fromRGB(160, 250, 255)
+		elseif _empCharge >= 60 then
+			_empEmitter.Color = Color3.fromRGB(53, 224, 255)
+		else
+			_empEmitter.Color = Color3.fromRGB(45, 120, 175)
+		end
 		if light ~= nil then
-			light.Brightness = if ready then 3.2 else 0.5 + frac * 1.9
-			light.Range = if ready then 26 else 12 + frac * 8
+			light.Color = _empEmitter.Color
+			light.Brightness = if _empCharge >= 100 then 3.5 else 1.2 + (_empCharge / 100) * 1.5
 		end
-		local sparks = _empEmitter:FindFirstChild("CoilSparks", true)
-		if sparks ~= nil and sparks:IsA("ParticleEmitter") then
-			sparks.Enabled = charge >= 15
-			sparks.Rate = if ready then 26 else math.floor(4 + frac * 10)
-		end
-		for idx = 1, 3 do
-			local arc = _empEmitter:FindFirstChild("TeslaArc_" .. idx)
-			if arc ~= nil and arc:IsA("Beam") then
-				arc.Enabled = charge >= 25
-				arc.Width0 = if ready then 0.24 else 0.12
-				arc.Width1 = if ready then 0.44 else 0.22
+	end
+	for sockName, part in pairs(_wireParts) do
+		if part.Parent ~= nil then
+			local isCut = (_wireCutSocket == sockName)
+			part.Color = if isCut then Color3.fromRGB(255, 55, 45) else Color3.fromRGB(90, 220, 130)
+			local prompt = part:FindFirstChildOfClass("ProximityPrompt")
+			if prompt ~= nil then
+				prompt.Enabled = isCut
+			end
+			local sparks = part:FindFirstChildOfClass("ParticleEmitter")
+			if sparks ~= nil then
+				sparks.Enabled = isCut
 			end
 		end
 	end
-	if _empPrompt ~= nil then
-		_empPrompt.Enabled = ready
-		_empPrompt.ActionText = if ready
-			then "Разряд ЭМП (ГОТОВ!)"
-			else string.format("Заряд ЭМП: %d%%", math.floor(charge))
+	for idx, bulb in ipairs(_fuseBulbParts) do
+		if bulb.Parent ~= nil then
+			local lit = idx <= _cartFuses
+			bulb.Color = if lit then Color3.fromRGB(53, 224, 255) else Color3.fromRGB(52, 56, 64)
+			bulb.Material = if lit then Enum.Material.Neon else Enum.Material.SmoothPlastic
+		end
 	end
 end
 
-local function updateStationVisuals(arena: Instance, stIdx: number, opened: boolean)
-	local stations = arena:FindFirstChild("Stations")
-	local st = if stations ~= nil then stations:FindFirstChild("Station_" .. stIdx) else nil
-	if st == nil then
+local function setTunnelLightsEnabled(enabled: boolean)
+	local stage = _stage
+	if stage == nil then
 		return
 	end
-	local gate = st:FindFirstChild("TrackGate")
-	local lamp = st:FindFirstChild("SemaphoreLamp")
-	local orig = if stIdx == 1 then _station1GateOrig else _station2GateOrig
-	if gate ~= nil and gate:IsA("BasePart") and orig ~= nil then
-		gate.CFrame = if opened then orig * CFrame.new(0, 15.5, 0) else orig
+	local events = stage:FindFirstChild("Events")
+	local tunnel = if events ~= nil then events:FindFirstChild("Tunnel") else nil
+	local lights = if tunnel ~= nil then tunnel:FindFirstChild("Lights") else nil
+	if lights == nil then
+		return
 	end
-	if lamp ~= nil and lamp:IsA("BasePart") then
-		lamp.Color = if opened then Color3.fromRGB(68, 225, 120) else Color3.fromRGB(220, 45, 40)
-		local pl = lamp:FindFirstChildOfClass("PointLight")
-		if pl ~= nil then
-			pl.Color = lamp.Color
+	for _, lamp in ipairs(lights:GetChildren()) do
+		if lamp:IsA("BasePart") then
+			lamp.Color = if enabled
+				then Color3.fromRGB(255, 176, 112)
+				else Color3.fromRGB(36, 38, 44)
+			lamp.Material = if enabled then Enum.Material.Neon else Enum.Material.SmoothPlastic
+			local pl = lamp:FindFirstChildOfClass("PointLight")
+			if pl ~= nil then
+				pl.Enabled = enabled
+			end
 		end
 	end
 end
 
-local function updateTowerVisuals(pct: number)
-	if _towerBeaconCore ~= nil then
-		local t = math.clamp(pct / 100, 0, 1)
-		local color = if t >= 0.99
-			then Color3.fromRGB(95, 245, 255)
-			elseif t >= 0.45 then Color3.fromRGB(245, 195, 65)
-			else Color3.fromRGB(220, 50, 45)
-		_towerBeaconCore.Color = color
-		local pl = _towerBeaconCore:FindFirstChildOfClass("PointLight")
-		if pl ~= nil then
-			pl.Color = color
-			pl.Brightness = 2.0 + t * 3.5
-		end
-	end
-	if _dockGlow ~= nil then
-		_dockGlow.Color = if _phase == "ChargeTower"
-			then Color3.fromRGB(85, 235, 255)
-			else Color3.fromRGB(235, 160, 45)
-	end
-end
-
-local function computeRouteProgress(): number
-	local span = RT_CFG.TowerDockX - RT_CFG.StartX
-	if span <= 1 then
-		return 100
-	end
-	return math.clamp(((_cartCurrentX - RT_CFG.StartX) / span) * 100, 0, 100)
+local function getAntennaTargetFreq(ant: AntennaState, now: number): number
+	local wobble = math.sin((now / Tuning.Final.BandPeriod) * math.pi * 2 + ant.PhaseOffset)
+		* Tuning.Final.BandWobble
+	return math.clamp(ant.BaseFreq + wobble, Tuning.Final.FreqMin + 1.5, Tuning.Final.FreqMax - 1.5)
 end
 
 local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
+	local now = os.clock()
+	local antennasSummary = {}
+	local tunedCount = 0
+	for _, ant in ipairs(_antennas) do
+		local isTuned = now < ant.TunedUntil
+		if isTuned then
+			tunedCount += 1
+		end
+		table.insert(antennasSummary, {
+			Name = ant.Name,
+			Title = ant.Title,
+			ColorHex = ant.Color:ToHex(),
+			Tuned = isTuned,
+			HoldLeft = if isTuned then math.ceil(ant.TunedUntil - now) else 0,
+			TuneProgress = math.floor(ant.TuneProgress * 100 + 0.5),
+			TargetFreq = math.floor(getAntennaTargetFreq(ant, now) * 10 + 0.5) / 10,
+			ActiveTunerId = if ant.ActiveTuner ~= nil then ant.ActiveTuner.UserId else 0,
+		})
+	end
+
+	local rubbleCount = 0
+	for _ in pairs(_rubbleLeft) do
+		rubbleCount += 1
+	end
+
 	local payload: { [string]: any } = {
 		Active = _active,
 		Phase = _phase,
-		RouteProgress = math.floor(computeRouteProgress() + 0.5),
-		TowerCharge = math.floor(_towerCharge + 0.5),
+		Zone = _currentZone,
+		RouteProgress = math.floor((_routeDist / _totalRouteLen) * 100 + 0.5),
+		CartSpeed = math.floor(_cartSpeed * 10 + 0.5) / 10,
+		Fuses = _cartFuses,
+		MaxFuses = Tuning.Fuse.Slots,
 		EmpCharge = math.floor(_empCharge + 0.5),
-		StationHoldRemaining = math.ceil(_stationHoldRemaining),
-		PushersCount = _pushersCount,
+		EmpOverheat = math.max(0, math.ceil(_empOverheatUntil - now)),
+		WireCut = _wireCutSocket ~= nil,
+		Stowaway = _stowawayModel ~= nil and _stowawayModel.Parent ~= nil,
+		Blackout = _blackoutActive,
+		Pressure = _pressure,
+		Stinger = _stingerActive,
+		BeatInterval = Tuning.Pump.BeatInterval,
+		BeatPhase = ((now - _beatOrigin) % Tuning.Pump.BeatInterval) / Tuning.Pump.BeatInterval,
+		TunnelGateLeft = math.ceil(_tunnelGateTimer),
+		SwitchLeft = math.ceil(_switchTimer),
+		SwitchBranch = _chosenBranch,
+		RubbleLeft = rubbleCount,
+		SignalProgress = math.floor(_signalProgress + 0.5),
+		AntennasTuned = tunedCount,
+		Antennas = antennasSummary,
 		HordeAlive = RadioTowerHordeService.GetAliveCount(),
 	}
+
 	if extra ~= nil then
 		for k, v in pairs(extra) do
 			payload[k] = v
@@ -241,136 +518,233 @@ local function broadcastState(extra: { [string]: any }?)
 	if evt == nil then
 		return
 	end
-	local cartPos = getCartPosition()
+	local cartPos = getCartPos()
 	local base = buildStatePayload(extra)
 	for _, player in ipairs(_participants) do
 		if player.Parent ~= nil then
 			local perPlayer = table.clone(base)
 			local char = player.Character
 			local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-			local nearEmp = root ~= nil
-				and root:IsA("BasePart")
-				and (root.Position - cartPos).Magnitude <= RT_CFG.EmpInteractRadius
-			perPlayer.NearEmp = nearEmp
+			local distCart = if root ~= nil and root:IsA("BasePart")
+				then (root.Position - cartPos).Magnitude
+				else 999
+			perPlayer.NearCart = distCart <= 22
+			perPlayer.OnPump = (_pumpOccupants.Front == player or _pumpOccupants.Back == player)
+			perPlayer.CarryingFuse = _carryingFuse[player] == true
+
+			local tuningAntName: string? = nil
+			for _, ant in ipairs(_antennas) do
+				if ant.ActiveTuner == player then
+					tuningAntName = ant.Name
+					break
+				end
+			end
+			perPlayer.TuningAntenna = tuningAntName
 			evt:FireClient(player, perPlayer)
 		end
 	end
 end
 
-local function spawnWaveAround(centerX: number, count: number)
-	if #_hordeSpawns == 0 then
-		return
+local function pickArchetypeForZone(zoneId: string): RadioTowerHordeService.MonsterArchetype
+	local w = Tuning.Director.ZoneWeights[zoneId] or { 25, 50, 25 }
+	local total = w[1] + w[2] + w[3]
+	if total <= 0 then
+		return "CabinMonster"
 	end
-	-- Ищем точки спавна, которые немного впереди или с флангов относительно текущего X поезда
-	local sorted = table.clone(_hordeSpawns)
-	table.sort(sorted, function(a: BasePart, b: BasePart): boolean
-		local da = math.abs(a.Position.X - (centerX + 35))
-		local db = math.abs(b.Position.X - (centerX + 35))
-		return da < db
-	end)
-	local pool = math.min(6, #sorted)
-	for _ = 1, count do
-		if RadioTowerHordeService.GetAliveCount() >= RT_CFG.MaxHordeAlive then
-			break
-		end
-		local sp = sorted[math.random(1, pool)]
-		local jitter = Vector3.new(math.random(-6, 6), 0, math.random(-5, 5))
-		RadioTowerHordeService.SpawnWaveMember(sp.Position + jitter)
+	local roll = math.random() * total
+	if roll <= w[1] then
+		return "StationWatcher"
+	elseif roll <= w[1] + w[2] then
+		return "CabinMonster"
+	else
+		return "ArchiveMonster"
 	end
 end
 
-local function finishRound(success: boolean, reason: string, skipTeleport: boolean?)
-	if not _active then
+local function spawnDirectorWave(count: number, forcedZone: string?)
+	if #_spawnPoints == 0 or count <= 0 then
 		return
 	end
-	_active = false
-	Workspace:SetAttribute("RadioTowerMinigameActive", false)
+	local cartPos = getCartPos()
+	local cartFwd = getCartCF().LookVector
+	local zoneId = forcedZone or _currentZone
 
-	RadioTowerHordeService.Deactivate()
+	local minCartDist = if zoneId == "Tunnel" then 14 else Tuning.Director.SpawnMinDist
+	local maxCartDist = if zoneId == "Tunnel" then 75 else Tuning.Director.SpawnMaxDist
+	local minPlrDist = if zoneId == "Tunnel" then 12 else Tuning.Director.SpawnMinPlayerDist
 
-	local arena = getArena()
-	if arena ~= nil then
-		updateStationVisuals(arena, 1, false)
-		updateStationVisuals(arena, 2, false)
-	end
-	setCartX(RT_CFG.StartX)
-	updateTowerVisuals(0)
-	updateEmpVisuals(100)
-
-	if success then
-		GameStateService.MarkStageCompleted(3)
-	end
-
-	local lossTotal = RT_CFG.LossBaseTokens + _segmentsCleared * RT_CFG.LossSegmentTokens
-
-	local hubSpawns: { BasePart } = {}
-	local spawnsFolder = Workspace:FindFirstChild("Spawns")
-	if spawnsFolder ~= nil then
-		for _, child in ipairs(spawnsFolder:GetChildren()) do
-			if child:IsA("SpawnLocation") and child.Enabled then
-				table.insert(hubSpawns, child)
-			end
-		end
-	end
-
-	for idx, player in ipairs(_participants) do
-		if player.Parent ~= nil then
-			player:SetAttribute("InRadioTowerMinigame", false)
-			if success then
-				EconomyService.AddTokens(player, RT_CFG.RewardTokens)
-			else
-				EconomyService.AddTokens(player, lossTotal)
-			end
-			if skipTeleport ~= true then
-				local char = player.Character
-				if char ~= nil then
-					if #hubSpawns > 0 then
-						local sp = hubSpawns[((idx - 1) % #hubSpawns) + 1]
-						char:PivotTo(sp.CFrame + Vector3.new(0, 3, 0))
-					else
-						char:PivotTo(CFrame.new(Vector3.new((idx - 2) * 3, 9.5, 0)))
+	local candidates: { { Pos: Vector3, Zone: string, Kind: string, Score: number } } = {}
+	for _, sp in ipairs(_spawnPoints) do
+		local dCart = (sp.Pos - cartPos).Magnitude
+		if dCart >= minCartDist and dCart <= maxCartDist then
+			local tooClosePlayer = false
+			for _, p in ipairs(_participants) do
+				local char = p.Character
+				local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+				if root ~= nil and root:IsA("BasePart") then
+					if (sp.Pos - root.Position).Magnitude < minPlrDist then
+						tooClosePlayer = true
+						break
 					end
 				end
 			end
+			if not tooClosePlayer then
+				local score = if sp.Zone == zoneId then 50 else 0
+				local dir = (sp.Pos - cartPos).Unit
+				if cartFwd:Dot(dir) < Tuning.Director.SpawnBehindDot then
+					score += 20
+				end
+				score += math.random(0, 15)
+				table.insert(candidates, {
+					Pos = sp.Pos,
+					Zone = sp.Zone,
+					Kind = sp.Kind,
+					Score = score,
+				})
+			end
 		end
 	end
 
-	local finalMsg = if success
-		then string.format(
-			"%s Получено +%d тал.! Купите «Код ворот гаража» в Киоске!",
-			reason,
-			RT_CFG.RewardTokens
-		)
-		else string.format("%s (+%d тал.)", reason, lossTotal)
-
-	local finishedParticipants = table.clone(_participants)
-	broadcastState({
-		Active = false,
-		Result = if success then "Victory" else "Defeat",
-		Notice = finalMsg,
-	})
-	if success then
-		DialogueService.TriggerVictoryQuip("RadioTower", finishedParticipants)
-	else
-		DialogueService.TriggerDefeatTaunt("RadioTower", finishedParticipants)
+	-- Fallback если в строгом радиусе никого нет
+	if #candidates == 0 then
+		for _, sp in ipairs(_spawnPoints) do
+			if sp.Zone == zoneId then
+				table.insert(candidates, {
+					Pos = sp.Pos,
+					Zone = sp.Zone,
+					Kind = sp.Kind,
+					Score = math.random(1, 20),
+				})
+			end
+		end
 	end
 
-	table.clear(_participants)
-	table.clear(_cartPartOffsets)
-	table.clear(_hordeSpawns)
-	_cartModel = nil
-	_cartBaseCFrame = nil
-	_pushRing = nil
-	_empEmitter = nil
-	_empPrompt = nil
-	_station1LeverPrompt = nil
-	_station2LeverPrompt = nil
-	_towerBeaconCore = nil
-	_dockGlow = nil
+	table.sort(candidates, function(a, b)
+		return a.Score > b.Score
+	end)
 
-	if _roundTrove ~= nil then
-		_roundTrove:Clean()
-		_roundTrove = nil
+	local maxAlive = Tuning.Director.Levels[_pressure].MaxAliveBase
+		+ Tuning.Director.Levels[_pressure].MaxAlivePerPlayer * math.max(1, #_participants)
+	if #_participants <= 1 then
+		maxAlive = math.max(2, math.floor(maxAlive * Tuning.Director.SoloMaxAliveMul))
+	end
+
+	for i = 1, math.min(count, #candidates) do
+		if RadioTowerHordeService.GetAliveCount() >= maxAlive then
+			break
+		end
+		local chosen = candidates[i]
+		local spawnPos = chosen.Pos
+		-- Для UnderBridge спавним на уровне моста, имитируя подъём из оврага
+		if chosen.Kind == "UnderBridge" then
+			spawnPos = Vector3.new(spawnPos.X, _originCF.Position.Y + 1.0, spawnPos.Z)
+		end
+		RadioTowerHordeService.SpawnWaveMember(spawnPos, pickArchetypeForZone(zoneId))
+	end
+end
+
+local function spawnStowaway()
+	if _stowawaySpawned or _cartDeck == nil then
+		return
+	end
+	_stowawaySpawned = true
+	_stowawayHp = Tuning.Stowaway.Health
+	_lastStowawaySwipe = os.clock()
+
+	local assets = ServerStorage:FindFirstChild("Assets")
+	local rigFolder = if assets ~= nil then assets:FindFirstChild("MonsterRig") else nil
+	local template: Instance? = nil
+	if rigFolder ~= nil then
+		template = rigFolder:FindFirstChild("CabinMonster")
+			or rigFolder:FindFirstChild("StationWatcher")
+	end
+	if template == nil then
+		template = ServerStorage:FindFirstChild("CabinMonster")
+			or ServerStorage:FindFirstChild("StationWatcher")
+	end
+	local model: Model
+	if template ~= nil and template:IsA("Model") then
+		model = template:Clone()
+	else
+		model = Instance.new("Model")
+		local body = Instance.new("Part")
+		body.Name = "HumanoidRootPart"
+		body.Size = Vector3.new(3, 5, 3)
+		body.Color = Color3.fromRGB(180, 45, 45)
+		body.Parent = model
+		model.PrimaryPart = body
+	end
+
+	model.Name = "StowawayMonster"
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			desc.Anchored = true
+			desc.CanCollide = false
+		end
+	end
+
+	local root = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+	if root ~= nil then
+		model.PrimaryPart = root
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.Name = "KnockOffPrompt"
+		prompt.ActionText = "Сбросить безбилетника!"
+		prompt.ObjectText = "Безбилетник на дрезине"
+		prompt.HoldDuration = 0.45
+		prompt.MaxActivationDistance = 14
+		prompt.ClickablePrompt = true
+		prompt.RequiresLineOfSight = false
+		prompt.Parent = root
+
+		_roundTrove:Connect(prompt.Triggered, function(plr: Player)
+			if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
+				return
+			end
+			_stowawayHp -= 35
+			if _stowawayHp <= 0 then
+				if _stowawayModel ~= nil then
+					_stowawayModel:Destroy()
+					_stowawayModel = nil
+				end
+				_empCharge = math.min(Tuning.Emp.MaxCharge, _empCharge + Tuning.Emp.ChargePerKill)
+				broadcastState({
+					Notice = plr.DisplayName .. " сбросил безбилетника!",
+				})
+			else
+				broadcastState({
+					Notice = "Ещё удар — безбилетник почти сорвался!",
+				})
+			end
+		end)
+	end
+
+	model:PivotTo(getCartCF() * CFrame.new(0, 3.8, 2.8))
+	model.Parent = Workspace
+	_roundTrove:Add(model)
+	_stowawayModel = model
+	DialogueService.TriggerHint("RadioTower_Stowaway", _participants, 15, true)
+	broadcastState({
+		Notice = "Безбилетник на крыше дрезины! Сбросьте его или дайте ЭМП!",
+	})
+end
+
+local function clearAllRubble(notice: string)
+	for name, part in pairs(_rubbleLeft) do
+		if part.Parent ~= nil then
+			part.Transparency = 1
+			part.CanCollide = false
+			local prompt = part:FindFirstChildOfClass("ProximityPrompt")
+			if prompt ~= nil then
+				prompt.Enabled = false
+			end
+		end
+		_rubbleLeft[name] = nil
+	end
+	if _phase == "WaitRubble" then
+		_phase = "RideClimb"
+		_segmentsCleared = math.max(_segmentsCleared, 3)
+		DialogueService.TriggerHint("RadioTower_RubbleClear", _participants, 10, true)
+		broadcastState({ Notice = notice })
 	end
 end
 
@@ -378,45 +752,310 @@ local function triggerEmpDischarge(player: Player)
 	if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
 		return
 	end
-	if _empCharge < 99.5 then
+	local now = os.clock()
+	if now < _empOverheatUntil or _wireCutSocket ~= nil then
 		return
 	end
-	local char = player.Character
-	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-	local cartPos = getCartPosition()
-	if
-		root == nil
-		or not root:IsA("BasePart")
-		or (root.Position - cartPos).Magnitude > RT_CFG.EmpInteractRadius + 2
-	then
+	local tier = getEmpTier(_empCharge)
+	if tier == nil then
 		return
 	end
 
+	local originPos = getCartPos() + Vector3.new(0, 6, 0)
+	local groundCenter = getCartPos()
+	local radius = tier.Radius
+	if _phase == "FinalAntennas" and _towerBeacon ~= nil then
+		originPos = _towerBeacon.Position
+		groundCenter =
+			Vector3.new(_towerBeacon.Position.X, _originCF.Position.Y + 18, _towerBeacon.Position.Z)
+		radius = tier.Radius * Tuning.Emp.FinalRadiusMul
+	end
+
+	local isFull = tier.Name == "Full"
+	local isWeak = tier.Name == "Weak"
 	_empCharge = 0
-	updateEmpVisuals(0)
+	_empFullHinted = false
+	if isFull then
+		_empOverheatUntil = now + Tuning.Emp.FullOverheat
+		DialogueService.TriggerHint("RadioTower_Overheat", _participants, 12)
+	elseif isWeak and not _empWeakHinted then
+		_empWeakHinted = true
+		DialogueService.TriggerHint("RadioTower_EmpWeak", _participants, 30)
+	end
+	updateCartVisuals()
 
-	local emitterPos = if _empEmitter ~= nil
-		then _empEmitter.Position
-		else cartPos + Vector3.new(0, 6, 0)
-	local hitTargets = RadioTowerHordeService.StunInRange(
-		cartPos,
-		RT_CFG.EmpRadius,
-		RT_CFG.EmpStunSeconds,
-		RT_CFG.EmpPushSpeed
-	)
+	-- Отталкиваем игроков слишком близко к катушке без урона («отойдите на шаг»)
+	for _, p in ipairs(_participants) do
+		local char = p.Character
+		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") then
+			local d = (root.Position - groundCenter).Magnitude
+			if d <= Tuning.Emp.PlayerKnockbackRadius and d > 0.1 then
+				local pushDir = Vector3.new(
+					root.Position.X - groundCenter.X,
+					0,
+					root.Position.Z - groundCenter.Z
+				)
+				if pushDir.Magnitude > 0.05 then
+					root.AssemblyLinearVelocity = pushDir.Unit * Tuning.Emp.PlayerKnockbackForce
+						+ Vector3.new(0, 12, 0)
+				end
+			end
+		end
+	end
+
+	-- Сбиваем безбилетника любым разрядом
+	if _stowawayModel ~= nil and _stowawayModel.Parent ~= nil then
+		_stowawayModel:Destroy()
+		_stowawayModel = nil
+	end
+
+	-- Полный разряд сносит завал на путях!
+	if isFull and _phase == "WaitRubble" then
+		local rubblePos = toWorld(Layout.Rubble[1].Pos)
+		if (rubblePos - groundCenter).Magnitude <= Tuning.Emp.FullClearsRubbleRadius then
+			clearAllRubble("Полный ЭМП-разряд снёс завал на путях!")
+		end
+	end
+
+	local hitTargets, killedCount =
+		RadioTowerHordeService.ApplyEmpBlast(groundCenter, radius, tier.Damage, tier.Stun, 50)
 
 	broadcastState({
 		Kind = "EmpBlast",
-		Origin = emitterPos,
-		GroundCenter = Vector3.new(cartPos.X, 6.2, cartPos.Z),
-		Radius = RT_CFG.EmpRadius,
+		EmpTier = tier.Name,
+		Origin = originPos,
+		GroundCenter = groundCenter,
+		Radius = radius,
 		HitTargets = hitTargets,
 		Notice = string.format(
-			"%s запустил ЭМП-разряд! Оглушено целей: %d",
+			"%s: ЭМП (%s)! Поражено: %d, уничтожено: %d",
 			player.DisplayName,
-			#hitTargets
+			if isFull
+				then "ПОЛНЫЙ"
+				elseif tier.Name == "Mid" then "СРЕДНИЙ"
+				else "СЛАБЫЙ",
+			#hitTargets,
+			killedCount
 		),
 	})
+end
+
+local function handlePumpBeat(player: Player)
+	if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+		return
+	end
+	if os.clock() < _empOverheatUntil then
+		return
+	end
+	-- Качать можно только встав на передний или задний рычаг (после «Слезть» ритм не срабатывает)
+	if _pumpOccupants.Front ~= player and _pumpOccupants.Back ~= player then
+		return
+	end
+
+	local now = os.clock()
+	local beatInterval = Tuning.Pump.BeatInterval
+	local elapsed = now - _beatOrigin
+	local nearestBeat = math.floor(elapsed / beatInterval + 0.5)
+	if _lastPumpBeatIdx[player] == nearestBeat then
+		return
+	end
+	_lastPumpBeatIdx[player] = nearestBeat
+
+	local delta = math.abs(elapsed - nearestBeat * beatInterval)
+	local grade = "Miss"
+	local score = Tuning.Pump.ScoreMiss
+	if delta <= Tuning.Pump.PerfectWindow then
+		grade = "Perfect"
+		score = Tuning.Pump.ScorePerfect
+	elseif delta <= Tuning.Pump.GoodWindow then
+		grade = "Good"
+		score = Tuning.Pump.ScoreGood
+	end
+
+	local hist = _pumpScores[player]
+	if hist == nil then
+		hist = {}
+		_pumpScores[player] = hist
+	end
+	table.insert(hist, score)
+	while #hist > Tuning.Pump.DriveBeats do
+		table.remove(hist, 1)
+	end
+
+	if grade == "Miss" then
+		_missStreak[player] = (_missStreak[player] or 0) + 1
+		if _missStreak[player] >= Tuning.Pump.MissStreakHint then
+			_missStreak[player] = 0
+			DialogueService.TriggerHint("RadioTower_PumpMiss", { player }, 35)
+		end
+	else
+		_missStreak[player] = 0
+		_idleCartSec = 0
+		local slot = if _pumpOccupants.Front == player then "Front" else "Back"
+		if slot == "Front" then
+			_lastGoodBeatBySlot.Front = nearestBeat
+		else
+			_lastGoodBeatBySlot.Back = nearestBeat
+		end
+		if
+			_lastGoodBeatBySlot.Front == nearestBeat
+			and _lastGoodBeatBySlot.Back == nearestBeat
+			and not _syncHintShown
+		then
+			_syncHintShown = true
+			DialogueService.TriggerHint("RadioTower_PumpSync", _participants, 60)
+		end
+
+		if _wireCutSocket == nil then
+			local gain = if grade == "Perfect"
+				then Tuning.Emp.ChargePerfect
+				else Tuning.Emp.ChargeGood
+			_empCharge = math.min(Tuning.Emp.MaxCharge, _empCharge + gain)
+		end
+	end
+
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
+	if evt ~= nil then
+		evt:FireClient(player, {
+			Kind = "PumpFeedback",
+			Grade = grade,
+			EmpCharge = math.floor(_empCharge + 0.5),
+		})
+	end
+end
+
+local function computeDriveForPlayer(player: Player?): number
+	if player == nil or player.Parent == nil or ReviveService.IsDowned(player) then
+		return 0
+	end
+	local now = os.clock()
+	local currentBeat = math.floor((now - _beatOrigin) / Tuning.Pump.BeatInterval)
+	local lastBeat = _lastPumpBeatIdx[player] or -999
+	if currentBeat - lastBeat > 2 then
+		return 0
+	end
+	local hist = _pumpScores[player]
+	if hist == nil or #hist == 0 then
+		return 0
+	end
+	local sum = 0
+	for _, s in ipairs(hist) do
+		sum += s
+	end
+	return sum / #hist
+end
+
+local function finishRound(success: boolean, reason: string)
+	if not _active then
+		return
+	end
+	_active = false
+	Workspace:SetAttribute("RadioTowerMinigameActive", false)
+	RadioTowerHordeService.Deactivate()
+
+	local finishedParticipants = table.clone(_participants)
+	for _, p in ipairs(finishedParticipants) do
+		if p.Parent ~= nil then
+			p:SetAttribute("InRadioTowerMinigame", false)
+			leavePump(p)
+			leaveAntenna(p)
+			setCarryingFuse(p, false)
+		end
+	end
+
+	if _roundTrove ~= nil then
+		_roundTrove:Clean()
+		_roundTrove = nil
+	end
+
+	setTunnelLightsEnabled(true)
+	if _tunnelGate ~= nil and _tunnelGateOrigCF ~= nil then
+		_tunnelGate.CFrame = _tunnelGateOrigCF
+		_tunnelGate.CanCollide = true
+	end
+
+	if success then
+		GameStateService.MarkStageCompleted(3)
+		for _, p in ipairs(finishedParticipants) do
+			if p.Parent ~= nil then
+				EconomyService.AddTokens(p, RT_CFG.RewardTokens)
+			end
+		end
+	else
+		local consolation = RT_CFG.LossBaseTokens + _segmentsCleared * RT_CFG.LossSegmentTokens
+		for _, p in ipairs(finishedParticipants) do
+			if p.Parent ~= nil then
+				EconomyService.AddTokens(p, consolation)
+			end
+		end
+	end
+
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
+	if evt ~= nil then
+		for _, p in ipairs(finishedParticipants) do
+			if p.Parent ~= nil then
+				evt:FireClient(p, {
+					Active = false,
+					Ended = true,
+					Success = success,
+					Result = if success then "Victory" else "Defeat",
+					Reason = reason,
+					Notice = reason,
+				})
+			end
+		end
+	end
+
+	if success then
+		DialogueService.TriggerVictoryQuip("RadioTower", finishedParticipants)
+	else
+		DialogueService.TriggerDefeatTaunt("RadioTower", finishedParticipants)
+	end
+
+	task.delay(2.0, function()
+		ReviveService.ResetAllToHub()
+		for _, p in ipairs(finishedParticipants) do
+			if p.Parent ~= nil then
+				local char = p.Character
+				local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+				if hum ~= nil then
+					hum.WalkSpeed = 16
+				end
+			end
+		end
+		if success then
+			GameStateService.SetPhase("Finale")
+		end
+	end)
+
+	table.clear(_participants)
+end
+
+local function handleMinigameAction(player: Player, payload: unknown)
+	if not _active or typeof(payload) ~= "table" or not isParticipant(player) then
+		return
+	end
+	local data = payload :: { Action: string?, Kind: string?, Freq: number? }
+	local action = data.Action or data.Kind
+	if action == "RadioTower_Emp" or action == "TriggerEmp" then
+		triggerEmpDischarge(player)
+	elseif action == "RadioTower_PumpBeat" then
+		handlePumpBeat(player)
+	elseif action == "RadioTower_LeavePump" then
+		leavePump(player)
+		broadcastState(nil)
+	elseif action == "RadioTower_AntennaFreq" and typeof(data.Freq) == "number" then
+		for _, ant in ipairs(_antennas) do
+			if ant.ActiveTuner == player then
+				ant.TunerFreq = math.clamp(data.Freq, Tuning.Final.FreqMin, Tuning.Final.FreqMax)
+				break
+			end
+		end
+	elseif action == "RadioTower_LeaveAntenna" then
+		leaveAntenna(player)
+		broadcastState(nil)
+	end
 end
 
 function RadioTowerMinigameService.IsActive(): boolean
@@ -425,38 +1064,16 @@ end
 
 function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	if _active then
-		return false, "Эскорт генератора к Радиовышке уже идёт"
+		return false, "Этап Радиовышки уже идёт"
 	end
 	if Workspace:GetAttribute("WarehouseMinigameActive") == true then
 		return false, "Сначала завершите смену на складе"
-	end
-	if Workspace:GetAttribute("CabinMinigameActive") == true then
-		return false, "Сначала завершите оборону дома"
 	end
 	if Workspace:GetAttribute("ArchiveMinigameActive") == true then
 		return false, "Сначала завершите поиск в Архиве"
 	end
 	if initiator ~= nil and Workspace:GetAttribute("RadioTowerUnlocked") ~= true then
 		return false, "Сначала введи 4-значный код из Архива!"
-	end
-
-	local arena = getArena()
-	if arena == nil then
-		return false, "Локация RadioTowerArena не найдена в Workspace.Map"
-	end
-
-	local spawnsFolder = arena:FindFirstChild("PlayerSpawns")
-	local hordeFolder = arena:FindFirstChild("MonsterSpawns")
-	local interFolder = arena:FindFirstChild("Interactables")
-	local stationsFolder = arena:FindFirstChild("Stations")
-	local supplyFolder = arena:FindFirstChild("SupplyTerminals")
-	if spawnsFolder == nil or hordeFolder == nil or interFolder == nil or stationsFolder == nil then
-		return false, "В RadioTowerArena не хватает папок сцены"
-	end
-
-	local cart = interFolder:FindFirstChild("RailCart")
-	if cart == nil or not cart:IsA("Model") or cart.PrimaryPart == nil then
-		return false, "В RadioTowerArena.Interactables не найден RailCart"
 	end
 
 	local playersList: { Player } = {}
@@ -473,258 +1090,753 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		return false, "Нет активных игроков"
 	end
 
+	Tuning.ApplyOverrides(Workspace)
+	local stage = RadioTowerGreybox.EnsureBuilt()
+	_stage = stage
+	local originPart = stage:FindFirstChild("Origin")
+	if originPart == nil or not originPart:IsA("BasePart") then
+		return false, "В RadioTowerStage нет Origin"
+	end
+	_originCF = originPart.CFrame
+
+	local cart = stage:FindFirstChild("RailCart")
+	if cart == nil or not cart:IsA("Model") or cart.PrimaryPart == nil then
+		return false, "В RadioTowerStage нет RailCart"
+	end
+	_cartModel = cart
+	_cartDeck = cart.PrimaryPart
+
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 	end
 	_roundTrove = Trove.new()
 
+	-- Записываем оффсеты частей дрезины относительно PrimaryPart (Deck)
+	table.clear(_cartPartOffsets)
+	table.clear(_cartWheelEntries)
+	table.clear(_pumpHandleEntries)
+	table.clear(_fuseBulbParts)
+	table.clear(_wireParts)
+	_wheelSpinAngle = 0
+	_pumpSwingPhase = 0
+	local baseCF = (_cartDeck :: BasePart).CFrame
+	for _, desc in ipairs(cart:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			local relCF = baseCF:ToObjectSpace(desc.CFrame)
+			if desc.Name == "Wheel" then
+				table.insert(_cartWheelEntries, { Part = desc, Offset = relCF })
+			elseif desc.Name == "PumpHandle_Front" then
+				table.insert(_pumpHandleEntries, { Part = desc, Offset = relCF, PhaseSign = 1 })
+			elseif desc.Name == "PumpHandle_Back" then
+				table.insert(_pumpHandleEntries, { Part = desc, Offset = relCF, PhaseSign = -1 })
+			else
+				table.insert(_cartPartOffsets, { Part = desc, Offset = relCF })
+			end
+
+			if desc.Name == "EmpEmitter" then
+				_empEmitter = desc
+			elseif desc.Name == "WireSocket_L" or desc.Name == "WireSocket_R" then
+				_wireParts[desc.Name] = desc
+			elseif
+				desc.Name == "FuseBulb_1"
+				or desc.Name == "FuseBulb_2"
+				or desc.Name == "FuseBulb_3"
+			then
+				local idx = tonumber(string.sub(desc.Name, -1))
+				if idx ~= nil then
+					_fuseBulbParts[idx] = desc
+				end
+			elseif desc.Name == "HeadLamp" then
+				local sp = desc:FindFirstChildOfClass("SpotLight")
+				if sp ~= nil then
+					_headLampSpot = sp
+				end
+			end
+		end
+	end
+
+	-- Сброс всех переменных раунда
 	_active = true
 	Workspace:SetAttribute("RadioTowerMinigameActive", true)
 	_participants = playersList
-	_phase = "PushToStation1"
-	_empCharge = 100
-	_towerCharge = 0
-	_stationHoldRemaining = 0
-	_pushersCount = 0
+	_phase = "RideMain"
+	_chosenBranch = Tuning.Switch.DefaultBranch
+	_branchLocked = false
+	rebuildRouteTables(_chosenBranch)
+	setCartAtDistance(0)
+
+	_cartSpeed = 0
+	_currentZone = "Depot"
+	_beatOrigin = os.clock()
+	_pumpOccupants = { Front = nil, Back = nil }
+	table.clear(_pumpScores)
+	table.clear(_lastPumpBeatIdx)
+	_lastGoodBeatBySlot = { Front = -1, Back = -1 }
+	table.clear(_missStreak)
+	_syncHintShown = false
+	_idleCartSec = 0
+
+	_cartFuses = Tuning.Fuse.StartCount
+	_fuseBurnAccum = 0
+	table.clear(_carryingFuse)
+	table.clear(_fuseProps)
+	_fuseLowHinted = false
+	_fuseEmptyHinted = false
+
+	_wireCutSocket = nil
+	_empCharge = 35
+	_empOverheatUntil = 0
+	_empWeakHinted = false
+	_empFullHinted = false
+
+	_blackoutActive = false
+	_tunnelBreakerDone = false
+	_tunnelGateTimer = 0
+	_watcherHinted = false
+	_switchTimer = 0
+	_switchTouched = false
+	_rubbleWaitSec = 0
+	_stowawayModel = nil
+	_stowawayHp = 0
+	_stowawaySpawned = false
+	_signalProgress = 0
+	_signal50Hinted = false
+	_signal90Hinted = false
+	_pressure = 0
+	_pressureChangedAt = os.clock()
+	_reliefUntil = 0
+	_stingerActive = false
 	_segmentsCleared = 0
-	_stationCleared[1] = false
-	_stationCleared[2] = false
 
-	-- Собираем спавны и офсеты тележки (для плавного сдвига включая любую Tripo-модель внутри)
-	local spawns: { BasePart } = {}
-	for _, c in ipairs(spawnsFolder:GetChildren()) do
-		if c:IsA("BasePart") then
-			table.insert(spawns, c)
-		end
-	end
-	table.sort(spawns, function(a, b)
-		return a.Name < b.Name
-	end)
+	setTunnelLightsEnabled(true)
+	updateCartVisuals()
 
-	table.clear(_hordeSpawns)
-	for _, c in ipairs(hordeFolder:GetChildren()) do
-		if c:IsA("BasePart") then
-			table.insert(_hordeSpawns, c)
-		end
-	end
-
-	_cartModel = cart
-	local baseCf = cart.PrimaryPart.CFrame
-	_cartBaseCFrame = baseCf
-	table.clear(_cartPartOffsets)
-	for _, desc in ipairs(cart:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			table.insert(_cartPartOffsets, {
-				Part = desc,
-				Offset = baseCf:ToObjectSpace(desc.CFrame),
-			})
-		end
-	end
-	setCartX(RT_CFG.StartX)
-
-	local ring = cart:FindFirstChild("PushZoneRing")
-	_pushRing = if ring ~= nil and ring:IsA("BasePart") then ring else nil
-	local emp = cart:FindFirstChild("EmpEmitter")
-	_empEmitter = if emp ~= nil and emp:IsA("BasePart") then emp else nil
-	if _empEmitter ~= nil then
-		local ePrompt = Instance.new("ProximityPrompt")
-		ePrompt.Name = "RadioTowerEmpPrompt"
-		ePrompt.ActionText = "Разряд ЭМП (ГОТОВ!)"
-		ePrompt.ObjectText = "Генератор"
-		ePrompt.HoldDuration = 0
-		ePrompt.MaxActivationDistance = 12
-		ePrompt.ClickablePrompt = true
-		ePrompt.RequiresLineOfSight = false
-		ePrompt.Parent = _empEmitter
-		_roundTrove:Add(ePrompt)
-		_empPrompt = ePrompt
-
-		_roundTrove:Connect(ePrompt.Triggered, triggerEmpDischarge)
-	end
-	updateEmpVisuals(100)
-
-	-- Подключаем рубильники и магазины снабжения на Станции 1 и 2
-	for stIdx = 1, 2 do
-		local st = stationsFolder:FindFirstChild("Station_" .. stIdx)
-		if st ~= nil then
-			local gate = st:FindFirstChild("TrackGate")
-			if gate ~= nil and gate:IsA("BasePart") then
-				if stIdx == 1 then
-					_station1GateOrig = gate.CFrame
+	-- Подключаем рычаги качалки, слот предохранителей, кнопку ЭМП и провода дрезины
+	for _, slotInfo in ipairs({
+		{ Name = "PumpHandle_Front", Slot = "Front" },
+		{ Name = "PumpHandle_Back", Slot = "Back" },
+	}) do
+		local handle = cart:FindFirstChild(slotInfo.Name)
+		local prompt = if handle ~= nil
+			then handle:FindFirstChildOfClass("ProximityPrompt")
+			else nil
+		if prompt ~= nil then
+			_roundTrove:Connect(prompt.Triggered, function(plr: Player)
+				if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
+					return
+				end
+				if slotInfo.Slot == "Front" then
+					if _pumpOccupants.Front == plr then
+						leavePump(plr)
+					else
+						leavePump(plr)
+						_pumpOccupants.Front = plr
+						plr:SetAttribute("OnPumpHandle", "Front")
+					end
 				else
-					_station2GateOrig = gate.CFrame
+					if _pumpOccupants.Back == plr then
+						leavePump(plr)
+					else
+						leavePump(plr)
+						_pumpOccupants.Back = plr
+						plr:SetAttribute("OnPumpHandle", "Back")
+					end
+				end
+				broadcastState(nil)
+			end)
+		end
+	end
+
+	local fuseSock = cart:FindFirstChild("FuseSocket")
+	local fusePrompt = if fuseSock ~= nil
+		then fuseSock:FindFirstChildOfClass("ProximityPrompt")
+		else nil
+	if fusePrompt ~= nil then
+		_roundTrove:Connect(fusePrompt.Triggered, function(plr: Player)
+			if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
+				return
+			end
+			if _carryingFuse[plr] == true then
+				if _cartFuses < Tuning.Fuse.Slots then
+					setCarryingFuse(plr, false)
+					_cartFuses += 1
+					_fuseLowHinted = false
+					_fuseEmptyHinted = false
+					broadcastState({
+						Notice = plr.DisplayName .. " вставил предохранитель!",
+					})
+				else
+					broadcastState({
+						Notice = "Все 3 слота предохранителей уже полны!",
+					})
+				end
+			elseif _cartFuses > 0 then
+				_cartFuses -= 1
+				setCarryingFuse(plr, true)
+				broadcastState({
+					Notice = plr.DisplayName
+						.. " снял предохранитель с дрезины!",
+				})
+			end
+		end)
+	end
+
+	local empBtn = cart:FindFirstChild("EmpButton")
+	local empPrompt = if empBtn ~= nil then empBtn:FindFirstChildOfClass("ProximityPrompt") else nil
+	if empPrompt ~= nil then
+		_roundTrove:Connect(empPrompt.Triggered, triggerEmpDischarge)
+	end
+
+	for sockName, part in pairs(_wireParts) do
+		local wPrompt = part:FindFirstChildOfClass("ProximityPrompt")
+		if wPrompt ~= nil then
+			wPrompt.Enabled = false
+			_roundTrove:Connect(wPrompt.Triggered, function(plr: Player)
+				if not _active or _wireCutSocket ~= sockName or ReviveService.IsDowned(plr) then
+					return
+				end
+				_wireCutSocket = nil
+				updateCartVisuals()
+				DialogueService.TriggerHint("RadioTower_WireFixed", _participants, 12)
+				broadcastState({
+					Notice = plr.DisplayName .. " починил провод катушки!",
+				})
+			end)
+		end
+	end
+
+	-- Будки с предохранителями
+	table.clear(_booths)
+	local boothsFolder = stage:FindFirstChild("FuseBooths")
+	if boothsFolder ~= nil then
+		for _, bm in ipairs(boothsFolder:GetChildren()) do
+			local disp = bm:FindFirstChild("Dispenser")
+			if disp ~= nil and disp:IsA("BasePart") then
+				local maxStock = if bm.Name == "FuseBooth_5"
+					then Tuning.Fuse.BoothStockDachas
+					else Tuning.Fuse.BoothStock
+				local bState: BoothState = {
+					Name = bm.Name,
+					Dispenser = disp,
+					Stock = maxStock,
+					MaxStock = maxStock,
+					RestockAt = 0,
+				}
+				table.insert(_booths, bState)
+				local bPrompt = disp:FindFirstChildOfClass("ProximityPrompt")
+				if bPrompt ~= nil then
+					bPrompt.Enabled = true
+					_roundTrove:Connect(bPrompt.Triggered, function(plr: Player)
+						if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
+							return
+						end
+						if _carryingFuse[plr] == true or bState.Stock <= 0 then
+							return
+						end
+						bState.Stock -= 1
+						bState.RestockAt = os.clock() + Tuning.Fuse.BoothRestock
+						setCarryingFuse(plr, true)
+						if bState.Stock <= 0 then
+							bPrompt.Enabled = false
+							disp.Color = Color3.fromRGB(70, 75, 82)
+						end
+						broadcastState({
+							Notice = plr.DisplayName .. " взял предохранитель!",
+						})
+					end)
 				end
 			end
-			updateStationVisuals(arena, stIdx, false)
+		end
+	end
 
-			local lever = st:FindFirstChild("SemaphoreLever")
-			if lever ~= nil and lever:IsA("BasePart") then
-				local lPrompt = Instance.new("ProximityPrompt")
-				lPrompt.Name = "StationLeverPrompt_" .. stIdx
-				lPrompt.ActionText = string.format("Открыть семафор #%d", stIdx)
-				lPrompt.ObjectText = "Станция №" .. stIdx
-				lPrompt.HoldDuration = 0.75
-				lPrompt.MaxActivationDistance = 11
-				lPrompt.ClickablePrompt = true
-				lPrompt.RequiresLineOfSight = false
-				lPrompt.Enabled = false
-				lPrompt.Parent = lever
-				_roundTrove:Add(lPrompt)
-
-				if stIdx == 1 then
-					_station1LeverPrompt = lPrompt
+	-- События: Тоннель, Стрелка, Завал
+	local eventsFolder = stage:FindFirstChild("Events")
+	if eventsFolder ~= nil then
+		local tunnel = eventsFolder:FindFirstChild("Tunnel")
+		if tunnel ~= nil then
+			local gate = tunnel:FindFirstChild("TrackGate")
+			if gate ~= nil and gate:IsA("BasePart") then
+				_tunnelGate = gate
+				if _tunnelGateOrigCF == nil then
+					_tunnelGateOrigCF = gate.CFrame
 				else
-					_station2LeverPrompt = lPrompt
+					gate.CFrame = _tunnelGateOrigCF
 				end
-
-				_roundTrove:Connect(lPrompt.Triggered, function(player: Player)
+				gate.CanCollide = true
+			end
+			local breaker = tunnel:FindFirstChild("BreakerPanel")
+			local bLamp = tunnel:FindFirstChild("BreakerLamp")
+			if bLamp ~= nil and bLamp:IsA("BasePart") then
+				bLamp.Color = Color3.fromRGB(220, 40, 40)
+			end
+			local bPrompt = if breaker ~= nil
+				then breaker:FindFirstChildOfClass("ProximityPrompt")
+				else nil
+			if bPrompt ~= nil then
+				bPrompt.Enabled = true
+				_roundTrove:Connect(bPrompt.Triggered, function(plr: Player)
 					if
 						not _active
-						or not isParticipant(player)
-						or ReviveService.IsDowned(player)
+						or _tunnelBreakerDone
+						or not isParticipant(plr)
+						or ReviveService.IsDowned(plr)
 					then
 						return
 					end
-					if stIdx == 1 and _phase == "WaitStation1" then
-						lPrompt.Enabled = false
-						_phase = "HoldStation1"
-						_stationHoldRemaining = RT_CFG.StationHoldSeconds
-						spawnWaveAround(RT_CFG.Station1X + 35, 3)
+					if _carryingFuse[plr] ~= true then
 						broadcastState({
-							Notice = string.format(
-								"%s нажал рычаг Станции №1! Держитесь %d сек, пока ворота открываются!",
-								player.DisplayName,
-								RT_CFG.StationHoldSeconds
-							),
+							Notice = "Щитку нужен предохранитель! Возьми из будки или с дрезины.",
 						})
-						DialogueService.TriggerHint("RadioTower_Lever", _participants, 10, true)
-					elseif stIdx == 2 and _phase == "WaitStation2" then
-						lPrompt.Enabled = false
-						_phase = "HoldStation2"
-						_stationHoldRemaining = RT_CFG.StationHoldSeconds
-						spawnWaveAround(RT_CFG.Station2X + 35, 3)
+						return
+					end
+					setCarryingFuse(plr, false)
+					_tunnelBreakerDone = true
+					bPrompt.Enabled = false
+					if bLamp ~= nil and bLamp:IsA("BasePart") then
+						bLamp.Color = Color3.fromRGB(70, 240, 120)
+					end
+					_phase = "OpenTunnelGate"
+					_tunnelGateTimer = Tuning.Tunnel.GateOpenTime
+					DialogueService.TriggerHint("RadioTower_Lever", _participants, 10, true)
+					broadcastState({
+						Notice = "Щиток запитан! Ворота откроются через 8 секунд!",
+					})
+				end)
+			end
+		end
+
+		local sw = eventsFolder:FindFirstChild("Switch")
+		if sw ~= nil then
+			local lever = sw:FindFirstChild("SwitchLever")
+			local lPrompt = if lever ~= nil
+				then lever:FindFirstChildOfClass("ProximityPrompt")
+				else nil
+			if lPrompt ~= nil then
+				lPrompt.Enabled = true
+				_roundTrove:Connect(lPrompt.Triggered, function(plr: Player)
+					if not _active or _branchLocked or not isParticipant(plr) then
+						return
+					end
+					_switchTouched = true
+					_chosenBranch = if _chosenBranch == "Long" then "Short" else "Long"
+					if _chosenBranch == "Short" then
+						DialogueService.TriggerHint("RadioTower_SwitchShort", _participants, 8)
 						broadcastState({
-							Notice = string.format(
-								"%s нажал рычаг Станции №2! Держитесь %d сек, пока ворота открываются!",
-								player.DisplayName,
-								RT_CFG.StationHoldSeconds
-							),
+							Notice = "Стрелка переведена: МОСТ (коротко и опасно)!",
 						})
-						DialogueService.TriggerHint("RadioTower_Lever", _participants, 10, true)
+					else
+						DialogueService.TriggerHint("RadioTower_SwitchLong", _participants, 8)
+						broadcastState({
+							Notice = "Стрелка переведена: ДАЧИ (длиннее и тише)!",
+						})
 					end
 				end)
 			end
 		end
-	end
 
-	if supplyFolder ~= nil then
-		for _, child in ipairs(supplyFolder:GetChildren()) do
-			local target: BasePart? = if child:IsA("BasePart")
-				then child
-				elseif child:IsA("Model") then child.PrimaryPart or child:FindFirstChildWhichIsA(
-					"BasePart"
-				)
-				else nil
-			if target ~= nil then
-				local sPrompt = Instance.new("ProximityPrompt")
-				sPrompt.Name = "StationShopPrompt"
-				sPrompt.ActionText = "Открыть снабжение"
-				sPrompt.ObjectText = "Терминал станции"
-				sPrompt.HoldDuration = 0
-				sPrompt.MaxActivationDistance = 11
-				sPrompt.ClickablePrompt = true
-				sPrompt.RequiresLineOfSight = false
-				sPrompt.Parent = target
-				_roundTrove:Add(sPrompt)
+		table.clear(_rubbleLeft)
+		local rubble = eventsFolder:FindFirstChild("Rubble")
+		if rubble ~= nil then
+			for _, piece in ipairs(rubble:GetChildren()) do
+				if piece:IsA("BasePart") then
+					piece.Transparency = 0
+					piece.CanCollide = true
+					_rubbleLeft[piece.Name] = piece
+					local rPrompt = piece:FindFirstChildOfClass("ProximityPrompt")
+					if rPrompt ~= nil then
+						rPrompt.Enabled = true
+						_roundTrove:Connect(rPrompt.Triggered, function(plr: Player)
+							if
+								not _active
+								or _rubbleLeft[piece.Name] == nil
+								or not isParticipant(plr)
+								or ReviveService.IsDowned(plr)
+							then
+								return
+							end
+							piece.Transparency = 1
+							piece.CanCollide = false
+							rPrompt.Enabled = false
+							_rubbleLeft[piece.Name] = nil
+							local rem = 0
+							for _ in pairs(_rubbleLeft) do
+								rem += 1
+							end
+							if rem == 0 then
+								clearAllRubble(
+									"Завал разобран! Поехали на подъём!"
+								)
+							else
+								broadcastState({
+									Notice = string.format(
+										"Разобран обломок! Осталось: %d",
+										rem
+									),
+								})
+							end
+						end)
+					end
+				end
 			end
 		end
 	end
 
-	local towerStruct = interFolder:FindFirstChild("RadioTowerStructure")
-	if towerStruct ~= nil then
-		local core = towerStruct:FindFirstChild("TowerBeaconCore", true)
-		_towerBeaconCore = if core ~= nil and core:IsA("BasePart") then core else nil
-		local dock = towerStruct:FindFirstChild("DockStatusGlow", true)
-		_dockGlow = if dock ~= nil and dock:IsA("BasePart") then dock else nil
-	end
-	updateTowerVisuals(0)
+	-- Финал: 3 антенны и ядро вышки
+	table.clear(_antennas)
+	local towerFolder = stage:FindFirstChild("Tower")
+	if towerFolder ~= nil then
+		local core = towerFolder:FindFirstChild("TowerBeaconCore")
+		_towerBeacon = if core ~= nil and core:IsA("BasePart") then core else nil
+		local antFolder = towerFolder:FindFirstChild("Antennas")
+		if antFolder ~= nil then
+			for idx, def in ipairs(Layout.Antennas) do
+				local m = antFolder:FindFirstChild(def.Name)
+				if m ~= nil and m:IsA("Model") then
+					local panel = m:FindFirstChild("Panel")
+					local lamp = m:FindFirstChild("Lamp")
+					if panel ~= nil and panel:IsA("BasePart") then
+						local aState: AntennaState = {
+							Name = def.Name,
+							Title = def.Title,
+							Color = def.Color,
+							Model = m,
+							Panel = panel,
+							Lamp = if lamp ~= nil and lamp:IsA("BasePart") then lamp else nil,
+							BaseFreq = 92.0 + (idx - 1) * 6.0,
+							PhaseOffset = idx * 2.1,
+							TuneProgress = 0,
+							TunedUntil = 0,
+							ActiveTuner = nil,
+							TunerFreq = 98.0,
+						}
+						table.insert(_antennas, aState)
 
-	-- Переносим команду на стартовое депо
-	for idx, player in ipairs(playersList) do
-		player:SetAttribute("InRadioTowerMinigame", true)
-		if #spawns > 0 and player.Character ~= nil then
-			local sp = spawns[((idx - 1) % #spawns) + 1]
-			player.Character:PivotTo(sp.CFrame + Vector3.new(0, 3, 0))
+						local aPrompt = panel:FindFirstChildOfClass("ProximityPrompt")
+						if aPrompt ~= nil then
+							aPrompt.Enabled = false
+							_roundTrove:Connect(aPrompt.Triggered, function(plr: Player)
+								if
+									not _active
+									or _phase ~= "FinalAntennas"
+									or not isParticipant(plr)
+									or ReviveService.IsDowned(plr)
+								then
+									return
+								end
+								leaveAntenna(plr)
+								aState.ActiveTuner = plr
+								aState.TunerFreq = aState.BaseFreq - 3.5
+								broadcastState(nil)
+							end)
+						end
+					end
+				end
+			end
 		end
 	end
 
-	RadioTowerHordeService.Activate(function(player: Player): boolean
-		return isParticipant(player)
-	end)
-	spawnWaveAround(RT_CFG.StartX + 75, 2)
+	-- Точки спавна орды
+	table.clear(_spawnPoints)
+	local spFolder = stage:FindFirstChild("SpawnPoints")
+	if spFolder ~= nil then
+		for _, p in ipairs(spFolder:GetChildren()) do
+			if p:IsA("BasePart") then
+				table.insert(_spawnPoints, {
+					Pos = p.Position,
+					Zone = tostring(p:GetAttribute("ZoneId") or "Embankment"),
+					Kind = tostring(p:GetAttribute("Kind") or "Ground"),
+				})
+			end
+		end
+	end
 
-	broadcastState({
-		Notice = "Зомби-трейн! Сопровождайте генератор к Радиовышке!",
+	-- Телепортируем игроков в депо
+	local playerSpawns = stage:FindFirstChild("PlayerSpawns")
+	local spawnParts: { BasePart } = {}
+	if playerSpawns ~= nil then
+		for _, s in ipairs(playerSpawns:GetChildren()) do
+			if s:IsA("BasePart") then
+				table.insert(spawnParts, s)
+			end
+		end
+	end
+	for idx, p in ipairs(playersList) do
+		p:SetAttribute("InRadioTowerMinigame", true)
+		if p.Character ~= nil then
+			local targetCF = if #spawnParts > 0
+				then spawnParts[((idx - 1) % #spawnParts) + 1].CFrame + Vector3.new(0, 3, 0)
+				else _originCF * CFrame.new((idx - 2.5) * 4, 3, -5)
+			p.Character:PivotTo(targetCF)
+		end
+	end
+
+	-- Запускаем орду с 3 уникальными архетипами
+	RadioTowerHordeService.Activate({
+		TargetFilter = function(plr: Player): boolean
+			return isParticipant(plr)
+		end,
+		GetCartCFrame = getCartCF,
+		GetSabotageTarget = function(fromPos: Vector3): RadioTowerHordeService.SabotageTarget?
+			if _phase == "FinalAntennas" then
+				local now = os.clock()
+				local bestAnt: AntennaState? = nil
+				local bestD = math.huge
+				for _, ant in ipairs(_antennas) do
+					if now < ant.TunedUntil then
+						local d = (ant.Panel.Position - fromPos).Magnitude
+						if d < bestD then
+							bestD = d
+							bestAnt = ant
+						end
+					end
+				end
+				if bestAnt ~= nil then
+					return { Kind = "Antenna", Id = bestAnt.Name, Pos = bestAnt.Panel.Position }
+				end
+			elseif _wireCutSocket == nil then
+				local bestName: string? = nil
+				local bestPos: Vector3? = nil
+				local bestD = math.huge
+				for sockName, part in pairs(_wireParts) do
+					if part.Parent ~= nil then
+						local d = (part.Position - fromPos).Magnitude
+						if d < bestD then
+							bestD = d
+							bestName = sockName
+							bestPos = part.Position
+						end
+					end
+				end
+				if bestName ~= nil and bestPos ~= nil then
+					return { Kind = "Wire", Id = bestName, Pos = bestPos }
+				end
+			end
+			return nil
+		end,
+		OnWireCut = function(sockId: string)
+			if not _active or _wireCutSocket ~= nil then
+				return
+			end
+			_wireCutSocket = sockId
+			updateCartVisuals()
+			DialogueService.TriggerHint("RadioTower_WireCut", _participants, 15, true)
+			broadcastState({
+				Notice = "Архивариус перекусил провод! Почините его на борту дрезины!",
+			})
+		end,
+		OnAntennaDetuned = function(antId: string)
+			if not _active then
+				return
+			end
+			for _, ant in ipairs(_antennas) do
+				if ant.Name == antId then
+					ant.TunedUntil = 0
+					ant.TuneProgress = 0
+					DialogueService.TriggerHint("RadioTower_AntennaLost", _participants, 15, true)
+					broadcastState({ Notice = "Антенна «" .. ant.Title .. "» сбита!" })
+					break
+				end
+			end
+		end,
+		OnMonsterKilled = function(pos: Vector3)
+			if not _active or _wireCutSocket ~= nil then
+				return
+			end
+			if
+				_phase == "FinalAntennas"
+				or (pos - getCartPos()).Magnitude <= Tuning.Emp.KillChargeRadius
+			then
+				_empCharge = math.min(Tuning.Emp.MaxCharge, _empCharge + Tuning.Emp.ChargePerKill)
+			end
+		end,
+		OnWatcherFrozen = function()
+			if not _watcherHinted and _currentZone == "Tunnel" then
+				_watcherHinted = true
+				DialogueService.TriggerHint("RadioTower_Watcher", _participants, 40)
+			end
+		end,
+		OnPlayerDamaged = function(plr: Player, dmg: number)
+			if dmg >= Tuning.Final.KickOutDamage then
+				leaveAntenna(plr)
+			end
+		end,
 	})
 
-	-- Плавный цикл движения поезда (Heartbeat)
+	broadcastState({
+		Notice = "Вставайте на рычаги дрезины и качайте в такт! Предохранители — в жёлтых будках.",
+	})
+
+	-- Плавный Heartbeat-цикл движения дрезины
 	_roundTrove:Connect(RunService.Heartbeat, function(dt: number)
 		if not _active or Workspace:GetAttribute("Paused") == true then
 			return
 		end
 		local clampedDt = math.min(dt, 0.1)
-		local pCount = countPushersNearCart()
-		_pushersCount = pCount
-		updatePushRingVisual(pCount)
+		local now = os.clock()
 
-		if _phase == "PushToStation1" or _phase == "PushToStation2" or _phase == "PushToTower" then
-			if pCount > 0 then
-				local mult = RT_CFG.SpeedMultipliersByPushers[math.clamp(pCount, 1, 4)] or 1.0
-				local balCart = Workspace:GetAttribute("Bal_S4_CartSpeed")
-				local cartMult = if typeof(balCart) == "number" then balCart else 1.0
-				local nextX = _cartCurrentX + RT_CFG.BasePushSpeed * mult * cartMult * clampedDt
-
-				if _phase == "PushToStation1" and nextX >= RT_CFG.Station1X then
-					setCartX(RT_CFG.Station1X)
-					_phase = "WaitStation1"
-					if _station1LeverPrompt ~= nil then
-						_station1LeverPrompt.Enabled = true
-					end
-					spawnWaveAround(RT_CFG.Station1X, 3)
-					broadcastState({
-						Notice = "Станция №1! Пополните припасы и переключите семафор!",
-					})
-				elseif _phase == "PushToStation2" and nextX >= RT_CFG.Station2X then
-					setCartX(RT_CFG.Station2X)
-					_phase = "WaitStation2"
-					if _station2LeverPrompt ~= nil then
-						_station2LeverPrompt.Enabled = true
-					end
-					spawnWaveAround(RT_CFG.Station2X, 3)
-					broadcastState({
-						Notice = "Станция №2! Докупите петарды и откройте семафор к вышке!",
-					})
-				elseif _phase == "PushToTower" and nextX >= RT_CFG.TowerDockX then
-					setCartX(RT_CFG.TowerDockX)
-					_phase = "ChargeTower"
-					_segmentsCleared = 3
-					spawnWaveAround(RT_CFG.TowerDockX, 4)
-					broadcastState({
-						Notice = "Генератор подключён к Радиовышке! Защищайте её до 100% заряда!",
-					})
-				else
-					setCartX(nextX)
+		-- Отцепляем качальщиков, если отошли от дрезины или упали
+		local pumpDropped = false
+		for _, slotKey in ipairs({ "Front", "Back" }) do
+			local occ = if slotKey == "Front" then _pumpOccupants.Front else _pumpOccupants.Back
+			if occ ~= nil then
+				local char = occ.Character
+				local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+				if
+					occ.Parent == nil
+					or ReviveService.IsDowned(occ)
+					or root == nil
+					or not root:IsA("BasePart")
+					or (root.Position - getCartPos()).Magnitude > 11.5
+				then
+					leavePump(occ)
+					pumpDropped = true
 				end
 			end
 		end
+		if pumpDropped then
+			broadcastState(nil)
+		end
+
+		local canMove = _phase == "RideMain" or _phase == "RideBranch" or _phase == "RideClimb"
+		local targetSpeed = 0
+		if canMove and now >= _empOverheatUntil then
+			local dFront = computeDriveForPlayer(_pumpOccupants.Front)
+			local dBack = computeDriveForPlayer(_pumpOccupants.Back)
+			local aliveCount = countAliveParticipants()
+			local perSpeed = if aliveCount <= 1
+				then Tuning.Pump.SoloPerPumperSpeed
+				else Tuning.Pump.PerPumperSpeed
+			targetSpeed = (dFront + dBack) * perSpeed
+
+			if dFront > 0.3 and dBack > 0.3 then
+				targetSpeed *= Tuning.Pump.SyncBonus
+			end
+			if _cartFuses <= 0 then
+				targetSpeed *= Tuning.Cart.SpeedMulNoFuse
+			end
+			if _wireCutSocket ~= nil then
+				targetSpeed *= Tuning.Cart.SpeedMulWireCut
+			end
+			if _stowawayModel ~= nil and _stowawayModel.Parent ~= nil then
+				targetSpeed *= Tuning.Cart.SpeedMulStowaway
+			end
+			if _currentZone == "Climb" then
+				targetSpeed *= Tuning.Cart.SpeedMulClimb
+			end
+
+			local balCart = Workspace:GetAttribute("Bal_S4_CartSpeed")
+			if typeof(balCart) == "number" then
+				targetSpeed *= balCart
+			end
+			targetSpeed = math.min(targetSpeed, Tuning.Cart.MaxSpeed)
+		end
+
+		if targetSpeed > _cartSpeed then
+			_cartSpeed = math.min(targetSpeed, _cartSpeed + Tuning.Pump.Acceleration * clampedDt)
+		else
+			_cartSpeed = math.max(targetSpeed, _cartSpeed - Tuning.Pump.Deceleration * clampedDt)
+		end
+
+		if canMove and _cartSpeed > 0.05 then
+			local nextDist = _routeDist + _cartSpeed * clampedDt
+
+			-- Триггер начала тоннеля (Blackout)
+			local blackoutDist = getStopDistance(Layout.Stops.BlackoutStart)
+			if not _blackoutActive and not _tunnelBreakerDone and nextDist >= blackoutDist then
+				_blackoutActive = true
+				setTunnelLightsEnabled(false)
+				DialogueService.TriggerHint("RadioTower_Blackout", _participants, 15, true)
+				broadcastState({
+					Notice = "Свет в тоннеле погас! Фонарики включены!",
+				})
+			end
+
+			-- Стоп у ворот тоннеля
+			local gateDist = getStopDistance(Layout.Stops.TunnelGate)
+			if _phase == "RideMain" and not _tunnelBreakerDone and nextDist >= gateDist then
+				setCartAtDistance(gateDist)
+				_cartSpeed = 0
+				_phase = "WaitTunnelBreaker"
+				broadcastState({
+					Notice = "Ворота тоннеля закрыты! Вставьте предохранитель в щиток у выхода!",
+				})
+				return
+			end
+
+			-- Выезд из тоннеля
+			local exitDist = getStopDistance(Layout.Stops.TunnelExit)
+			if _blackoutActive and nextDist >= exitDist then
+				_blackoutActive = false
+				setTunnelLightsEnabled(true)
+				DialogueService.TriggerHint("RadioTower_TunnelExit", _participants, 15)
+			end
+
+			-- Стоп у стрелки
+			local switchDist = getStopDistance(Layout.Stops.Switch)
+			if _phase == "RideMain" and not _branchLocked and nextDist >= switchDist then
+				setCartAtDistance(switchDist)
+				_cartSpeed = 0
+				_phase = "WaitSwitch"
+				_switchTimer = Tuning.Switch.Countdown
+				_segmentsCleared = math.max(_segmentsCleared, 1)
+				DialogueService.TriggerHint("RadioTower_Switch", _participants, 15, true)
+				broadcastState({
+					Notice = "Стрелка! 12 сек на выбор: МОСТ (короче, засада) или ДАЧИ (длиннее, тише)!",
+				})
+				return
+			end
+
+			-- Стоп у завала
+			local rubbleDist = getStopDistance(Layout.Stops.Rubble)
+			local hasRubble = next(_rubbleLeft) ~= nil
+			if _phase == "RideBranch" and hasRubble and nextDist >= rubbleDist then
+				setCartAtDistance(rubbleDist)
+				_cartSpeed = 0
+				_phase = "WaitRubble"
+				_rubbleWaitSec = 0
+				_segmentsCleared = math.max(_segmentsCleared, 2)
+				DialogueService.TriggerHint("RadioTower_Rubble", _participants, 15, true)
+				broadcastState({
+					Notice = "Завал на путях! Разберите руками или выжгите ПОЛНЫМ (100%) ЭМП!",
+				})
+				return
+			end
+
+			-- Безбилетник на подъёме
+			local stowDist = getStopDistance(Layout.Stops.Stowaway)
+			if not _stowawaySpawned and nextDist >= stowDist then
+				spawnStowaway()
+			end
+
+			-- Прибытие в док у Радиовышки (старт финала)
+			local dockDist = getStopDistance(Layout.Stops.Dock)
+			if nextDist >= dockDist then
+				setCartAtDistance(dockDist)
+				_cartSpeed = 0
+				_phase = "FinalAntennas"
+				_segmentsCleared = 3
+				for _, ant in ipairs(_antennas) do
+					local pr = ant.Panel:FindFirstChildOfClass("ProximityPrompt")
+					if pr ~= nil then
+						pr.Enabled = true
+					end
+				end
+				DialogueService.TriggerHint("RadioTower_Antennas", _participants, 15, true)
+				broadcastState({
+					Notice = "Плато вышки! Настройте все 3 антенны на частоту и удерживайте сигнал!",
+				})
+				return
+			end
+
+			setCartAtDistance(nextDist, clampedDt)
+		end
 	end)
 
-	-- Цикл зарядки ЭМП, зарядки Вышки, спавна волн и синхронизации HUD
-	local spawnAcc = 0
-	local idlePushSec = 0
-	local lastEmpForce = 0
+	-- Основной 0.25с тик: предохранители, режиссёр волн, события, антенны, поражение
 	_roundTrove:Add(task.spawn(function()
 		local tickStep = 0.25
+		local spawnAcc = 0
+		local lastEmpForce = 0
 		while _active do
 			task.wait(tickStep)
 			if not _active then
@@ -734,85 +1846,327 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				continue
 			end
 
+			local now = os.clock()
+			_currentZone = detectZoneFromLocal(getLocalCartPos())
+
+			-- Проверяем команду пульта Pult_ForceEmpReady
 			local forceEmp = Workspace:GetAttribute("Pult_ForceEmpReady")
 			if typeof(forceEmp) == "number" and forceEmp > lastEmpForce then
 				lastEmpForce = forceEmp
-				_empCharge = 100
-				updateEmpVisuals(_empCharge)
+				_empCharge = Tuning.Emp.MaxCharge
 			end
 
-			local empCdAttr = Workspace:GetAttribute("Bal_S4_EmpCooldown")
-			local empCd = if typeof(empCdAttr) == "number" and empCdAttr > 0
-				then empCdAttr
-				else RT_CFG.EmpChargeSeconds
-			local empRate = 100 / empCd
-			local pushBonus = if _pushersCount > 0 then 1.25 else 0.9
-			if _empCharge < 100 then
-				local wasReady = _empCharge >= 99.5
-				_empCharge = math.min(100, _empCharge + empRate * pushBonus * tickStep)
-				updateEmpVisuals(_empCharge)
-				if not wasReady and _empCharge >= 99.5 then
-					DialogueService.TriggerHint("RadioTower_Emp", _participants, 42)
-				end
-			end
-
-			local isPushPhase = _phase == "PushToStation1"
-				or _phase == "PushToStation2"
-				or _phase == "PushToTower"
-			if isPushPhase and _pushersCount == 0 then
-				idlePushSec += tickStep
-				if idlePushSec >= 11 then
-					idlePushSec = 0
-					DialogueService.TriggerHint("RadioTower_Push", _participants, 45)
-				end
-			else
-				idlePushSec = 0
-			end
-
-			if _phase == "HoldStation1" or _phase == "HoldStation2" then
-				_stationHoldRemaining = math.max(0, _stationHoldRemaining - tickStep)
-				if _stationHoldRemaining <= 0 then
-					local stIdx = if _phase == "HoldStation1" then 1 else 2
-					_stationCleared[stIdx] = true
-					_segmentsCleared = math.max(_segmentsCleared, stIdx)
-					updateStationVisuals(arena, stIdx, true)
-					if stIdx == 1 then
-						_phase = "PushToStation2"
-						broadcastState({
-							Notice = "Ворота Станции №1 открыты! Толкаем дальше!",
-						})
-					else
-						_phase = "PushToTower"
-						broadcastState({
-							Notice = "Путь к Радиовышке открыт! Последний рывок!",
-						})
+			-- Расход предохранителей при движении
+			if _cartSpeed > 0.5 and _cartFuses > 0 then
+				_fuseBurnAccum += tickStep
+				if _fuseBurnAccum >= Tuning.Fuse.SecondsPerFuse then
+					_fuseBurnAccum = 0
+					_cartFuses = math.max(0, _cartFuses - 1)
+					if _cartFuses == 1 and not _fuseLowHinted then
+						_fuseLowHinted = true
+						DialogueService.TriggerHint("RadioTower_FuseLow", _participants, 25)
+					elseif _cartFuses == 0 and not _fuseEmptyHinted then
+						_fuseEmptyHinted = true
+						DialogueService.TriggerHint("RadioTower_FuseEmpty", _participants, 25, true)
 					end
 				end
 			end
 
-			if _phase == "ChargeTower" then
-				local defenders = countPushersNearCart()
-				if defenders > 0 then
-					local chargeRate = 100 / RT_CFG.TowerChargeSeconds
-					_towerCharge = math.min(100, _towerCharge + chargeRate * tickStep)
-					updateTowerVisuals(_towerCharge)
-					if _towerCharge >= 100 then
-						finishRound(true, "Радиовышка запущена на 100%!")
+			-- Авто-ресток будок
+			for _, b in ipairs(_booths) do
+				if b.Stock < b.MaxStock and b.RestockAt > 0 and now >= b.RestockAt then
+					b.Stock = b.MaxStock
+					b.RestockAt = 0
+					b.Dispenser.Color = Color3.fromRGB(53, 224, 255)
+					local pr = b.Dispenser:FindFirstChildOfClass("ProximityPrompt")
+					if pr ~= nil then
+						pr.Enabled = true
+					end
+				end
+			end
+
+			-- Лёгкий пассивный заряд ЭМП
+			if
+				_wireCutSocket == nil
+				and now >= _empOverheatUntil
+				and _empCharge < Tuning.Emp.MaxCharge
+			then
+				local wasFull = _empCharge >= 99.5
+				_empCharge = math.min(
+					Tuning.Emp.MaxCharge,
+					_empCharge + Tuning.Emp.PassiveChargePerSec * tickStep
+				)
+				if not wasFull and _empCharge >= 99.5 and not _empFullHinted then
+					_empFullHinted = true
+					DialogueService.TriggerHint("RadioTower_Emp", _participants, 35)
+				end
+			end
+			updateCartVisuals()
+
+			-- Подсказка при простое дрезины
+			if _phase == "RideMain" or _phase == "RideBranch" or _phase == "RideClimb" then
+				if _cartSpeed < 0.3 and now >= _empOverheatUntil then
+					_idleCartSec += tickStep
+					if _idleCartSec >= Tuning.Pump.IdleHintAfter then
+						_idleCartSec = 0
+						DialogueService.TriggerHint("RadioTower_Push", _participants, 40)
+					end
+				else
+					_idleCartSec = 0
+				end
+			end
+
+			-- Открытие ворот тоннеля (8с)
+			if _phase == "OpenTunnelGate" then
+				_tunnelGateTimer = math.max(0, _tunnelGateTimer - tickStep)
+				if _tunnelGate ~= nil and _tunnelGateOrigCF ~= nil then
+					local frac = 1 - (_tunnelGateTimer / math.max(1, Tuning.Tunnel.GateOpenTime))
+					_tunnelGate.CFrame = _tunnelGateOrigCF + Vector3.new(0, frac * 16, 0)
+				end
+				if _tunnelGateTimer <= 0 then
+					if _tunnelGate ~= nil then
+						_tunnelGate.CanCollide = false
+					end
+					_phase = "RideMain"
+					broadcastState({
+						Notice = "Ворота тоннеля открыты! Качайте на выезд!",
+					})
+				end
+			end
+
+			-- Таймер выбора стрелки (12с)
+			if _phase == "WaitSwitch" then
+				_switchTimer = math.max(0, _switchTimer - tickStep)
+				if _switchTimer <= 0 then
+					_branchLocked = true
+					local curDist = _routeDist
+					rebuildRouteTables(_chosenBranch)
+					setCartAtDistance(curDist)
+					_phase = "RideBranch"
+					if not _switchTouched then
+						DialogueService.TriggerHint("RadioTower_SwitchTimeout", _participants, 15)
+					end
+					broadcastState({
+						Notice = if _chosenBranch == "Short"
+							then "Поехали на МОСТ! Осторожно — засада из оврага!"
+							else "Поехали через ДАЧИ! Ищите лишние предохранители в будке!",
+					})
+				end
+			end
+
+			-- Эскалация на завале через 30с
+			if _phase == "WaitRubble" then
+				_rubbleWaitSec += tickStep
+			end
+
+			-- Атаки безбилетника на крыше
+			if _stowawayModel ~= nil and _stowawayModel.Parent ~= nil then
+				if now - _lastStowawaySwipe >= Tuning.Stowaway.SwipeInterval then
+					_lastStowawaySwipe = now
+					local cartPos = getCartPos()
+					for _, p in ipairs(_participants) do
+						local char = p.Character
+						local root = if char ~= nil
+							then char:FindFirstChild("HumanoidRootPart")
+							else nil
+						local hum = if char ~= nil
+							then char:FindFirstChildOfClass("Humanoid")
+							else nil
+						if
+							root ~= nil
+							and root:IsA("BasePart")
+							and hum ~= nil
+							and not ReviveService.IsDowned(p)
+							and (root.Position - cartPos).Magnitude <= 10
+						then
+							if hum.Health - Tuning.Stowaway.SwipeDamage <= 1 then
+								ReviveService.DownPlayer(p)
+							else
+								hum:TakeDamage(Tuning.Stowaway.SwipeDamage)
+							end
+							break
+						end
+					end
+				end
+			end
+
+			-- Финал: обработка 3 антенн и рост сигнала
+			if _phase == "FinalAntennas" then
+				local alivePlayers = math.max(1, countAliveParticipants())
+				local holdDur = Tuning.Final.HoldSeconds[math.min(3, alivePlayers)] or 12
+				local tunedCount = 0
+
+				for _, ant in ipairs(_antennas) do
+					if ant.ActiveTuner ~= nil then
+						local p = ant.ActiveTuner
+						local char = p.Character
+						local root = if char ~= nil
+							then char:FindFirstChild("HumanoidRootPart")
+							else nil
+						if
+							p.Parent == nil
+							or ReviveService.IsDowned(p)
+							or root == nil
+							or not root:IsA("BasePart")
+							or (root.Position - ant.Panel.Position).Magnitude > 16
+						then
+							ant.ActiveTuner = nil
+						else
+							local targetFreq = getAntennaTargetFreq(ant, now)
+							if
+								math.abs(ant.TunerFreq - targetFreq)
+								<= Tuning.Final.BandWidth * 0.5
+							then
+								ant.TuneProgress = math.min(
+									1,
+									ant.TuneProgress + tickStep / Tuning.Final.TuneFillTime
+								)
+								if ant.TuneProgress >= 1 then
+									ant.TunedUntil = now + holdDur
+									ant.ActiveTuner = nil
+									broadcastState({
+										Notice = "Антенна «"
+											.. ant.Title
+											.. "» поймала волну!",
+									})
+								end
+							else
+								ant.TuneProgress = math.max(
+									0,
+									ant.TuneProgress - Tuning.Final.TuneDrainPerSec * tickStep
+								)
+							end
+						end
+					elseif now >= ant.TunedUntil and ant.TuneProgress >= 1 then
+						ant.TuneProgress = Tuning.Final.RetuneStart
+						DialogueService.TriggerHint("RadioTower_AntennaLost", _participants, 15)
+					end
+
+					local isTuned = now < ant.TunedUntil
+					if isTuned then
+						tunedCount += 1
+					end
+					if ant.Lamp ~= nil then
+						ant.Lamp.Color = if isTuned then Color3.fromRGB(90, 255, 140) else ant.Color
+					end
+				end
+
+				-- Сигнал растёт при всех 3 настроенных антеннах (в соло также плавно при 2/3, чтобы не было софтлока)
+				local chargeMul = 0
+				if tunedCount >= 3 then
+					chargeMul = 1.0
+				elseif alivePlayers == 1 and tunedCount == 2 then
+					chargeMul = 0.45
+				end
+				if chargeMul > 0 then
+					_signalProgress = math.min(
+						100,
+						_signalProgress + (100 / Tuning.Final.SignalSeconds) * chargeMul * tickStep
+					)
+					if _signalProgress >= 50 and not _signal50Hinted then
+						_signal50Hinted = true
+						DialogueService.TriggerHint("RadioTower_Signal50", _participants, 20)
+					elseif _signalProgress >= 90 and not _signal90Hinted then
+						_signal90Hinted = true
+						DialogueService.TriggerHint("RadioTower_Signal90", _participants, 20)
+					elseif _signalProgress >= 100 then
+						finishRound(
+							true,
+							"Сигнал Радиовышки пробит на 100%!"
+						)
 						break
 					end
 				end
 			end
 
-			spawnAcc += tickStep
-			local baseSpawnInterval = if _phase == "ChargeTower"
-				then RT_CFG.DefenseHordeInterval
-				else RT_CFG.HordeSpawnInterval
-			local pAttr = Workspace:GetAttribute("Bal_Pressure")
-			local pScale = if typeof(pAttr) == "number" then math.clamp(pAttr, 0.5, 1.6) else 1.0
-			local spawnInterval = baseSpawnInterval / pScale
-			if spawnAcc >= spawnInterval then
-				spawnAcc = 0
-				spawnWaveAround(_cartCurrentX, 2)
+			-- Режиссёр волн: расчёт давления 0..3 с передышками и стингером
+			local desiredPressure = 1
+			if _currentZone == "Depot" then
+				desiredPressure = 0
+			elseif _phase == "FinalAntennas" then
+				local frac = _signalProgress / 100
+				for _, rule in ipairs(Tuning.Final.PressureBySignal) do
+					if frac < rule.Below then
+						desiredPressure = rule.Pressure
+						break
+					end
+				end
+			elseif
+				_phase == "OpenTunnelGate"
+				or _currentZone == "Bridge"
+				or (_phase == "WaitRubble" and _rubbleWaitSec >= Tuning.Rubble.EscalateAfter)
+			then
+				desiredPressure = 3
+			elseif
+				_currentZone == "Tunnel"
+				or _currentZone == "Climb"
+				or _phase == "WaitRubble"
+			then
+				desiredPressure = 2
+			elseif _currentZone == "Dachas" then
+				desiredPressure = 1
+			end
+
+			-- Ограничение пика + передышки (кроме финала)
+			if _phase ~= "FinalAntennas" then
+				if now < _reliefUntil then
+					desiredPressure = math.min(desiredPressure, 1)
+				elseif
+					_pressure == 3
+					and (now - _pressureChangedAt) >= Tuning.Director.PeakMaxDuration
+				then
+					_reliefUntil = now + Tuning.Director.ReliefAfter3
+					desiredPressure = 1
+				end
+			end
+
+			if desiredPressure ~= _pressure then
+				if desiredPressure == 3 and _pressure < 3 and not _stingerActive then
+					_stingerActive = true
+					broadcastState({ Kind = "StingerLead" })
+					task.delay(Tuning.Director.StingerLead, function()
+						_stingerActive = false
+						if _active then
+							_pressure = 3
+							_pressureChangedAt = os.clock()
+						end
+					end)
+				elseif not _stingerActive then
+					local wasZero = _pressure == 0
+					_pressure = desiredPressure
+					_pressureChangedAt = now
+					-- Как только выехали из Депо, первая волна появляется быстро (через ~1.2с)
+					if wasZero and _pressure >= 1 then
+						local nextSpec = Tuning.Director.Levels[_pressure]
+						if nextSpec ~= nil and nextSpec.Interval < 1000 then
+							spawnAcc = math.max(spawnAcc, nextSpec.Interval - 1.2)
+						end
+					end
+				end
+			end
+
+			-- Спавн орды по уровню давления и Bal_Pressure
+			local lvlSpec = Tuning.Director.Levels[_pressure]
+			if lvlSpec ~= nil and lvlSpec.Interval < 1000 and not _stingerActive then
+				local pAttr = Workspace:GetAttribute("Bal_Pressure")
+				local pScale = if typeof(pAttr) == "number"
+					then math.clamp(pAttr, 0.5, 1.6)
+					else 1.0
+				spawnAcc += tickStep
+				if spawnAcc >= (lvlSpec.Interval / pScale) then
+					spawnAcc = 0
+					local grpCount = math.random(lvlSpec.Group[1], lvlSpec.Group[2])
+					spawnDirectorWave(grpCount, nil)
+				end
+			end
+
+			-- Проверка поражения (все участники упали)
+			if countAliveParticipants() == 0 then
+				finishRound(
+					false,
+					"Вся команда выбыла на пути к Радиовышке!"
+				)
+				break
 			end
 
 			broadcastState(nil)
@@ -863,30 +2217,38 @@ function RadioTowerMinigameService.Start()
 		return false
 	end
 
-	local actionEvt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerAction)
-	if actionEvt ~= nil then
-		_serviceTrove:Connect(actionEvt.OnServerEvent, function(player: Player, payload: unknown)
-			if typeof(payload) == "table" and (payload :: any).Kind == "TriggerEmp" then
-				triggerEmpDischarge(player)
-			end
-		end)
+	local rtActionEvt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerAction)
+	if rtActionEvt ~= nil then
+		_serviceTrove:Connect(rtActionEvt.OnServerEvent, handleMinigameAction)
 	end
+
+	local actEvt = RemoteNames.GetEvent(RemoteNames.Events.MinigameAction)
+	if actEvt ~= nil then
+		_serviceTrove:Connect(actEvt.OnServerEvent, handleMinigameAction)
+	end
+
+	-- Автоматически убеждаемся, что новая карта RadioTowerStage построена
+	task.defer(function()
+		RadioTowerGreybox.EnsureBuilt()
+	end)
 
 	_serviceTrove:Connect(ReviveService.AllPlayersDowned, function()
 		if _active then
 			finishRound(
 				false,
-				"Вся команда пала на пути к Радиовышке!",
-				true
+				"Вся команда пала на пути к Радиовышке!"
 			)
 		end
 	end)
 
 	_serviceTrove:Connect(Players.PlayerRemoving, function(player: Player)
+		leavePump(player)
+		leaveAntenna(player)
+		setCarryingFuse(player, false)
+		player:SetAttribute("InRadioTowerMinigame", false)
 		if not _active then
 			return
 		end
-		player:SetAttribute("InRadioTowerMinigame", false)
 		for idx, p in ipairs(_participants) do
 			if p == player then
 				table.remove(_participants, idx)
@@ -900,10 +2262,7 @@ function RadioTowerMinigameService.Start()
 end
 
 function RadioTowerMinigameService.Destroy()
-	if _roundTrove ~= nil then
-		_roundTrove:Clean()
-		_roundTrove = nil
-	end
+	RadioTowerMinigameService.Abort()
 	_serviceTrove:Clean()
 end
 

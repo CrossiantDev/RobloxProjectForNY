@@ -33,6 +33,8 @@ local _chaseOverrideUntil = 0
 local _zoneTrackId = "Lobby"
 local _isFinale = false
 local _lastRadarBeepAt = 0
+local _radioPressureOverride: number? = nil
+local _radioStingerOverride = false
 
 local function ensureSoundGroup(name: string, defaultVolume: number): SoundGroup
 	local existing = SoundService:FindFirstChild(name)
@@ -152,9 +154,93 @@ local function crossfadeTo(trackId: string)
 	end
 end
 
+local function applyRadioTowerMix()
+	local pressure = _radioPressureOverride
+	if pressure == nil then
+		return
+	end
+	local fadeInfo = TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+	local rtSound = _musicSounds.RadioTower
+	local chaseSound = _musicSounds.Chase
+
+	for id, sound in pairs(_musicSounds) do
+		local prevTween = _activeTweens[id]
+		if prevTween ~= nil then
+			prevTween:Cancel()
+			_activeTweens[id] = nil
+		end
+		if id ~= "RadioTower" and id ~= "Chase" and sound.IsPlaying then
+			local t = TweenService:Create(sound, fadeInfo, { Volume = 0 })
+			_activeTweens[id] = t
+			t:Play()
+		end
+	end
+
+	local rtTargetVol = 0.24
+	local rtTargetSpeed = 0.94
+	local chaseTargetVol = 0
+	local chaseTargetSpeed = 1.0
+
+	if _radioStingerOverride then
+		rtTargetVol = 0.04
+		chaseTargetVol = 0.02
+	elseif pressure <= 0 then
+		rtTargetVol = 0.22
+		rtTargetSpeed = 0.92
+		chaseTargetVol = 0
+	elseif pressure == 1 then
+		rtTargetVol = 0.42
+		rtTargetSpeed = 1.0
+		chaseTargetVol = 0
+	elseif pressure == 2 then
+		rtTargetVol = 0.46
+		rtTargetSpeed = 1.05
+		chaseTargetVol = 0.20
+		chaseTargetSpeed = 0.96
+	else
+		rtTargetVol = 0.24
+		rtTargetSpeed = 1.08
+		chaseTargetVol = 0.56
+		chaseTargetSpeed = 1.04
+	end
+
+	if rtSound ~= nil then
+		if not rtSound.IsPlaying then
+			rtSound.Volume = 0
+			rtSound:Play()
+		end
+		local t = TweenService:Create(
+			rtSound,
+			fadeInfo,
+			{ Volume = rtTargetVol, PlaybackSpeed = rtTargetSpeed }
+		)
+		_activeTweens.RadioTower = t
+		t:Play()
+	end
+	if chaseSound ~= nil then
+		if chaseTargetVol > 0 and not chaseSound.IsPlaying then
+			chaseSound.Volume = 0
+			chaseSound:Play()
+		end
+		local t = TweenService:Create(
+			chaseSound,
+			fadeInfo,
+			{ Volume = chaseTargetVol, PlaybackSpeed = chaseTargetSpeed }
+		)
+		_activeTweens.Chase = t
+		t:Play()
+	end
+end
+
 local function updateDesiredMusic()
 	if _isFinale then
+		_radioPressureOverride = nil
+		_radioStingerOverride = false
 		crossfadeTo("Finale")
+		return
+	end
+	if _radioPressureOverride ~= nil then
+		applyRadioTowerMix()
 		return
 	end
 	if os.clock() < _chaseOverrideUntil then
@@ -162,6 +248,26 @@ local function updateDesiredMusic()
 		return
 	end
 	crossfadeTo(_zoneTrackId)
+end
+
+function AudioController.SetRadioTowerMix(pressure: number?, stinger: boolean?)
+	local wasActive = _radioPressureOverride ~= nil
+	_radioPressureOverride = pressure
+	_radioStingerOverride = stinger == true
+	if pressure == nil then
+		if wasActive then
+			for _, id in ipairs({ "RadioTower", "Chase" }) do
+				local s = _musicSounds[id]
+				if s ~= nil then
+					s.PlaybackSpeed = 1
+				end
+			end
+			_currentTrackId = nil
+			updateDesiredMusic()
+		end
+		return
+	end
+	applyRadioTowerMix()
 end
 
 function AudioController.SetZoneMusic(zoneName: string?)

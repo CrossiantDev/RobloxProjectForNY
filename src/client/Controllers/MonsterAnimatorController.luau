@@ -49,7 +49,6 @@ local ANIM_FOLDERS = {
 
 local MIXAMO_FLIP_FOLDERS: { [string]: boolean } = {
 	MonsterAnimations = true,
-	CabinMonsterAnimations = true,
 }
 
 local ROOT_HIP_BONE = "mixamorig:Hips"
