@@ -10,7 +10,7 @@ local Layout = require(ReplicatedStorage.Shared.Config.RadioTowerLayout)
 
 local Greybox = {}
 
-local SCENE_VERSION = 3
+local SCENE_VERSION = 4
 
 local COLORS = {
 	Snow = Color3.fromRGB(208, 222, 238),
