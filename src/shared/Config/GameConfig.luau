@@ -40,8 +40,8 @@ local GameConfig = {
 
 	-- Настройки интеракции и камеры (разблокированы 1-е и 3-е лицо)
 	PROMPT_MAX_DISTANCE = 9,
-	CAMERA_MIN_ZOOM = 0.5,
-	CAMERA_MAX_ZOOM = 12,
+	CAMERA_MIN_ZOOM = 4,
+	CAMERA_MAX_ZOOM = 10,
 	STARTING_TOKENS = 20,
 	TESTER_UNLIMITED_TOKEN_USERS = { "pushing_forward" },
 	TESTER_UNLIMITED_TOKENS_BALANCE = 999999,

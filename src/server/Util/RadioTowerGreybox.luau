@@ -1907,6 +1907,46 @@ local function buildZonesAndSpawns(stage: Instance)
 	end
 end
 
+local function buildSupplyTerminals(stage: Model)
+	local origin = stage:FindFirstChild("Origin") :: BasePart
+	local folder = getOrCreate(stage, "Folder", "SupplyTerminals")
+	local map = Workspace:FindFirstChild("Map")
+	local arena = map and map:FindFirstChild("RadioTowerArena")
+	local templates = arena and arena:FindFirstChild("SupplyTerminals")
+	for i, pos in ipairs({ Vector3.new(-10, 2.6, 175), Vector3.new(12, 20.6, 914) }) do
+		local name = "SupplyTerminal_" .. i
+		local template = templates and templates:FindFirstChild(name)
+		local cf = origin.CFrame * CFrame.new(pos)
+		local terminal = folder:FindFirstChild(name)
+		if not terminal and template and template:IsA("BasePart") then
+			local clone = template:Clone()
+			for _, child in ipairs(clone:GetDescendants()) do
+				if child:IsA("BasePart") then
+					child.CFrame = cf * template.CFrame:ToObjectSpace(child.CFrame)
+					child.Anchored = true
+					child.CanCollide = false
+				end
+			end
+			clone.CFrame = cf
+			clone.Anchored = true
+			clone.Parent = folder
+			terminal = clone
+		end
+		if not terminal then
+			terminal = makePart(
+				folder,
+				name,
+				Vector3.new(3.6, 5.2, 2.6),
+				cf,
+				Color3.fromRGB(42, 77, 82),
+				Enum.Material.Metal
+			)
+		end
+		local prompt = makePrompt(terminal, "Снабжение", "Магазин", 0)
+		prompt.MaxActivationDistance = 9
+	end
+end
+
 -- Детализированная советская дрезина с катушкой Теслы, дугами молний, 3 лампами предохранителей и искрящими проводами
 local function buildRailCart(stage: Instance)
 	local existing = stage:FindFirstChild("RailCart")
@@ -2302,6 +2342,7 @@ function Greybox.Build(opts: { Rebuild: boolean?, OriginCFrame: CFrame? }?): Mod
 	buildTower(stage, greybox)
 	buildZonesAndSpawns(stage)
 	buildRailCart(stage)
+	buildSupplyTerminals(stage)
 
 	stage:SetAttribute("SceneVersion", SCENE_VERSION)
 	return stage
@@ -2317,6 +2358,7 @@ function Greybox.EnsureBuilt(): Model
 		and existing:FindFirstChild("RailCart") ~= nil
 		and existing:FindFirstChild("Tower") ~= nil
 	then
+		buildSupplyTerminals(existing)
 		return existing
 	end
 	return Greybox.Build({ Rebuild = existing ~= nil, OriginCFrame = DEFAULT_ORIGIN_CF })

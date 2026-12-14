@@ -9,6 +9,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 local DialogueService = require(script.Parent.DialogueService)
 local RagdollService = require(script.Parent.RagdollService)
 
@@ -25,7 +26,8 @@ local _initialized = false
 local _downed: { [Player]: boolean } = {}
 local _immuneUntil: { [Player]: number } = {}
 local _prompts: { [Player]: ProximityPrompt } = {}
-local _resetPending = false
+local _pendingRun: number? = nil
+local _resetSeq = 0
 
 local function broadcastDowned(player: Player, isDowned: boolean)
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.PlayerDownedChanged)
@@ -86,25 +88,36 @@ local function applyMovementState(player: Player, isDowned: boolean)
 	end
 end
 
-local function checkAllDowned()
-	if _resetPending then
-		return
-	end
-	local allPlayers = Players:GetPlayers()
-	if #allPlayers == 0 then
-		return
-	end
-	for _, player in ipairs(allPlayers) do
-		if player:GetAttribute("IsSpectatorHost") ~= true and not _downed[player] then
-			return
+local function allDowned(): boolean
+	local anyPlayer = false
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player:GetAttribute("IsSpectatorHost") ~= true then
+			anyPlayer = true
+			if not _downed[player] then
+				return false
+			end
 		end
 	end
+	return anyPlayer
+end
 
-	_resetPending = true
-	task.delay(3.0, function()
+local function checkAllDowned()
+	if _pendingRun == RoundLifecycle.Id() or not allDowned() then
+		return
+	end
+	_pendingRun = RoundLifecycle.Id()
+	_resetSeq += 1
+	local seq = _resetSeq
+	RoundLifecycle.Delay(3, function()
+		if _resetSeq ~= seq then
+			return
+		end
+		_pendingRun = nil
+		if not allDowned() then
+			return
+		end
 		ReviveService.AllPlayersDowned:Fire()
 		ReviveService.ResetAllToHub()
-		_resetPending = false
 	end)
 end
 
@@ -113,7 +126,7 @@ function ReviveService.IsDowned(player: Player): boolean
 end
 
 function ReviveService.IsAllDownedPending(): boolean
-	return _resetPending
+	return _pendingRun == RoundLifecycle.Id()
 end
 
 function ReviveService.IsImmune(player: Player): boolean
@@ -138,6 +151,8 @@ function ReviveService.RevivePlayer(player: Player)
 	if not _downed[player] then
 		return
 	end
+	_resetSeq += 1
+	_pendingRun = nil
 	_downed[player] = false
 	_immuneUntil[player] = os.clock() + IMMUNITY_AFTER_REVIVE_SECONDS
 	player:SetAttribute("IsDowned", false)
@@ -235,7 +250,7 @@ function ReviveService.Start()
 		_downed[player] = nil
 		_immuneUntil[player] = nil
 		clearPrompt(player)
-		checkAllDowned()
+		_trove:Add(task.defer(checkAllDowned))
 	end)
 
 	for _, player in ipairs(Players:GetPlayers()) do

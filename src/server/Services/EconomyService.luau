@@ -62,8 +62,7 @@ local function isNearKiosk(player: Player): (boolean, boolean)
 	end
 
 	-- Поддержка терминалов снабжения на промежуточных станциях 4-й миниигры («Радиовышка»)
-	local map = Workspace:FindFirstChild("Map")
-	local rtArena = if map ~= nil then map:FindFirstChild("RadioTowerArena") else nil
+	local rtArena = Workspace:FindFirstChild("RadioTowerStage")
 	local terminals = if rtArena ~= nil then rtArena:FindFirstChild("SupplyTerminals") else nil
 	if terminals ~= nil then
 		for _, child in ipairs(terminals:GetChildren()) do

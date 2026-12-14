@@ -91,27 +91,38 @@ local function unlockDoorsForItem(itemId: string)
 	end
 end
 
+function InventoryService.SetGarageOpen(open: boolean)
+	local inter = Workspace:FindFirstChild("Interactables")
+	local door = inter and inter:FindFirstChild("Door_Garage")
+	if not door or not door:IsA("BasePart") then
+		return
+	end
+	door:SetAttribute("IsLocked", not open)
+	door.CanCollide = not open
+	door.Transparency = if open then 1 else 0
+	for _, part in ipairs(door:GetChildren()) do
+		if part:IsA("BasePart") and (part.Name == "GateRib" or part.Name == "GateStripe") then
+			part.CanCollide = false
+			part.Transparency = door.Transparency
+		end
+	end
+	local lamp = inter and inter:FindFirstChild("Lamp_Garage_Exit")
+	if lamp and lamp:IsA("BasePart") then
+		lamp.Color = if open then Color3.fromRGB(60, 255, 110) else Color3.fromRGB(255, 50, 50)
+	end
+	updateObjectiveBoard(GameStateService.GetCurrentAct(), open)
+end
+
 local function advanceStoryForProgressItem(itemId: string)
-	local event = RemoteNames.GetEvent(RemoteNames.Events.MatchStateChanged)
+	if GameStateService.GetCurrentPhase() == "Finale" then
+		return
+	end
 	if itemId == "BoilerPass" and GameStateService.GetCurrentAct() < 2 then
-		GameStateService.SetAct(2)
 		GameStateService.SetPhase("Act2")
 		updateObjectiveBoard(2, false)
 	elseif itemId == "ArchiveKey" and GameStateService.GetCurrentAct() < 3 then
-		GameStateService.SetAct(3)
 		GameStateService.SetPhase("Act3")
 		updateObjectiveBoard(3, false)
-	elseif itemId == "GarageCode" then
-		GameStateService.SetPhase("Finale")
-		updateObjectiveBoard(3, true)
-	end
-
-	if event ~= nil then
-		event:FireAllClients({
-			Act = GameStateService.GetCurrentAct(),
-			Phase = GameStateService.GetCurrentPhase(),
-			CompletedStages = GameStateService.GetCompletedStages(),
-		})
 	end
 end
 
@@ -199,6 +210,9 @@ function InventoryService.HasItem(player: Player, itemId: string): boolean
 end
 
 function InventoryService.CanAddItem(player: Player, item: ShopCatalog.ShopItem): (boolean, string?)
+	if item.Category == "Progress" and GameStateService.GetCurrentPhase() == "Finale" then
+		return false, "Во время финала доступ уже открыт"
+	end
 	local currentCount = InventoryService.GetCount(player, item.Id)
 	if item.MaxOwned ~= nil and currentCount >= item.MaxOwned then
 		return false, "Достигнут лимит предмета"
@@ -226,8 +240,12 @@ function InventoryService.GrantItem(player: Player, item: ShopCatalog.ShopItem):
 	end
 
 	if item.Category == "Progress" then
-		unlockDoorsForItem(item.Id)
-		advanceStoryForProgressItem(item.Id)
+		if item.Id == "GarageCode" then
+			InventoryService.SetGarageOpen(true)
+		else
+			unlockDoorsForItem(item.Id)
+			advanceStoryForProgressItem(item.Id)
+		end
 	elseif item.Id == "FriendHat" then
 		equipFriendHat(player, nil)
 	end

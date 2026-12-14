@@ -11,6 +11,8 @@ local PultConfig = require(ReplicatedStorage.Shared.Config.PultConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
+local InventoryService = require(script.Parent.InventoryService)
 local ArchiveMinigameService = require(script.Parent.ArchiveMinigameService)
 local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local CabinMinigameService = require(script.Parent.CabinMinigameService)
@@ -45,6 +47,11 @@ local _invisibleHand = true
 local _kioskAutoReply = true
 local _screamerMode = "Normal"
 local _midnightAt = 0
+local _clockHost: Player? = nil
+local _rehearsalUntil = 0
+local _previousPhase: GameTypes.MatchPhase = "Lobby"
+local _garageWasOpen = false
+local _finaleStarted = false
 local _activeStage = 1
 
 local _lastDownedAt = 0
@@ -307,7 +314,85 @@ local function detectActiveStage(): number
 	return 1
 end
 
+-- Both the host and the clock enter through this path. Rehearsals run
+-- between rounds and restore the gate and phase after the preview.
+local function startFinale(rehearsal: boolean)
+	if _finaleStarted then
+		return
+	end
+	if rehearsal then
+		if not RoundLifecycle.IsIdle() or Workspace:GetAttribute("Paused") == true then
+			addLog(
+				"Репетиция доступна между этапами без паузы"
+			)
+			return
+		end
+		_previousPhase = GameStateService.GetCurrentPhase()
+		local inter = Workspace:FindFirstChild("Interactables")
+		local garage = inter and inter:FindFirstChild("Door_Garage")
+		_garageWasOpen = garage ~= nil and garage:GetAttribute("IsLocked") == false
+		_rehearsalUntil = os.time() + 20
+	else
+		_finaleStarted = true
+		_rehearsalUntil = 0
+	end
+	RoundLifecycle.Close()
+	for _, service in ipairs({
+		WarehouseMinigameService,
+		CabinMinigameService,
+		ArchiveMinigameService,
+		RadioTowerMinigameService,
+	}) do
+		if service.IsActive() then
+			service.Abort()
+		end
+	end
+	if Workspace:GetAttribute("Paused") == true then
+		setPaused(false)
+	end
+	ReviveService.ResetAllToHub()
+	InventoryService.SetGarageOpen(true)
+	GameStateService.SetPhase("Finale")
+	addLog(if rehearsal then "Репетиция финала · 20 с" else "ФИНАЛ 00:00")
+end
+
+local function tickFinale(now: number)
+	if _finaleStarted then
+		return
+	end
+	if _midnightAt > 0 and now >= _midnightAt then
+		startFinale(false)
+	elseif _rehearsalUntil > 0 and now >= _rehearsalUntil then
+		_rehearsalUntil = 0
+		ReviveService.ResetAllToHub()
+		InventoryService.SetGarageOpen(_garageWasOpen)
+		GameStateService.SetPhase(_previousPhase)
+		RoundLifecycle.EndRehearsal()
+		addLog("Репетиция завершена")
+	end
+end
+
+local function restartStage(host: Player, abort: () -> (), start: (Player) -> boolean): boolean
+	abort()
+	if not RoundLifecycle.IsIdle() then
+		return false
+	end
+	-- Aborting the old round cancels its team wipe timer.
+	for _, player in ipairs(Players:GetPlayers()) do
+		ReviveService.RevivePlayer(player)
+	end
+	RoundLifecycle.Delay(0.6, function()
+		if host.Parent == Players then
+			start(host)
+		end
+	end)
+	return true
+end
+
 local function handleStageAction(host: Player, actionId: string, args: { [string]: any })
+	if _finaleStarted or _rehearsalUntil > 0 then
+		return
+	end
 	local meta = PultConfig.GetActionMeta(actionId)
 	if meta == nil then
 		return
@@ -341,8 +426,8 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 			local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 			if hum ~= nil then
 				hum.WalkSpeed = 21
-				task.delay(20, function()
-					if hum.Parent ~= nil and hum.WalkSpeed >= 20 then
+				RoundLifecycle.RestoreAfter(hum, 20, function()
+					if hum.Parent ~= nil and hum.WalkSpeed == 21 then
 						hum.WalkSpeed = 16
 					end
 				end)
@@ -357,13 +442,18 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 			WarehouseMinigameService.ForceComplete()
 		else
 			GameStateService.MarkStageCompleted(1)
-			GameStateService.SetAct(2)
+			GameStateService.SetPhase("Act2")
 		end
 	elseif actionId == "S1_C2" then
-		WarehouseMinigameService.Abort()
-		task.delay(0.6, function()
-			WarehouseMinigameService.StartRound(host)
-		end)
+		if
+			not restartStage(
+				host,
+				WarehouseMinigameService.Abort,
+				WarehouseMinigameService.StartRound
+			)
+		then
+			return
+		end
 
 	-- Этап 2: Дом / Котельная
 	elseif actionId == "S2_A1" then
@@ -394,13 +484,12 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 			CabinMinigameService.ForceComplete()
 		else
 			GameStateService.MarkStageCompleted(2)
-			GameStateService.SetAct(3)
+			GameStateService.SetPhase("Act3")
 		end
 	elseif actionId == "S2_C2" then
-		CabinMinigameService.Abort()
-		task.delay(0.6, function()
-			CabinMinigameService.StartRound(host)
-		end)
+		if not restartStage(host, CabinMinigameService.Abort, CabinMinigameService.StartRound) then
+			return
+		end
 
 	-- Этап 3: Архив #66
 	elseif actionId == "S3_A1" then
@@ -421,16 +510,21 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 			Workspace:SetAttribute("RadioTowerUnlocked", true)
 		end
 	elseif actionId == "S3_C2" then
-		ArchiveMinigameService.Abort()
-		task.delay(0.6, function()
-			ArchiveMinigameService.StartRound(host)
-		end)
+		if
+			not restartStage(host, ArchiveMinigameService.Abort, ArchiveMinigameService.StartRound)
+		then
+			return
+		end
 
 	-- Этап 4: Радиовышка
 	elseif actionId == "S4_A1" then
+		local previous = Workspace:GetAttribute("Bal_S4_CartSpeed")
 		setBalanceValue("S4_CartSpeed", 1.5, false)
-		task.delay(15, function()
-			setBalanceValue("S4_CartSpeed", 1.0, true)
+		local token = _smoothTokens.S4_CartSpeed
+		RoundLifecycle.RestoreAfter(Workspace, 15, function()
+			if _smoothTokens.S4_CartSpeed == token then
+				Workspace:SetAttribute("Bal_S4_CartSpeed", previous)
+			end
 		end)
 	elseif actionId == "S4_A2" then
 		Workspace:SetAttribute("Pult_ForceEmpReady", os.clock())
@@ -443,13 +537,17 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 			RadioTowerMinigameService.ForceComplete()
 		else
 			GameStateService.MarkStageCompleted(3)
-			GameStateService.SetPhase("Finale")
 		end
 	elseif actionId == "S4_C2" then
-		RadioTowerMinigameService.Abort()
-		task.delay(0.6, function()
-			RadioTowerMinigameService.StartRound(host)
-		end)
+		if
+			not restartStage(
+				host,
+				RadioTowerMinigameService.Abort,
+				RadioTowerMinigameService.StartRound
+			)
+		then
+			return
+		end
 	end
 
 	_lastActionUse[actionId] = now
@@ -514,22 +612,27 @@ local function handleCommand(player: Player, payload: unknown)
 		)
 		addLog("Проверка связи")
 	elseif actionId == "SYS_START" then
-		local startStage = tonumber(args.StartStage) or 1
+		if not RoundLifecycle.IsIdle() then
+			return
+		end
+		local startStage = math.clamp(math.floor(tonumber(args.StartStage) or 1), 1, 5)
+		if startStage == 5 then
+			startFinale(false)
+			return
+		end
 		autoAssignRoles()
 		Workspace:SetAttribute("ShiftStarted", true)
-		if startStage == 5 then
-			GameStateService.SetPhase("Finale")
-		elseif startStage >= 3 then
+		if startStage >= 3 then
 			GameStateService.MarkStageCompleted(1)
 			GameStateService.MarkStageCompleted(2)
-			GameStateService.SetAct(3)
+			GameStateService.SetPhase("Act3")
 			if startStage == 4 then
 				GameStateService.SetRadioTowerCode("6699")
 				Workspace:SetAttribute("RadioTowerUnlocked", true)
 			end
 		elseif startStage == 2 then
 			GameStateService.MarkStageCompleted(1)
-			GameStateService.SetAct(2)
+			GameStateService.SetPhase("Act2")
 		else
 			GameStateService.SetPhase("Act1")
 		end
@@ -540,8 +643,14 @@ local function handleCommand(player: Player, payload: unknown)
 		addLog("СТАРТ СМЕНЫ (Этап " .. tostring(startStage) .. ")")
 	elseif actionId == "SYS_MIDNIGHT" then
 		local sec = tonumber(args.Seconds)
-		if sec ~= nil then
-			_midnightAt = os.time() + math.clamp(sec, 0, 86400)
+		if sec and sec >= 0 and sec <= 86400 and (_clockHost == nil or _clockHost == player) then
+			_clockHost = player
+			local now = os.time()
+			-- Do not replace tonight's deadline with tomorrow's when the phone rolls over.
+			if _midnightAt == 0 or now + sec < _midnightAt then
+				_midnightAt = now + math.floor(sec)
+			end
+			tickFinale(now)
 		end
 	elseif actionId == "SYS_SCREAMER_MODE" then
 		local nextMode = if _screamerMode == "Normal"
@@ -595,15 +704,9 @@ local function handleCommand(player: Player, payload: unknown)
 			addLog("ТП к хосту: " .. getRoleDisplay(target))
 		end
 	elseif actionId == "G_FINALE_NOW" then
-		GameStateService.SetPhase("Finale")
-		ReviveService.ResetAllToHub()
-		sendKioskVoice(
-			"00:00! Буран прошёл, все к ёлке!",
-			"KioskHappy",
-			nil,
-			true
-		)
-		addLog("ФИНАЛ СЕЙЧАС")
+		startFinale(false)
+	elseif actionId == "G_REHEARSE" then
+		startFinale(true)
 	elseif actionId == "BAL_PRESSURE" then
 		local delta = tonumber(args.Delta) or 0
 		setPressureLevel(_pressureLevel + delta)
@@ -765,6 +868,7 @@ local function buildSnapshot(): { [string]: any }
 		BalanceValues = balValues,
 		Log = table.clone(_actionLog),
 		MidnightRemainingSec = remMidnight,
+		RehearsalSeconds = math.max(0, _rehearsalUntil - os.time()),
 	}
 end
 
@@ -821,6 +925,11 @@ function PultService.Start()
 		end)
 	end
 
+	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		if _clockHost == player then
+			_clockHost = nil
+		end
+	end)
 	_trove:Connect(Players.PlayerAdded, onPlayerAdded)
 	for _, p in ipairs(Players:GetPlayers()) do
 		onPlayerAdded(p)
@@ -835,6 +944,7 @@ function PultService.Start()
 	_trove:Add(task.spawn(function()
 		while true do
 			task.wait(0.5)
+			tickFinale(os.time())
 			local now = os.clock()
 			if now - lastNerveDecay >= 60 then
 				lastNerveDecay = now

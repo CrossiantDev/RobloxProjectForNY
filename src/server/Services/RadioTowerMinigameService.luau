@@ -14,6 +14,7 @@ local Tuning = require(ReplicatedStorage.Shared.Config.RadioTowerTuning)
 
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
+local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 local GameStateService = require(script.Parent.GameStateService)
 local RadioTowerGreybox = require(script.Parent.Parent.Util.RadioTowerGreybox)
 local RadioTowerHordeService = require(script.Parent.RadioTowerHordeService)
@@ -951,7 +952,8 @@ local function finishRound(success: boolean, reason: string)
 		return
 	end
 	_active = false
-	Workspace:SetAttribute("RadioTowerMinigameActive", false)
+	RoundLifecycle.Finish("RadioTower")
+	local enteringFinale = RoundLifecycle.IsClosed()
 	RadioTowerHordeService.Deactivate()
 
 	local finishedParticipants = table.clone(_participants)
@@ -999,9 +1001,12 @@ local function finishRound(success: boolean, reason: string)
 					Active = false,
 					Ended = true,
 					Success = success,
-					Result = if success then "Victory" else "Defeat",
+					Result = if enteringFinale
+						then "Aborted"
+						elseif success then "Victory"
+						else "Defeat",
 					Reason = reason,
-					Notice = reason,
+					Notice = if enteringFinale then nil else reason,
 				})
 			end
 		end
@@ -1009,11 +1014,11 @@ local function finishRound(success: boolean, reason: string)
 
 	if success then
 		DialogueService.TriggerVictoryQuip("RadioTower", finishedParticipants)
-	else
+	elseif not enteringFinale then
 		DialogueService.TriggerDefeatTaunt("RadioTower", finishedParticipants)
 	end
 
-	task.delay(2.0, function()
+	RoundLifecycle.Delay(2.0, function()
 		ReviveService.ResetAllToHub()
 		for _, p in ipairs(finishedParticipants) do
 			if p.Parent ~= nil then
@@ -1023,9 +1028,6 @@ local function finishRound(success: boolean, reason: string)
 					hum.WalkSpeed = 16
 				end
 			end
-		end
-		if success then
-			GameStateService.SetPhase("Finale")
 		end
 	end)
 
@@ -1066,12 +1068,6 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	if _active then
 		return false, "Этап Радиовышки уже идёт"
 	end
-	if Workspace:GetAttribute("WarehouseMinigameActive") == true then
-		return false, "Сначала завершите смену на складе"
-	end
-	if Workspace:GetAttribute("ArchiveMinigameActive") == true then
-		return false, "Сначала завершите поиск в Архиве"
-	end
 	if initiator ~= nil and Workspace:GetAttribute("RadioTowerUnlocked") ~= true then
 		return false, "Сначала введи 4-значный код из Архива!"
 	end
@@ -1106,6 +1102,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	_cartModel = cart
 	_cartDeck = cart.PrimaryPart
 
+	if not RoundLifecycle.TryBegin("RadioTower") then
+		return false, "Завершите текущую миниигру"
+	end
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 	end
@@ -1157,7 +1156,6 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 
 	-- Сброс всех переменных раунда
 	_active = true
-	Workspace:SetAttribute("RadioTowerMinigameActive", true)
 	_participants = playersList
 	_phase = "RideMain"
 	_chosenBranch = Tuning.Switch.DefaultBranch
@@ -2124,7 +2122,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				if desiredPressure == 3 and _pressure < 3 and not _stingerActive then
 					_stingerActive = true
 					broadcastState({ Kind = "StingerLead" })
-					task.delay(Tuning.Director.StingerLead, function()
+					RoundLifecycle.Delay(Tuning.Director.StingerLead, function()
 						_stingerActive = false
 						if _active then
 							_pressure = 3

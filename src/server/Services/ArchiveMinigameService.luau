@@ -11,6 +11,7 @@ local Trove = require(ReplicatedStorage.Packages.Trove)
 local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
+local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
 local RadioTowerMinigameService = require(script.Parent.RadioTowerMinigameService)
@@ -278,7 +279,8 @@ local function finishRound(
 		return
 	end
 	_active = false
-	Workspace:SetAttribute("ArchiveMinigameActive", false)
+	RoundLifecycle.Finish("Archive")
+	local enteringFinale = RoundLifecycle.IsClosed()
 
 	ArchiveMonsterService.Deactivate()
 
@@ -365,13 +367,13 @@ local function finishRound(
 	broadcastState({
 		Active = false,
 		CloseKeypad = true,
-		Result = if success then "Victory" else "Defeat",
+		Result = if enteringFinale then "Aborted" elseif success then "Victory" else "Defeat",
 		RadioTowerCode = if success then _codeString else nil,
-		Notice = finalMsg,
+		Notice = if enteringFinale then nil else finalMsg,
 	})
 	if success then
 		DialogueService.TriggerVictoryQuip("Archive", finishedParticipants)
-	else
+	elseif not enteringFinale then
 		DialogueService.TriggerDefeatTaunt("Archive", finishedParticipants)
 	end
 
@@ -434,7 +436,7 @@ local function killArchivePlayer(player: Player)
 				player.DisplayName
 			),
 		})
-		task.delay(1.1, function()
+		RoundLifecycle.Delay(1.1, function()
 			if _active then
 				finishRound(false, "Все игроки погибли в Архиве!")
 			end
@@ -446,7 +448,7 @@ local function killArchivePlayer(player: Player)
 				player.DisplayName
 			),
 		})
-		task.delay(12.0, function()
+		RoundLifecycle.Delay(12.0, function()
 			if _active then
 				finishRound(
 					false,
@@ -733,15 +735,6 @@ function ArchiveMinigameService.StartRound(
 	if _active then
 		return false, "Миниигра в Архиве уже идёт"
 	end
-	if Workspace:GetAttribute("WarehouseMinigameActive") == true then
-		return false, "Сначала завершите смену на складе"
-	end
-	if Workspace:GetAttribute("CabinMinigameActive") == true then
-		return false, "Сначала завершите оборону дома"
-	end
-	if Workspace:GetAttribute("RadioTowerMinigameActive") == true then
-		return false, "Сначала завершите оборону Радиовышки"
-	end
 	if
 		initiator ~= nil
 		and GameStateService.GetCurrentAct() < 3
@@ -811,13 +804,15 @@ function ArchiveMinigameService.StartRound(
 		return false, "В ArchiveArena меньше 4 точек шифров"
 	end
 
+	if not RoundLifecycle.TryBegin("Archive") then
+		return false, "Завершите текущую миниигру"
+	end
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 	end
 	_roundTrove = Trove.new()
 
 	_active = true
-	Workspace:SetAttribute("ArchiveMinigameActive", true)
 	_participants = playersList
 	table.clear(_deadPlayers)
 	table.clear(_codeDigits)

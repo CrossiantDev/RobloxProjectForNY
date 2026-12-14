@@ -976,7 +976,7 @@ local function buildUi()
 	rolePanel.Name = "RolePanel"
 	rolePanel.Visible = false
 	rolePanel.Size = UDim2.fromScale(0.32, 0.25)
-	rolePanel.Position = UDim2.fromScale(0.02, 0.14)
+	rolePanel.Position = UDim2.new(0.02, 0, 0.01, 56)
 	rolePanel.BackgroundColor3 = PALETTE.Paper
 	rolePanel.BackgroundTransparency = 0.05
 	rolePanel.Parent = gui
@@ -1799,6 +1799,13 @@ local function applyState(data: { [string]: any })
 		if role == "Runner" then
 			local taskLine = if data.Carrying == true
 				then "НЕСИ ПОСЫЛКУ К ЛИФТУ (Сектор А)!"
+				elseif codeSolved then string.format(
+					"Сектор %s • Ящик №%d\nСними зажимы: %d/%d",
+					crateSector,
+					crateIndex,
+					clampsDone,
+					clampsReq
+				)
 				else string.format(
 					"Цель: Сектор %s • Ящик №%d\nУзнай 3-значный код у Координатора!",
 					crateSector,

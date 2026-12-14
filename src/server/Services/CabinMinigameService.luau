@@ -10,6 +10,7 @@ local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
+local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
 local CabinMonsterService = require(script.Parent.CabinMonsterService)
@@ -336,11 +337,14 @@ local function spawnFallingPlank(sourceBoard: BasePart, outDir: Vector3)
 	falling.Anchored = false
 	falling.CFrame = sourceBoard.CFrame
 	falling.Parent = propsFolder
+	if _roundTrove then
+		_roundTrove:Add(falling)
+	end
 	falling.AssemblyLinearVelocity = outDir * 8
 		+ Vector3.new(math.random(-3, 3), 4, math.random(-3, 3))
 	falling.AssemblyAngularVelocity =
 		Vector3.new(math.random(-6, 6), math.random(-6, 6), math.random(-6, 6))
-	task.delay(2.5, function()
+	RoundLifecycle.Delay(2.5, function()
 		if falling.Parent ~= nil then
 			falling:Destroy()
 		end
@@ -592,7 +596,8 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 		return
 	end
 	_active = false
-	Workspace:SetAttribute("CabinMinigameActive", false)
+	RoundLifecycle.Finish("Cabin")
+	local enteringFinale = RoundLifecycle.IsClosed()
 
 	CabinMonsterService.Deactivate()
 
@@ -653,12 +658,12 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 	local finishedParticipants = table.clone(_participants)
 	broadcastState({
 		Active = false,
-		Result = if success then "Victory" else "Defeat",
-		Notice = finalMsg,
+		Result = if enteringFinale then "Aborted" elseif success then "Victory" else "Defeat",
+		Notice = if enteringFinale then nil else finalMsg,
 	})
 	if success then
 		DialogueService.TriggerVictoryQuip("Cabin", finishedParticipants)
-	else
+	elseif not enteringFinale then
 		DialogueService.TriggerDefeatTaunt("Cabin", finishedParticipants)
 	end
 
@@ -763,15 +768,6 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	if _active then
 		return false, "Миниигра в доме уже идёт"
 	end
-	if Workspace:GetAttribute("WarehouseMinigameActive") == true then
-		return false, "Сначала завершите смену на складе"
-	end
-	if Workspace:GetAttribute("ArchiveMinigameActive") == true then
-		return false, "Сначала завершите поиск в Архиве"
-	end
-	if Workspace:GetAttribute("RadioTowerMinigameActive") == true then
-		return false, "Сначала завершите оборону Радиовышки"
-	end
 	if
 		initiator ~= nil
 		and GameStateService.GetCurrentAct() < 2
@@ -799,13 +795,15 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		return false, "Нет активных игроков"
 	end
 
+	if not RoundLifecycle.TryBegin("Cabin") then
+		return false, "Завершите текущую миниигру"
+	end
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 	end
 	_roundTrove = Trove.new()
 
 	_active = true
-	Workspace:SetAttribute("CabinMinigameActive", true)
 	_participants = playersList
 	_remainingSeconds = CABIN_CFG.DurationSeconds
 	_elapsedSeconds = 0
@@ -1153,7 +1151,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				end
 				cooldownUntil = os.clock() + 3.5
 				sPrompt.Enabled = false
-				task.delay(3.5, function()
+				RoundLifecycle.Delay(3.5, function()
 					if _active and sPrompt.Parent ~= nil then
 						sPrompt.Enabled = true
 					end

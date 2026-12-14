@@ -48,6 +48,18 @@ function GameStateService.GetCompletedStages(): { [number]: boolean }
 	return out
 end
 
+local function broadcastMatch()
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.MatchStateChanged)
+	if evt then
+		evt:FireAllClients({
+			Act = _currentAct,
+			Phase = _currentPhase,
+			CompletedStages = GameStateService.GetCompletedStages(),
+			RadioTowerCode = _radioTowerCode,
+		})
+	end
+end
+
 function GameStateService.MarkStageCompleted(stage: number)
 	if _completedStages[stage] == true then
 		return
@@ -55,14 +67,7 @@ function GameStateService.MarkStageCompleted(stage: number)
 	_completedStages[stage] = true
 	Workspace:SetAttribute("CompletedStage_" .. tostring(stage), true)
 	GameStateService.StageCompleted:Fire(stage)
-	local evt = RemoteNames.GetEvent(RemoteNames.Events.MatchStateChanged)
-	if evt ~= nil then
-		evt:FireAllClients({
-			Act = _currentAct,
-			Phase = _currentPhase,
-			CompletedStages = table.clone(_completedStages),
-		})
-	end
+	broadcastMatch()
 end
 
 function GameStateService.GetRadioTowerCode(): string?
@@ -85,31 +90,27 @@ function GameStateService.SetRadioTowerCode(code: string)
 	_archiveCompleted = true
 	Workspace:SetAttribute("RadioTowerCode", code)
 	Workspace:SetAttribute("ArchiveCompleted", true)
-	local evt = RemoteNames.GetEvent(RemoteNames.Events.MatchStateChanged)
-	if evt ~= nil then
-		evt:FireAllClients({
-			Act = _currentAct,
-			Phase = _currentPhase,
-			CompletedStages = GameStateService.GetCompletedStages(),
-			RadioTowerCode = code,
-		})
-	end
+	broadcastMatch()
 end
 
 function GameStateService.SetPhase(nextPhase: MatchPhase)
-	if _currentPhase == nextPhase then
-		return
-	end
-	_currentPhase = nextPhase
-	GameStateService.PhaseChanged:Fire(nextPhase)
-end
-
-function GameStateService.SetAct(nextAct: ActId)
-	if _currentAct == nextAct then
+	local nextAct: ActId = if nextPhase == "Act1"
+		then 1
+		elseif nextPhase == "Act2" then 2
+		elseif nextPhase == "Act3" then 3
+		else _currentAct
+	local actChanged = _currentAct ~= nextAct
+	if _currentPhase == nextPhase and not actChanged then
 		return
 	end
 	_currentAct = nextAct
-	GameStateService.ActChanged:Fire(nextAct)
+	_currentPhase = nextPhase
+	Workspace:SetAttribute("FinaleActive", nextPhase == "Finale")
+	broadcastMatch()
+	if actChanged then
+		GameStateService.ActChanged:Fire(nextAct)
+	end
+	GameStateService.PhaseChanged:Fire(nextPhase)
 end
 
 function GameStateService.Init()

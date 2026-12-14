@@ -170,6 +170,8 @@ local function populateCards(scroll: ScrollingFrame, template: Frame)
 
 		local buyBtn = card:FindFirstChild("BuyButton")
 		if buyBtn ~= nil and buyBtn:IsA("TextButton") then
+			buyBtn.Position = UDim2.new(0.04, 0, 1, -54)
+			buyBtn.Size = UDim2.new(0.92, 0, 0, 48)
 			_trove:Connect(buyBtn.Activated, function()
 				requestPurchase(item.Id)
 			end)
@@ -203,6 +205,8 @@ function ShopController.Start()
 		return
 	end
 	_shopGui = shopGui
+	shopGui.DisplayOrder = 37
+	shopGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 
 	local backdrop = SafeWait.WaitForChildWarn(shopGui, "Backdrop")
 	local panel = if backdrop ~= nil then SafeWait.WaitForChildWarn(backdrop, "Panel") else nil
@@ -211,13 +215,16 @@ function ShopController.Start()
 	end
 
 	local header = SafeWait.WaitForChildWarn(panel, "Header")
-	if header ~= nil then
+	if header ~= nil and header:IsA("Frame") then
+		header.Size = UDim2.new(0.97, 0, 0, 52)
 		local balLbl = header:FindFirstChild("BalanceLabel")
 		if balLbl ~= nil and balLbl:IsA("TextLabel") then
 			_balanceLabel = balLbl
+			balLbl.Size = UDim2.new(0.42, -60, 0.7, 0)
 		end
 		local closeBtn = header:FindFirstChild("CloseButton")
 		if closeBtn ~= nil and closeBtn:IsA("TextButton") then
+			closeBtn.Size = UDim2.fromOffset(48, 48)
 			_trove:Connect(closeBtn.Activated, function()
 				setShopOpen(false)
 			end)
@@ -239,6 +246,15 @@ function ShopController.Start()
 		and template ~= nil
 		and template:IsA("Frame")
 	then
+		scroll.Position = UDim2.new(0.025, 0, 0.02, 58)
+		scroll.Size = UDim2.new(0.95, 0, 0.87, -58)
+		scroll.CanvasSize = UDim2.fromScale(0, 0)
+		scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		local grid = scroll:FindFirstChildOfClass("UIGridLayout")
+		if grid then
+			grid.CellSize = UDim2.new(0.482, 0, 0, 140)
+			grid.CellPadding = UDim2.new(0.025, 0, 0, 8)
+		end
 		populateCards(scroll, template)
 	end
 

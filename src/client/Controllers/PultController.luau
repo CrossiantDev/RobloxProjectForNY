@@ -469,7 +469,8 @@ local function buildTabShift(scroll: ScrollingFrame, snap: { [string]: any })
 		tokBtn.Activated:Connect(function()
 			sendCmd("G_TOKENS", {})
 		end)
-
+	end
+	if snap.Phase ~= "Finale" then
 		local finBtn = makePixelButton(
 			scroll,
 			"ДЕРЖИ 1с: ФИНАЛ 00:00 СЕЙЧАС",
@@ -478,10 +479,26 @@ local function buildTabShift(scroll: ScrollingFrame, snap: { [string]: any })
 			PAL.Yellow,
 			40
 		)
+		finBtn.Name = "FinaleNow"
+		finBtn.Size = UDim2.new(1, 0, 0, 48)
 		finBtn.LayoutOrder = order
 		order += 1
 		bindHoldButton(finBtn, 1.0, function()
 			sendCmd("G_FINALE_NOW", {})
+		end)
+		local preview = makePixelButton(
+			scroll,
+			"ДЕРЖИ 1с: РЕПЕТИЦИЯ · 20 с",
+			PAL.ServiceBg,
+			PAL.Service,
+			PAL.White,
+			48
+		)
+		preview.Name = "RehearseFinale"
+		preview.LayoutOrder = order
+		order += 1
+		bindHoldButton(preview, 1, function()
+			sendCmd("G_REHEARSE", {})
 		end)
 	end
 
@@ -1050,8 +1067,15 @@ local function updateHeadersFromSnapshot(snap: { [string]: any })
 	end
 	if _headerStageLabel ~= nil then
 		local remSec = tonumber(snap.MidnightRemainingSec) or -1
-		local clockStr = if remSec >= 0
-			then string.format(" · 00:00 ЧЕРЕЗ %dм", math.floor(remSec / 60))
+		local preview = tonumber(snap.RehearsalSeconds) or 0
+		local clockStr = if preview > 0
+			then string.format(" · РЕПЕТИЦИЯ %dс", preview)
+			elseif remSec >= 0 then string.format(
+				" · ДО 00:00 %02d:%02d:%02d",
+				math.floor(remSec / 3600),
+				math.floor(remSec / 60) % 60,
+				remSec % 60
+			)
 			else ""
 		_headerStageLabel.Text =
 			string.format("ЭТАП %d · %s · ДАВЛ %s%s", stage, stageName, bars, clockStr)
@@ -1073,7 +1097,7 @@ local function buildSharedOverlay(playerGui: PlayerGui)
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "PultSharedOverlay"
 	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
+	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 	gui.DisplayOrder = 30
 	gui.Parent = playerGui
 	_trove:Add(gui)
@@ -1174,11 +1198,11 @@ local function buildAdminGui(playerGui: PlayerGui)
 	_trove:Add(gui)
 	_pultGui = gui
 
-	-- 1. Свёрнутый режим: ключ 48x48 + 3 горячих слота справа вверху
+	-- 1. Свёрнутый режим: кнопка 48×48 и быстрые команды слева вверху
 	local col = Instance.new("Frame")
 	col.Name = "CollapsedBar"
-	col.AnchorPoint = Vector2.new(1, 0)
-	col.Position = UDim2.fromScale(0.99, 0.015)
+	col.AnchorPoint = Vector2.zero
+	col.Position = UDim2.fromScale(0.01, 0.01)
 	col.Size = UDim2.fromOffset(216, 48)
 	col.BackgroundTransparency = 1
 	col.Parent = gui
@@ -1186,7 +1210,7 @@ local function buildAdminGui(playerGui: PlayerGui)
 
 	local cLayout = Instance.new("UIListLayout")
 	cLayout.FillDirection = Enum.FillDirection.Horizontal
-	cLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+	cLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	cLayout.Padding = UDim.new(0, 6)
 	cLayout.Parent = col
 
@@ -1209,7 +1233,22 @@ local function buildAdminGui(playerGui: PlayerGui)
 	end)
 
 	local keyBtn = makePixelButton(col, "ПНС", PAL.Case, PAL.CaseDark, PAL.Screen, 48)
+	keyBtn.Name = "OpenPult"
 	keyBtn.Size = UDim2.fromOffset(54, 48)
+	local function fitBar()
+		hotDrawer.Visible = gui.AbsoluteSize.X >= 870
+		hotPause.Visible = gui.AbsoluteSize.X >= 650
+	end
+	_trove:Connect(gui:GetPropertyChangedSignal("AbsoluteSize"), fitBar)
+	fitBar()
+	local shop = playerGui:FindFirstChild("ShopUI")
+	if shop and shop:IsA("ScreenGui") then
+		local function syncShop()
+			gui.Enabled = not shop.Enabled
+		end
+		_trove:Connect(shop:GetPropertyChangedSignal("Enabled"), syncShop)
+		syncShop()
+	end
 	keyBtn.Activated:Connect(function()
 		setViewMode("Open")
 	end)
@@ -1299,21 +1338,21 @@ local function buildAdminGui(playerGui: PlayerGui)
 	caseFrame.Visible = false
 	caseFrame.AnchorPoint = Vector2.new(1, 0.5)
 	caseFrame.Position = UDim2.fromScale(0.99, 0.50)
-	caseFrame.Size = UDim2.fromScale(0.42, 0.90)
+	caseFrame.Size = UDim2.fromScale(0.56, 0.96)
 	caseFrame.BackgroundColor3 = PAL.Case
 	caseFrame.Parent = gui
 	addStroke(caseFrame, PAL.CaseDark, 3)
 	_panelCase = caseFrame
 
 	local caseLimit = Instance.new("UISizeConstraint")
-	caseLimit.MinSize = Vector2.new(270, 260)
+	caseLimit.MinSize = Vector2.new(286, 244)
 	caseLimit.MaxSize = Vector2.new(440, 680)
 	caseLimit.Parent = caseFrame
 
 	-- Шапка бежевого корпуса с винтами, тумблером СТЕКЛО и кнопками сворачивания
 	local topTitle = Instance.new("TextLabel")
 	topTitle.Position = UDim2.fromOffset(10, 4)
-	topTitle.Size = UDim2.new(0.55, 0, 0, 22)
+	topTitle.Size = UDim2.new(1, -178, 0, 48)
 	topTitle.BackgroundTransparency = 1
 	topTitle.FontFace = PIXEL_FONT
 	topTitle.TextXAlignment = Enum.TextXAlignment.Left
@@ -1325,8 +1364,9 @@ local function buildAdminGui(playerGui: PlayerGui)
 
 	local glassBtn = makePixelButton(caseFrame, "СТК", PAL.DarkBtn, PAL.CaseDark, PAL.White, 22)
 	glassBtn.AnchorPoint = Vector2.new(1, 0)
-	glassBtn.Position = UDim2.new(1, -66, 0, 4)
-	glassBtn.Size = UDim2.fromOffset(38, 22)
+	glassBtn.Name = "glassBtn"
+	glassBtn.Position = UDim2.new(1, -110, 0, 4)
+	glassBtn.Size = UDim2.fromOffset(48, 48)
 	glassBtn.Activated:Connect(function()
 		_glassMode = not _glassMode
 		if _panelCase ~= nil and _panelScreen ~= nil then
@@ -1337,16 +1377,18 @@ local function buildAdminGui(playerGui: PlayerGui)
 
 	local minBtn = makePixelButton(caseFrame, "_", PAL.DarkBtn, PAL.CaseDark, PAL.Yellow, 22)
 	minBtn.AnchorPoint = Vector2.new(1, 0)
-	minBtn.Position = UDim2.new(1, -36, 0, 4)
-	minBtn.Size = UDim2.fromOffset(26, 22)
+	minBtn.Name = "minBtn"
+	minBtn.Position = UDim2.new(1, -58, 0, 4)
+	minBtn.Size = UDim2.fromOffset(48, 48)
 	minBtn.Activated:Connect(function()
 		setViewMode("Drawer")
 	end)
 
 	local closeBtn = makePixelButton(caseFrame, "X", PAL.TrollBg, PAL.Troll, PAL.White, 22)
 	closeBtn.AnchorPoint = Vector2.new(1, 0)
+	closeBtn.Name = "closeBtn"
 	closeBtn.Position = UDim2.new(1, -6, 0, 4)
-	closeBtn.Size = UDim2.fromOffset(26, 22)
+	closeBtn.Size = UDim2.fromOffset(48, 48)
 	closeBtn.Activated:Connect(function()
 		setViewMode("Collapsed")
 	end)
@@ -1354,8 +1396,8 @@ local function buildAdminGui(playerGui: PlayerGui)
 	-- Чёрный CRT-экран внутри корпуса
 	local screen = Instance.new("Frame")
 	screen.Name = "CrtScreen"
-	screen.Position = UDim2.fromOffset(8, 30)
-	screen.Size = UDim2.new(1, -16, 1, -38)
+	screen.Position = UDim2.fromOffset(8, 56)
+	screen.Size = UDim2.new(1, -16, 1, -64)
 	screen.BackgroundColor3 = PAL.Screen
 	screen.Parent = caseFrame
 	addStroke(screen, PAL.Border, 3)
@@ -1390,7 +1432,7 @@ local function buildAdminGui(playerGui: PlayerGui)
 	-- 4 вкладки
 	local tabsBar = Instance.new("Frame")
 	tabsBar.Position = UDim2.fromOffset(6, 44)
-	tabsBar.Size = UDim2.new(1, -12, 0, 28)
+	tabsBar.Size = UDim2.new(1, -12, 0, 48)
 	tabsBar.BackgroundTransparency = 1
 	tabsBar.Parent = screen
 
@@ -1419,8 +1461,8 @@ local function buildAdminGui(playerGui: PlayerGui)
 	-- Контентная область с прокруткой
 	local scroll = Instance.new("ScrollingFrame")
 	scroll.Name = "TabContent"
-	scroll.Position = UDim2.fromOffset(6, 78)
-	scroll.Size = UDim2.new(1, -12, 1, -84)
+	scroll.Position = UDim2.fromOffset(6, 98)
+	scroll.Size = UDim2.new(1, -12, 1, -104)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
 	scroll.ScrollBarThickness = 5
@@ -1463,11 +1505,16 @@ function PultController.Start()
 		buildAdminGui(playerGui)
 	end
 
-	_trove:Connect(Workspace:GetAttributeChangedSignal("ShiftStarted"), function()
-		if _waitBanner ~= nil then
-			_waitBanner.Visible = not _isAdmin and (Workspace:GetAttribute("ShiftStarted") ~= true)
+	local function updateWaiting()
+		if _waitBanner then
+			_waitBanner.Visible = not _isAdmin
+				and Workspace:GetAttribute("ShiftStarted") ~= true
+				and Workspace:GetAttribute("FinaleActive") ~= true
 		end
-	end)
+	end
+	_trove:Connect(Workspace:GetAttributeChangedSignal("ShiftStarted"), updateWaiting)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("FinaleActive"), updateWaiting)
+	updateWaiting()
 
 	_trove:Connect(Workspace:GetAttributeChangedSignal("Paused"), function()
 		if _pauseOverlay ~= nil then

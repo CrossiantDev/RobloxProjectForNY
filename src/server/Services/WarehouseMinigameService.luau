@@ -11,6 +11,7 @@ local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
+local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 local GameStateService = require(script.Parent.GameStateService)
 local MonsterService = require(script.Parent.MonsterService)
 local NoiseService = require(script.Parent.NoiseService)
@@ -629,6 +630,16 @@ local function destroyActiveCrate()
 	_activeCrateAnchor = nil
 end
 
+local function enableSoloSeal()
+	if #_participants ~= 1 or _activeCrateModel == nil then
+		return
+	end
+	stopDecryptSession()
+	_codeRevealedUntil = 0
+	_activeCrateCodeSolved = true
+	updateManifestSurface()
+end
+
 local function spawnNextCargoCrate(suppressNotice: boolean?)
 	destroyActiveCrate()
 	_activeCrateCodeSolved = false
@@ -715,6 +726,7 @@ local function spawnNextCargoCrate(suppressNotice: boolean?)
 	model.Parent = ensureActivePropsFolder()
 	_activeCrateModel = model
 	_activeCrateAnchor = crate
+	enableSoloSeal()
 
 	if _roundTrove ~= nil then
 		_roundTrove:Add(model)
@@ -785,7 +797,7 @@ local function triggerDecoyAlarm(player: Player, decoyIndex: number)
 	if _roundTrove ~= nil then
 		_roundTrove:Add(beacon)
 	end
-	task.delay(6.0, function()
+	RoundLifecycle.Delay(6.0, function()
 		if beacon.Parent ~= nil then
 			beacon:Destroy()
 		end
@@ -907,7 +919,8 @@ local function finishRound(success: boolean, reason: string)
 		return
 	end
 	_active = false
-	Workspace:SetAttribute("WarehouseMinigameActive", false)
+	RoundLifecycle.Finish("Warehouse")
+	local enteringFinale = RoundLifecycle.IsClosed()
 	_transitionSeq += 1
 	_roleTransitionHold = false
 	_lockpickOpenFor = nil
@@ -986,11 +999,11 @@ local function finishRound(success: boolean, reason: string)
 		RoleTransitionHold = false,
 		TransitionPhase = "Reset",
 		Result = if success then "Victory" else "Aborted",
-		Notice = reason,
+		Notice = if enteringFinale then nil else reason,
 	})
 	if success then
 		DialogueService.TriggerVictoryQuip("Warehouse", finishedParticipants)
-	else
+	elseif not enteringFinale then
 		DialogueService.TriggerDefeatTaunt("Warehouse", finishedParticipants)
 	end
 end
@@ -1028,7 +1041,7 @@ local function isNearActiveCrate(player: Player): boolean
 end
 
 local function handleClientAction(player: Player, payload: unknown)
-	if not _active or typeof(payload) ~= "table" then
+	if not _active or typeof(payload) ~= "table" or ReviveService.IsDowned(player) then
 		return
 	end
 	local now = os.clock()
@@ -1424,11 +1437,12 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 		return
 	end
 
-	if lostRole == "Dispatcher" then
+	if lostRole == "Dispatcher" or #remaining == 1 then
 		for i = 1, 4 do
 			setGateOpen(i, true)
 		end
-	elseif lostRole == "Runner" then
+	end
+	if lostRole == "Runner" then
 		-- Передаём роль Бегуна оставшемуся игроку, чтобы не было софтлока
 		local newRunner = remaining[1]
 		clearPlayerCamera(newRunner)
@@ -1444,6 +1458,7 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 		end
 	end
 
+	enableSoloSeal()
 	if #remaining >= 2 and getRoleHolder("Coordinator") == nil then
 		for _, candidate in ipairs(remaining) do
 			if _roles[candidate] ~= "Runner" then
@@ -1484,7 +1499,11 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 
 	local playersList: { Player } = {}
 	for _, player in ipairs(Players:GetPlayers()) do
-		if player:GetAttribute("IsSpectatorHost") ~= true and player.Character ~= nil then
+		if
+			player:GetAttribute("IsSpectatorHost") ~= true
+			and player.Character ~= nil
+			and not ReviveService.IsDowned(player)
+		then
 			table.insert(playersList, player)
 		end
 	end
@@ -1502,8 +1521,10 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 		end
 	end
 
+	if not RoundLifecycle.TryBegin("Warehouse") then
+		return false
+	end
 	_active = true
-	Workspace:SetAttribute("WarehouseMinigameActive", true)
 	_deliveredCount = 0
 	_carryingPlayer = nil
 	_lockpickOpenFor = nil
@@ -1665,7 +1686,11 @@ function WarehouseMinigameService.Start()
 			if prompt ~= nil then
 				prompt.ClickablePrompt = true
 				_serviceTrove:Connect(prompt.Triggered, function(player: Player)
-					if not _active or _roles[player] ~= "Dispatcher" then
+					if
+						not _active
+						or _roles[player] ~= "Dispatcher"
+						or ReviveService.IsDowned(player)
+					then
 						return
 					end
 					local now = os.clock()

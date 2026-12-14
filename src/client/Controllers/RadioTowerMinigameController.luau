@@ -643,7 +643,7 @@ local function buildGui(playerGui: PlayerGui)
 	local phaseLbl = Instance.new("TextLabel")
 	phaseLbl.Name = "PhaseLabel"
 	phaseLbl.Position = UDim2.fromScale(0.035, 0.04)
-	phaseLbl.Size = UDim2.fromScale(0.79, 0.18)
+	phaseLbl.Size = UDim2.fromScale(0.93, 0.18)
 	phaseLbl.BackgroundColor3 = PALETTE.DarkWood
 	phaseLbl.Font = Enum.Font.Code
 	phaseLbl.TextScaled = true
@@ -656,8 +656,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local helpBtn = Instance.new("TextButton")
 	helpBtn.Name = "BriefingButton"
-	helpBtn.Position = UDim2.fromScale(0.84, 0.04)
-	helpBtn.Size = UDim2.fromScale(0.125, 0.18)
+	helpBtn.Position = UDim2.new(1, 6, 0, 0)
+	helpBtn.Size = UDim2.fromOffset(48, 48)
 	helpBtn.BackgroundColor3 = PALETTE.SovietRed
 	helpBtn.Font = Enum.Font.GothamBlack
 	helpBtn.TextScaled = true
@@ -845,7 +845,7 @@ local function buildGui(playerGui: PlayerGui)
 	empBtn.Visible = false
 	empBtn.ZIndex = 30
 	empBtn.Position = UDim2.fromScale(0.75, 0.40)
-	empBtn.Size = UDim2.fromScale(0.22, 0.125)
+	empBtn.Size = UDim2.new(0.22, 0, 0, 48)
 	empBtn.BackgroundColor3 = PALETTE.EmpCyan
 	empBtn.Font = Enum.Font.GothamBold
 	empBtn.TextScaled = true
@@ -1200,7 +1200,16 @@ local function buildGui(playerGui: PlayerGui)
 	_noticeLabel = notice
 
 	-- 6. Листаемая памятка с 3 плакатами правил перед стартом и по кнопке «?»
+	local briefingGui = Instance.new("ScreenGui")
+	briefingGui.Name = "RadioTowerBriefingUI"
+	briefingGui.ResetOnSpawn = false
+	briefingGui.ScreenInsets = gui.ScreenInsets
+	briefingGui.DisplayOrder = 36
+	briefingGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	briefingGui.Parent = playerGui
+	_trove:Add(briefingGui)
 	local bModal = Instance.new("Frame")
+	bModal.Active = true
 	bModal.Name = "BriefingModal"
 	bModal.Visible = false
 	bModal.ZIndex = 50
@@ -1209,7 +1218,7 @@ local function buildGui(playerGui: PlayerGui)
 	bModal.Size = UDim2.fromScale(0.76, 0.80)
 	bModal.BackgroundColor3 = PALETTE.Paper
 	bModal.BorderSizePixel = 0
-	bModal.Parent = gui
+	bModal.Parent = briefingGui
 	addCorner(bModal, 14)
 	addStroke(bModal, PALETTE.DarkWood, 3)
 	_briefingModal = bModal
@@ -1231,7 +1240,7 @@ local function buildGui(playerGui: PlayerGui)
 	local bImg = Instance.new("ImageLabel")
 	bImg.Name = "BriefingImage"
 	bImg.Position = UDim2.fromScale(0.025, 0.15)
-	bImg.Size = UDim2.fromScale(0.95, 0.68)
+	bImg.Size = UDim2.new(0.95, 0, 0.85, -64)
 	bImg.BackgroundColor3 = PALETTE.DarkWood
 	bImg.ScaleType = Enum.ScaleType.Fit
 	bImg.Image = if Layout.BriefingPosters[1] ~= nil then Layout.BriefingPosters[1].ImageId else ""
@@ -1257,8 +1266,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local prevBtn = Instance.new("TextButton")
 	prevBtn.Name = "PrevPoster"
-	prevBtn.Position = UDim2.fromScale(0.025, 0.855)
-	prevBtn.Size = UDim2.fromScale(0.24, 0.115)
+	prevBtn.Position = UDim2.new(0.025, 0, 1, -55)
+	prevBtn.Size = UDim2.new(0.24, 0, 0, 48)
 	prevBtn.BackgroundColor3 = PALETTE.DarkWood
 	prevBtn.Font = Enum.Font.GothamBold
 	prevBtn.TextScaled = true
@@ -1274,8 +1283,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "CloseBriefing"
-	closeBtn.Position = UDim2.fromScale(0.285, 0.855)
-	closeBtn.Size = UDim2.fromScale(0.43, 0.115)
+	closeBtn.Position = UDim2.new(0.285, 0, 1, -55)
+	closeBtn.Size = UDim2.new(0.43, 0, 0, 48)
 	closeBtn.BackgroundColor3 = PALETTE.PineGreen
 	closeBtn.Font = Enum.Font.GothamBlack
 	closeBtn.TextScaled = true
@@ -1291,8 +1300,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local nextBtn = Instance.new("TextButton")
 	nextBtn.Name = "NextPoster"
-	nextBtn.Position = UDim2.fromScale(0.735, 0.855)
-	nextBtn.Size = UDim2.fromScale(0.24, 0.115)
+	nextBtn.Position = UDim2.new(0.735, 0, 1, -55)
+	nextBtn.Size = UDim2.new(0.24, 0, 0, 48)
 	nextBtn.BackgroundColor3 = PALETTE.DarkWood
 	nextBtn.Font = Enum.Font.GothamBold
 	nextBtn.TextScaled = true
