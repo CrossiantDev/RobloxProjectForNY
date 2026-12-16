@@ -30,3 +30,19 @@ for name, spec in sizes.items():
         assert spec["tris"] <= full / (2 if name.endswith("1") else 4), (name, spec)
     print("OK", name, spec["tris"], dims)
 print("PASS", len(sizes))
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=str(root / "fbx" / "Station66Kit.glb"))
+kit = {o.name: o for o in bpy.context.scene.objects}
+assert set(kit) == {n for n in sizes if "_lod" not in n}
+for name, ob in kit.items():
+    spec = sizes[name]
+    assert len(ob.data.polygons) == spec["tris"]
+    assert all(
+        abs(x / 0.28 - y) < 0.002
+        for x, y in zip(ob.dimensions, spec["studs_XYZ_Blender"])
+    )
+    assert len(ob.data.materials) == 1
+    tex = next(n for n in ob.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE")
+    assert tex.image.packed_file and tuple(tex.image.size) == (1024, 1024)
+print("GLB verified", len(kit))

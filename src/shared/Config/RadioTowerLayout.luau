@@ -52,6 +52,9 @@ export type BriefingPosterDef = {
 
 local Layout = {}
 
+-- Rail top + wheel radius + vertical distance from axle to deck centre.
+Layout.DeckHeight = 1.03 + 0.825 + 0.55
+
 Layout.Version = 1
 
 Layout.BriefingPosters = {
@@ -146,7 +149,7 @@ Layout.Rubble = {
 } :: { RubbleDef }
 
 Layout.FuseBooths = {
-	{ Name = "FuseBooth_1", Pos = Vector3.new(14, 0, 20) },
+	{ Name = "FuseBooth_1", Pos = Vector3.new(8, 0, 20) },
 	{ Name = "FuseBooth_2", Pos = Vector3.new(22, 0, 185) },
 	{ Name = "FuseBooth_3", Pos = Vector3.new(-16, 0, 245) },
 	{ Name = "FuseBooth_4", Pos = Vector3.new(-50, 0, 480) },

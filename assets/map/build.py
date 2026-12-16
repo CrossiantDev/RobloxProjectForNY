@@ -447,6 +447,24 @@ for func, key in zip(
             assets.append(ob)
 print("MODELS", info, flush=True)
 (ROOT / "sizes.json").write_text(json.dumps(info, indent=2))
+# One import for Studio. The six meshes share the atlas and stay at their
+# own origins because the game positions each template independently.
+bpy.ops.object.select_all(action="DESELECT")
+for ob in assets:
+    ob.hide_set(False)
+    ob.hide_render = False
+    ob.select_set(True)
+bpy.ops.export_scene.gltf(
+    filepath=str(ROOT / "fbx" / "Station66Kit.glb"),
+    export_format="GLB",
+    use_selection=True,
+    export_yup=True,
+    export_animations=False,
+)
+for ob in assets:
+    ob.select_set(False)
+    ob.hide_set(True)
+    ob.hide_render = True
 im.pack()
 im.filepath = "//../fbx/Station66.png"
 # Presentation copies never enter the individual exports.

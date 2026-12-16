@@ -177,7 +177,7 @@ local function getCartCF(): CFrame
 	if _cartDeck ~= nil and _cartDeck.Parent ~= nil then
 		return _cartDeck.CFrame
 	end
-	return _originCF * CFrame.new(0, 1.4, 0) * CFrame.Angles(0, math.rad(180), 0)
+	return _originCF * CFrame.new(0, Layout.DeckHeight, 0) * CFrame.Angles(0, math.rad(180), 0)
 end
 
 local function getCartPos(): Vector3
@@ -225,7 +225,7 @@ local function sampleRouteCFrame(dist: number): CFrame
 	local p1 = _routePoints[math.min(#_routePoints, segIdx + 1)].Pos
 	local segLen = math.max(0.01, _segLengths[segIdx] or 1)
 	local alpha = math.clamp((clamped - (_segCumDist[segIdx] or 0)) / segLen, 0, 1)
-	local localPos = p0:Lerp(p1, alpha) + Vector3.new(0, 1.4, 0)
+	local localPos = p0:Lerp(p1, alpha) + Vector3.new(0, Layout.DeckHeight, 0)
 	local localNext = localPos + (p1 - p0).Unit
 	local worldPos = toWorld(localPos)
 	local worldNext = toWorld(localNext)
@@ -241,7 +241,7 @@ local function setCartAtDistance(dist: number, dtForAnim: number?)
 	local movedDist = _routeDist - prevDist
 
 	if dtForAnim ~= nil and dtForAnim > 0 then
-		_wheelSpinAngle = (_wheelSpinAngle + movedDist * 1.15) % (math.pi * 20)
+		_wheelSpinAngle = (_wheelSpinAngle + movedDist / 0.825) % (math.pi * 20)
 		local anyPumping = _pumpOccupants.Front ~= nil or _pumpOccupants.Back ~= nil
 		if anyPumping and _cartSpeed > 0.3 then
 			_pumpSwingPhase = (_pumpSwingPhase + dtForAnim * 7.5) % (math.pi * 20)
@@ -396,7 +396,7 @@ local function updateCartVisuals()
 		end
 		if light ~= nil then
 			light.Color = _empEmitter.Color
-			light.Brightness = if _empCharge >= 100 then 3.5 else 1.2 + (_empCharge / 100) * 1.5
+			light.Brightness = if _empCharge >= 100 then 1.4 else 0.45 + (_empCharge / 100) * 0.7
 		end
 	end
 	for sockName, part in pairs(_wireParts) do
@@ -1064,6 +1064,15 @@ function RadioTowerMinigameService.IsActive(): boolean
 	return _active
 end
 
+local function setIndicator(part: BasePart, color: Color3, enabled: boolean)
+	part.Color = color
+	local light = part:FindFirstChildOfClass("PointLight")
+	if light then
+		light.Color = color
+		light.Enabled = enabled
+	end
+end
+
 function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	if _active then
 		return false, "Этап Радиовышки уже идёт"
@@ -1323,6 +1332,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				table.insert(_booths, bState)
 				local bPrompt = disp:FindFirstChildOfClass("ProximityPrompt")
 				if bPrompt ~= nil then
+					setIndicator(disp, Color3.fromRGB(53, 224, 255), true)
 					bPrompt.Enabled = true
 					_roundTrove:Connect(bPrompt.Triggered, function(plr: Player)
 						if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
@@ -1336,7 +1346,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 						setCarryingFuse(plr, true)
 						if bState.Stock <= 0 then
 							bPrompt.Enabled = false
-							disp.Color = Color3.fromRGB(70, 75, 82)
+							setIndicator(disp, Color3.fromRGB(70, 75, 82), false)
 						end
 						broadcastState({
 							Notice = plr.DisplayName .. " взял предохранитель!",
@@ -1365,7 +1375,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			local breaker = tunnel:FindFirstChild("BreakerPanel")
 			local bLamp = tunnel:FindFirstChild("BreakerLamp")
 			if bLamp ~= nil and bLamp:IsA("BasePart") then
-				bLamp.Color = Color3.fromRGB(220, 40, 40)
+				setIndicator(bLamp, Color3.fromRGB(220, 40, 40), true)
 			end
 			local bPrompt = if breaker ~= nil
 				then breaker:FindFirstChildOfClass("ProximityPrompt")
@@ -1391,7 +1401,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 					_tunnelBreakerDone = true
 					bPrompt.Enabled = false
 					if bLamp ~= nil and bLamp:IsA("BasePart") then
-						bLamp.Color = Color3.fromRGB(70, 240, 120)
+						setIndicator(bLamp, Color3.fromRGB(70, 240, 120), true)
 					end
 					_phase = "OpenTunnelGate"
 					_tunnelGateTimer = Tuning.Tunnel.GateOpenTime
@@ -1875,7 +1885,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				if b.Stock < b.MaxStock and b.RestockAt > 0 and now >= b.RestockAt then
 					b.Stock = b.MaxStock
 					b.RestockAt = 0
-					b.Dispenser.Color = Color3.fromRGB(53, 224, 255)
+					setIndicator(b.Dispenser, Color3.fromRGB(53, 224, 255), true)
 					local pr = b.Dispenser:FindFirstChildOfClass("ProximityPrompt")
 					if pr ~= nil then
 						pr.Enabled = true
@@ -2045,7 +2055,11 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 						tunedCount += 1
 					end
 					if ant.Lamp ~= nil then
-						ant.Lamp.Color = if isTuned then Color3.fromRGB(90, 255, 140) else ant.Color
+						setIndicator(
+							ant.Lamp,
+							if isTuned then Color3.fromRGB(90, 255, 140) else ant.Color,
+							true
+						)
 					end
 				end
 

@@ -1850,8 +1850,8 @@ local function onRenderStep(dt: number)
 
 		local light = emp:FindFirstChildOfClass("PointLight")
 		if light ~= nil then
-			local baseB = if isFull then 3.4 else 0.8 + chargeFrac * 1.8
-			local pulse = if isFull then math.sin(_coilPhase * 2.5) * 0.7 else 0.15
+			local baseB = if isFull then 1.4 else 0.45 + chargeFrac * 0.7
+			local pulse = if isFull then math.sin(_coilPhase * 2.5) * 0.24 else 0.05
 			light.Brightness = math.max(0.3, baseB + pulse)
 		end
 	end

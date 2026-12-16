@@ -10,7 +10,7 @@ local Layout = require(ReplicatedStorage.Shared.Config.RadioTowerLayout)
 
 local Greybox = {}
 
-local SCENE_VERSION = 4
+local SCENE_VERSION = 5
 
 local COLORS = {
 	Snow = Color3.fromRGB(208, 222, 238),
@@ -151,17 +151,27 @@ local function makeLight(parent: Instance, color: Color3, range: number, brightn
 	light.Parent = parent
 end
 
--- Подключает импортированную Tripo-модель из ServerStorage.Assets.RadioTowerProps, если она уже загружена
-local function tryAttachTripoProp(
+-- The Blender kit uses centred, forward-facing pivots. Older places keep
+-- their original model pivots and placement while the kit is being imported.
+local function kitTemplate(name: string): Model?
+	local assets = ServerStorage:FindFirstChild("Assets")
+	local kit = assets and assets:FindFirstChild("RadioTowerKit")
+	local tpl = kit and kit:FindFirstChild(name)
+	return if tpl and tpl:IsA("Model") and tpl.PrimaryPart then tpl else nil
+end
+
+local function attachProp(
 	parent: Instance,
 	propName: string,
 	targetCF: CFrame,
 	targetMaxExtent: number,
-	cloneName: string?
+	cloneName: string?,
+	kitCF: CFrame?
 ): Model?
 	local assets = ServerStorage:FindFirstChild("Assets")
 	local propsFolder = if assets ~= nil then assets:FindFirstChild("RadioTowerProps") else nil
-	local tpl = if propsFolder ~= nil then propsFolder:FindFirstChild(propName) else nil
+	local kit = kitTemplate(propName)
+	local tpl = kit or (if propsFolder then propsFolder:FindFirstChild(propName) else nil)
 	if tpl == nil or not tpl:IsA("Model") then
 		return nil
 	end
@@ -175,10 +185,12 @@ local function tryAttachTripoProp(
 		if desc:IsA("BasePart") then
 			desc.Anchored = true
 			desc.CanCollide = false
+			desc.CanTouch = false
+			desc.CanQuery = false
 			desc.CastShadow = false
 		end
 	end
-	clone:PivotTo(targetCF)
+	clone:PivotTo(if kit and kitCF then kitCF else targetCF)
 	clone.Parent = parent
 	return clone
 end
@@ -452,6 +464,13 @@ local function buildTrack(stage: Instance, greybox: Instance)
 		end
 	end
 
+	-- Continue the rails under the rear axle without extending the playable route.
+	buildSegment(
+		rails,
+		"Depot",
+		{ Name = "Stop", Pos = main[1].Pos - Vector3.new(0, 0, 8) },
+		main[1]
+	)
 	chain("Main", main)
 	chain("Final", final)
 
@@ -891,7 +910,7 @@ local function buildDepot(stage: Instance, greybox: Instance)
 			Enum.Material.Neon,
 			{ CanCollide = false }
 		)
-		makeLight(lamp, COLORS.LampWarm, 44, 1.7)
+		makeLight(lamp, COLORS.LampWarm, 21, 0.64)
 	end
 
 	-- Декор внутри депо: деревянные ящики, красные бочки и окно диспетчера
@@ -904,7 +923,7 @@ local function buildDepot(stage: Instance, greybox: Instance)
 		Enum.Material.Neon,
 		{ CanCollide = false }
 	)
-	makeLight(win, COLORS.Window, 22, 1.0)
+	makeLight(win, COLORS.Window, 12, 0.45)
 
 	for i, crate in ipairs({
 		{ P = Vector3.new(-10.2, 1.5, 16), S = Vector3.new(3, 3, 3) },
@@ -1230,10 +1249,23 @@ local function buildTunnel(stage: Instance, greybox: Instance)
 		0.8
 	)
 	if
-		tryAttachTripoProp(tunnel, "BreakerBoxMesh", breaker.CFrame, 4.4, "BreakerPanel_Mesh")
-		~= nil
+		attachProp(
+			tunnel,
+			"BreakerBoxMesh",
+			breaker.CFrame,
+			4.4,
+			"BreakerPanel_Mesh",
+			CFrame.lookAt(breaker.Position, breaker.Position + _origin.CFrame.RightVector)
+		) ~= nil
 	then
 		breaker.Transparency = 1
+		if kitTemplate("BreakerBoxMesh") then
+			for _, sign in breaker:GetChildren() do
+				if sign:IsA("SurfaceGui") then
+					sign.Enabled = false
+				end
+			end
+		end
 	end
 
 	local bLamp = makePart(
@@ -1245,7 +1277,7 @@ local function buildTunnel(stage: Instance, greybox: Instance)
 		Enum.Material.Neon,
 		{ Shape = Enum.PartType.Ball, CanCollide = false }
 	)
-	makeLight(bLamp, COLORS.Red, 20, 1.8)
+	makeLight(bLamp, COLORS.Red, 12, 0.65)
 
 	makeBeamPart(
 		shell,
@@ -1309,7 +1341,7 @@ local function buildSwitchAndBridge(stage: Instance, greybox: Instance)
 		Enum.Material.Neon,
 		{ Shape = Enum.PartType.Ball, CanCollide = false }
 	)
-	makeLight(knob, COLORS.HazardYellow, 22, 1.8)
+	makeLight(knob, COLORS.LampWarm, 12, 1.1)
 	makePrompt(
 		lever,
 		"Перевести стрелку (МОСТ / ДАЧИ)",
@@ -1317,15 +1349,24 @@ local function buildSwitchAndBridge(stage: Instance, greybox: Instance)
 		0
 	)
 	if
-		tryAttachTripoProp(
+		attachProp(
 			switch,
 			"SwitchMesh",
 			W(CFrame.new(s.Lever + Vector3.new(0, 2.2, 0))),
 			4.6,
-			"Switch_Mesh"
+			"Switch_Mesh",
+			W(CFrame.new(s.Lever + Vector3.new(0, 2.3, 0)))
 		) ~= nil
 	then
 		lever.Transparency = 1
+		if kitTemplate("SwitchMesh") then
+			knob.Transparency = 1
+			knob.CFrame = W(CFrame.new(s.Lever + Vector3.new(0, 4.9, -2.5)))
+			local base = switch:FindFirstChild("SwitchBase")
+			if base and base:IsA("BasePart") then
+				base.Transparency = 1
+			end
+		end
 	end
 	makeSign(switch, "SignShort", s.SignShort, "МОСТ\nКОРОТКО · ЗАСАДА")
 	makeSign(
@@ -1542,7 +1583,7 @@ local function buildFuseBooths(stage: Instance)
 			Enum.Material.Neon,
 			{ Shape = Enum.PartType.Ball, CanCollide = false }
 		)
-		makeLight(beacon, COLORS.Coil, 24, 1.6)
+		makeLight(beacon, COLORS.Coil, 13, 0.6)
 
 		-- Стеклянное окошко сбоку
 		makePart(
@@ -1563,20 +1604,26 @@ local function buildFuseBooths(stage: Instance)
 			Enum.Material.Neon,
 			{ CanCollide = false }
 		)
-		makeLight(dispenser, COLORS.Coil, 18, 1.6)
+		makeLight(dispenser, COLORS.Coil, 9, 0.55)
 		makePrompt(
 			dispenser,
 			"Взять предохранитель",
 			"Будка предохранителей",
 			0.5
 		)
-		tryAttachTripoProp(
+		attachProp(
 			model,
 			"BreakerBoxMesh",
 			dispenser.CFrame * CFrame.new(0, 0, -0.2),
 			2.6,
-			"Breaker_Mesh"
+			"Breaker_Mesh",
+			dispenser.CFrame * CFrame.new(0, 0, -0.46)
 		)
+		if kitTemplate("BreakerBoxMesh") then
+			-- Keep the live stock indicator and prompt just above the cabinet.
+			dispenser.Size = Vector3.new(1.45, 0.25, 0.38)
+			dispenser.CFrame *= CFrame.new(0, 1.55, -0.24)
+		end
 		if model.PrimaryPart == nil then
 			model.PrimaryPart = hut
 		end
@@ -1833,7 +1880,7 @@ local function buildTower(stage: Instance, greybox: Instance)
 			Enum.Material.Neon,
 			{ Shape = Enum.PartType.Ball, CanCollide = false }
 		)
-		makeLight(lamp, a.Color, 30, 2.2)
+		makeLight(lamp, a.Color, 16, 0.9)
 
 		local toCenter = Vector3.new(c.X - a.Pos.X, 0, c.Z - a.Pos.Z)
 		if toCenter.Magnitude > 0.01 then
@@ -1864,20 +1911,69 @@ local function buildTower(stage: Instance, greybox: Instance)
 			{ Shape = Enum.PartType.Cylinder, CanCollide = false }
 		)
 		makePrompt(panel, "Настроить частоту", a.Title .. " антенна", 0)
-		tryAttachTripoProp(
+		attachProp(
 			model,
 			"AntennaDishMesh",
 			W(CFrame.lookAt(a.Pos + Vector3.new(0, 21.5, 0), c + Vector3.new(0, 62, 0))),
 			9.0,
-			"Dish_Mesh"
+			"Dish_Mesh",
+			W(CFrame.lookAt(a.Pos, a.Pos + toCenter) * CFrame.new(0, 22.5, -1.5))
 		)
-		tryAttachTripoProp(
+		attachProp(
 			model,
 			"RadioConsoleMesh",
 			panel.CFrame * CFrame.new(0, -0.4, 0),
 			4.6,
-			"Console_Mesh"
+			"Console_Mesh",
+			panel.CFrame * CFrame.new(0, 0.415, 0)
 		)
+		if kitTemplate("AntennaDishMesh") then
+			local dish = model:FindFirstChild("Dish")
+			if dish and dish:IsA("BasePart") then
+				dish:Destroy()
+			end
+			mast.Size = Vector3.new(1.35, 18, 1.35)
+			mast.CFrame = W(CFrame.new(a.Pos + Vector3.new(0, 9, 0)))
+			-- The status lamp sits on the mast, below the dish mounting plate.
+			lamp.CFrame = W(CFrame.new(a.Pos + Vector3.new(0, 17, 0) + toCenter * 1.05))
+			lamp.Size = Vector3.one
+			local strip = model:FindFirstChild("StatusStrip")
+			if strip and strip:IsA("BasePart") then
+				strip.Size = Vector3.new(0.45, 14, 0.45)
+				strip.CFrame = W(CFrame.new(a.Pos + Vector3.new(0, 11, 0) + toCenter * 0.75))
+			end
+		end
+		if kitTemplate("RadioConsoleMesh") then
+			panel.Transparency = 1
+			local taskLamp = makePart(
+				model,
+				"DialLight",
+				Vector3.one * 0.2,
+				panel.CFrame * CFrame.new(0, 3.4, -3.2),
+				COLORS.LampWarm,
+				Enum.Material.SmoothPlastic,
+				{ CanCollide = false, Transparency = 1 }
+			)
+			makeLight(taskLamp, COLORS.LampWarm, 9, 1.1)
+			makePart(
+				model,
+				"ConsoleFooting",
+				Vector3.new(4.8, 0.8, 3.2),
+				panel.CFrame * CFrame.new(0, -2.1, 0),
+				COLORS.ConcreteDark,
+				Enum.Material.Concrete,
+				{ CanCollide = false }
+			)
+			local knob = model:FindFirstChild("Knob")
+			if knob then
+				knob:Destroy()
+			end
+			for _, sign in panel:GetChildren() do
+				if sign:IsA("SurfaceGui") then
+					sign.Enabled = false
+				end
+			end
+		end
 
 		model:SetAttribute("AntennaColor", a.Color)
 		model:SetAttribute("AntennaTitle", a.Title)
@@ -1958,7 +2054,7 @@ local function buildRailCart(stage: Instance)
 	cart.Name = "RailCart"
 
 	-- Платформа: локальный -Z = вперёд (в мире это +Z Origin, поэтому разворачиваем на 180° вокруг Y)
-	local cartCF = W(CFrame.new(0, 1.4, 0) * CFrame.Angles(0, math.rad(180), 0))
+	local cartCF = W(CFrame.new(0, Layout.DeckHeight, 0) * CFrame.Angles(0, math.rad(180), 0))
 
 	local deck = Instance.new("Part")
 	deck.Name = "Deck"
@@ -1971,8 +2067,15 @@ local function buildRailCart(stage: Instance)
 	deck.Parent = cart
 	cart.PrimaryPart = deck
 
-	local tripoCart = tryAttachTripoProp(cart, "RailCartMesh", cartCF * CFrame.new(0, 2.2, 0), 14.5)
-	if tripoCart ~= nil then
+	local cartVisual = attachProp(
+		cart,
+		"RailCartMesh",
+		cartCF * CFrame.new(0, 2.2, 0),
+		14.5,
+		nil,
+		cartCF * CFrame.new(0, -0.1375, 0)
+	)
+	if cartVisual ~= nil then
 		deck.Transparency = 1
 	end
 
@@ -1985,6 +2088,9 @@ local function buildRailCart(stage: Instance)
 	}) do
 		local beam = Instance.new("Part")
 		beam.Name = "FrameBeam_" .. idx
+		if kitTemplate("RailCartMesh") then
+			beam.Transparency = 1
+		end
 		beam.Anchored = true
 		beam.CanCollide = false
 		beam.CastShadow = false
@@ -2012,10 +2118,10 @@ local function buildRailCart(stage: Instance)
 
 	-- 4 железных колеса с ободом (крутятся при езде)
 	for _, offset in ipairs({
-		Vector3.new(-2.6, -0.55, -4.4),
-		Vector3.new(2.6, -0.55, -4.4),
-		Vector3.new(-2.6, -0.55, 4.4),
-		Vector3.new(2.6, -0.55, 4.4),
+		Vector3.new(-2.4, -0.55, -4.4),
+		Vector3.new(2.4, -0.55, -4.4),
+		Vector3.new(-2.4, -0.55, 4.4),
+		Vector3.new(2.4, -0.55, 4.4),
 	}) do
 		local w = Instance.new("Part")
 		w.Name = "Wheel"
@@ -2077,7 +2183,7 @@ local function buildRailCart(stage: Instance)
 	emitter.Color = COLORS.Coil
 	emitter.Material = Enum.Material.Neon
 	emitter.Parent = cart
-	makeLight(emitter, COLORS.Coil, 30, 2.4)
+	makeLight(emitter, COLORS.Coil, 14, 0.85)
 
 	-- 3 анимированные дуги молний катушки Тесла (управляются клиентом)
 	local centerAtt = Instance.new("Attachment")
@@ -2140,9 +2246,19 @@ local function buildRailCart(stage: Instance)
 		bar.Parent = cart
 		makePrompt(bar, "Встать на рычаг", spec.Title, 0)
 		if
-			tryAttachTripoProp(cart, "PumpLeverMesh", bar.CFrame, 4.8, spec.Name .. "_Mesh") ~= nil
+			attachProp(
+				cart,
+				"PumpLeverMesh",
+				bar.CFrame,
+				4.8,
+				spec.Name .. "_Mesh",
+				bar.CFrame * CFrame.new(0, -0.883, 0)
+			) ~= nil
 		then
 			bar.Transparency = 1
+			if kitTemplate("PumpLeverMesh") then
+				post.Transparency = 1
+			end
 		end
 	end
 
@@ -2241,7 +2357,7 @@ local function buildRailCart(stage: Instance)
 	spot.Face = Enum.NormalId.Front
 	spot.Angle = 58
 	spot.Range = 58
-	spot.Brightness = 3.4
+	spot.Brightness = 1.25
 	spot.Color = Color3.fromRGB(255, 238, 190)
 	spot.Shadows = false
 	spot.Parent = lamp
