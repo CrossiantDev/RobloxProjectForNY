@@ -14,6 +14,8 @@ export type ActMeta = {
 
 local StoryConfig = {}
 
+-- Для каждого игрока вставь свою картинку-открытку в GiftImageId ("rbxassetid://...")
+-- Пока GiftImageId == "", клиент показывает стилизованную новогоднюю заглушку с GiftMessage.
 StoryConfig.Friends = {
 	Host = {
 		Key = "Host" :: FriendKey,
@@ -21,8 +23,9 @@ StoryConfig.Friends = {
 		RobloxUsername = "HostPlaceholder",
 		Nickname = "",
 		InsideJoke = "",
-		GiftTitle = "",
-		GiftMessage = "",
+		GiftTitle = "Подарок для Хоста",
+		GiftMessage = "С Новым 2027 годом! Спасибо, что довёл смену №66 до полуночи!",
+		GiftImageId = "",
 	},
 	Friend1 = {
 		Key = "Friend1" :: FriendKey,
@@ -30,8 +33,9 @@ StoryConfig.Friends = {
 		RobloxUsername = "Friend1Placeholder",
 		Nickname = "",
 		InsideJoke = "",
-		GiftTitle = "",
-		GiftMessage = "",
+		GiftTitle = "Подарок для Игрока 2",
+		GiftMessage = "С Новым 2027 годом! Твоя персональная открытка скоро будет здесь.",
+		GiftImageId = "",
 	},
 	Friend2 = {
 		Key = "Friend2" :: FriendKey,
@@ -39,8 +43,9 @@ StoryConfig.Friends = {
 		RobloxUsername = "Friend2Placeholder",
 		Nickname = "",
 		InsideJoke = "",
-		GiftTitle = "",
-		GiftMessage = "",
+		GiftTitle = "Подарок для Игрока 3",
+		GiftMessage = "С Новым 2027 годом! Твоя персональная открытка скоро будет здесь.",
+		GiftImageId = "",
 	},
 	Friend3 = {
 		Key = "Friend3" :: FriendKey,
@@ -48,8 +53,9 @@ StoryConfig.Friends = {
 		RobloxUsername = "Friend3Placeholder",
 		Nickname = "",
 		InsideJoke = "",
-		GiftTitle = "",
-		GiftMessage = "",
+		GiftTitle = "Подарок для Игрока 4",
+		GiftMessage = "С Новым 2027 годом! Твоя персональная открытка скоро будет здесь.",
+		GiftImageId = "",
 	},
 }
 

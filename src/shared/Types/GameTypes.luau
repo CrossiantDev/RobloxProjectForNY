@@ -43,6 +43,7 @@ export type FriendProfile = {
 	InsideJoke: string,
 	GiftTitle: string,
 	GiftMessage: string,
+	GiftImageId: string?,
 }
 
 export type DialoguePortrait =

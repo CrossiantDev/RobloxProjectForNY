@@ -30,6 +30,7 @@ RemoteNames.Events = {
 	MonsterRadarUpdate = "MonsterRadarUpdate",
 	PultCommand = "PultCommand",
 	PultState = "PultState",
+	FinaleEvent = "FinaleEvent",
 }
 
 RemoteNames.Functions = {

@@ -10,6 +10,7 @@ local ArchiveMinigameService = require(script.Services.ArchiveMinigameService)
 local ArchiveMonsterService = require(script.Services.ArchiveMonsterService)
 local DialogueService = require(script.Services.DialogueService)
 local EconomyService = require(script.Services.EconomyService)
+local FinaleService = require(script.Services.FinaleService)
 local GameStateService = require(script.Services.GameStateService)
 local InventoryService = require(script.Services.InventoryService)
 local ItemService = require(script.Services.ItemService)
@@ -82,6 +83,7 @@ local services = {
 	ArchiveMinigameService,
 	RadioTowerMinigameService,
 	ItemService,
+	FinaleService,
 }
 
 for _, service in ipairs(services) do
