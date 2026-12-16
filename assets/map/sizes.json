@@ -1,0 +1,146 @@
+{
+  "Map_RadioTower_RailCart_A": {
+    "studs_XYZ_Blender": [
+      7.98,
+      14.516,
+      1.245
+    ],
+    "tris": 1552
+  },
+  "Map_RadioTower_RailCart_A_lod1": {
+    "studs_XYZ_Blender": [
+      7.88,
+      14.516,
+      1.245
+    ],
+    "tris": 480
+  },
+  "Map_RadioTower_RailCart_A_lod2": {
+    "studs_XYZ_Blender": [
+      7.8,
+      14.5,
+      1.245
+    ],
+    "tris": 120
+  },
+  "Map_RadioTower_PumpLever_A": {
+    "studs_XYZ_Blender": [
+      4.8,
+      1.48,
+      2.264
+    ],
+    "tris": 1128
+  },
+  "Map_RadioTower_PumpLever_A_lod1": {
+    "studs_XYZ_Blender": [
+      4.8,
+      1.48,
+      2.258
+    ],
+    "tris": 312
+  },
+  "Map_RadioTower_PumpLever_A_lod2": {
+    "studs_XYZ_Blender": [
+      4.8,
+      1.48,
+      2.25
+    ],
+    "tris": 144
+  },
+  "Map_RadioTower_BreakerBox_A": {
+    "studs_XYZ_Blender": [
+      2.6,
+      2.28,
+      4.4
+    ],
+    "tris": 720
+  },
+  "Map_RadioTower_BreakerBox_A_lod1": {
+    "studs_XYZ_Blender": [
+      2.55,
+      2.28,
+      4.4
+    ],
+    "tris": 304
+  },
+  "Map_RadioTower_BreakerBox_A_lod2": {
+    "studs_XYZ_Blender": [
+      2.55,
+      2.28,
+      4.4
+    ],
+    "tris": 104
+  },
+  "Map_RadioTower_Switch_A": {
+    "studs_XYZ_Blender": [
+      3.65,
+      2.48,
+      4.6
+    ],
+    "tris": 956
+  },
+  "Map_RadioTower_Switch_A_lod1": {
+    "studs_XYZ_Blender": [
+      3.62,
+      2.48,
+      4.6
+    ],
+    "tris": 348
+  },
+  "Map_RadioTower_Switch_A_lod2": {
+    "studs_XYZ_Blender": [
+      3.62,
+      2.48,
+      4.6
+    ],
+    "tris": 160
+  },
+  "Map_RadioTower_RadioConsole_A": {
+    "studs_XYZ_Blender": [
+      4.6,
+      2.99,
+      4.23
+    ],
+    "tris": 1700
+  },
+  "Map_RadioTower_RadioConsole_A_lod1": {
+    "studs_XYZ_Blender": [
+      4.6,
+      2.99,
+      3.9
+    ],
+    "tris": 736
+  },
+  "Map_RadioTower_RadioConsole_A_lod2": {
+    "studs_XYZ_Blender": [
+      4.6,
+      2.99,
+      3.9
+    ],
+    "tris": 252
+  },
+  "Map_RadioTower_AntennaDish_A": {
+    "studs_XYZ_Blender": [
+      7.554,
+      6.004,
+      8.999
+    ],
+    "tris": 1800
+  },
+  "Map_RadioTower_AntennaDish_A_lod1": {
+    "studs_XYZ_Blender": [
+      7.548,
+      6.001,
+      9.012
+    ],
+    "tris": 704
+  },
+  "Map_RadioTower_AntennaDish_A_lod2": {
+    "studs_XYZ_Blender": [
+      7.36,
+      6.004,
+      8.953
+    ],
+    "tris": 240
+  }
+}
