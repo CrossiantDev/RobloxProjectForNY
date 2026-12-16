@@ -10,7 +10,7 @@ local Layout = require(ReplicatedStorage.Shared.Config.RadioTowerLayout)
 
 local Greybox = {}
 
-local SCENE_VERSION = 5
+local SCENE_VERSION = 6
 
 local COLORS = {
 	Snow = Color3.fromRGB(208, 222, 238),
@@ -293,47 +293,53 @@ local function makeBox(
 	return makePart(parent, name, size, W(CFrame.new(center)), color, material, props)
 end
 
--- Заснеженная таёжная ель (ствол + 3 яруса хвои с белыми шапками снега)
+-- Заснеженная таёжная ель (ствол + 4 сдвоенных яруса хвои под 45° со снежными шапками)
 local function makePineTree(parent: Instance, name: string, localPos: Vector3, scale: number)
 	local trunkH = 5.5 * scale
 	makePart(
 		parent,
 		name .. "_Trunk",
-		Vector3.new(1.3 * scale, trunkH, 1.3 * scale),
-		W(CFrame.new(localPos + Vector3.new(0, trunkH * 0.5, 0))),
+		Vector3.new(trunkH, 1.25 * scale, 1.25 * scale),
+		W(
+			CFrame.new(localPos + Vector3.new(0, trunkH * 0.5, 0))
+				* CFrame.Angles(0, 0, math.rad(90))
+		),
 		COLORS.WoodDark,
 		Enum.Material.Wood,
-		{ CanCollide = false }
+		{ Shape = Enum.PartType.Cylinder, CanCollide = false }
 	)
 	local tiers = {
-		{ Y = 5.2, W = 7.4, H = 3.6, Col = COLORS.PineDark },
-		{ Y = 8.4, W = 5.6, H = 3.2, Col = COLORS.Pine },
-		{ Y = 11.2, W = 3.4, H = 2.8, Col = COLORS.Pine },
+		{ Y = 4.6, W = 7.4, H = 2.8, Col = COLORS.PineDark },
+		{ Y = 7.2, W = 5.8, H = 2.6, Col = COLORS.Pine },
+		{ Y = 9.6, W = 4.1, H = 2.3, Col = COLORS.Pine },
+		{ Y = 11.6, W = 2.2, H = 2.0, Col = COLORS.PineDark },
 	}
 	for i, t in ipairs(tiers) do
-		local rotY = math.rad((i * 27) % 90)
-		makePart(
-			parent,
-			name .. "_Leaf_" .. i,
-			Vector3.new(t.W * scale, t.H * scale, t.W * scale),
-			W(CFrame.new(localPos + Vector3.new(0, t.Y * scale, 0)) * CFrame.Angles(0, rotY, 0)),
-			t.Col,
-			Enum.Material.Grass,
-			{ CanCollide = false }
-		)
-		-- Снежная шапка сверху каждого яруса
-		makePart(
-			parent,
-			name .. "_Snow_" .. i,
-			Vector3.new(t.W * 0.94 * scale, 0.55 * scale, t.W * 0.94 * scale),
-			W(
-				CFrame.new(localPos + Vector3.new(0, (t.Y + t.H * 0.5 + 0.12) * scale, 0))
-					* CFrame.Angles(0, rotY, 0)
-			),
-			COLORS.SnowBright,
-			Enum.Material.Snow,
-			{ CanCollide = false }
-		)
+		for sub = 0, 1 do
+			local rotY = math.rad((i * 19 + sub * 45) % 90)
+			local suffix = i .. "_" .. sub
+			makePart(
+				parent,
+				name .. "_Leaf_" .. suffix,
+				Vector3.new(t.W * scale, t.H * scale, t.W * scale),
+				W(CFrame.new(localPos + Vector3.new(0, t.Y * scale, 0)) * CFrame.Angles(0, rotY, 0)),
+				t.Col,
+				Enum.Material.Grass,
+				{ CanCollide = false }
+			)
+			makePart(
+				parent,
+				name .. "_Snow_" .. suffix,
+				Vector3.new(t.W * 0.92 * scale, 0.45 * scale, t.W * 0.92 * scale),
+				W(
+					CFrame.new(localPos + Vector3.new(0, (t.Y + t.H * 0.5 + 0.08) * scale, 0))
+						* CFrame.Angles(0, rotY, 0)
+				),
+				COLORS.SnowBright,
+				Enum.Material.Snow,
+				{ CanCollide = false }
+			)
+		end
 	end
 end
 
@@ -381,7 +387,7 @@ local function makeStreetLamp(
 		Enum.Material.Neon,
 		{ Shape = Enum.PartType.Ball, CanCollide = false }
 	)
-	makeLight(bulb, COLORS.LampWarm, lightRange or 38, 1.65)
+	makeLight(bulb, COLORS.LampWarm, lightRange or 32, 1.0)
 	return bulb
 end
 
@@ -795,11 +801,11 @@ local function buildTerrainAndNature(greybox: Instance)
 		{ Vector3.new(42, 6.2, 840), 1.35 },
 		{ Vector3.new(-44, 12.6, 875), 1.25 },
 		{ Vector3.new(44, 13.5, 880), 1.3 },
-		-- Край плато (не мешают антеннам и обзору)
-		{ Vector3.new(-52, 18, 938), 1.2 },
-		{ Vector3.new(52, 18, 938), 1.25 },
-		{ Vector3.new(-48, 18, 1002), 1.3 },
-		{ Vector3.new(48, 18, 1002), 1.3 },
+		-- Край плато (строго внутри радиуса 52, чтобы ели не висели в воздухе)
+		{ Vector3.new(-42, 18, 932), 1.15 },
+		{ Vector3.new(42, 18, 932), 1.2 },
+		{ Vector3.new(-36, 18, 996), 1.25 },
+		{ Vector3.new(36, 18, 996), 1.25 },
 	}
 	for idx, entry in ipairs(treeCoords) do
 		makePineTree(nature, "Pine_" .. idx, entry[1] :: Vector3, entry[2] :: number)
@@ -823,7 +829,7 @@ local function buildTerrainAndNature(greybox: Instance)
 	}
 	local prevAtt: Attachment? = nil
 	for idx, ls in ipairs(lampSpecs) do
-		local bulb = makeStreetLamp(polesFolder, "Lamp_" .. idx, ls.P, ls.Dir, 42)
+		local bulb = makeStreetLamp(polesFolder, "Lamp_" .. idx, ls.P, ls.Dir, 32)
 		local att = Instance.new("Attachment")
 		att.Position = Vector3.new(0, 1.4, 0)
 		att.Parent = bulb
@@ -913,17 +919,17 @@ local function buildDepot(stage: Instance, greybox: Instance)
 		makeLight(lamp, COLORS.LampWarm, 21, 0.64)
 	end
 
-	-- Декор внутри депо: деревянные ящики, красные бочки и окно диспетчера
+	-- Декор внутри депо: деревянные ящики, красные бочки и тёплое окно диспетчера без пересвета
 	local win = makePart(
 		depot,
 		"DispatchWindow",
 		Vector3.new(0.4, 3.6, 7.5),
 		W(CFrame.new(11.8, 6.2, 12)),
-		COLORS.Window,
-		Enum.Material.Neon,
+		Color3.fromRGB(228, 178, 102),
+		Enum.Material.Glass,
 		{ CanCollide = false }
 	)
-	makeLight(win, COLORS.Window, 12, 0.45)
+	makeLight(win, COLORS.Window, 12, 0.42)
 
 	for i, crate in ipairs({
 		{ P = Vector3.new(-10.2, 1.5, 16), S = Vector3.new(3, 3, 3) },
@@ -956,26 +962,26 @@ local function buildDepot(stage: Instance, greybox: Instance)
 		)
 	end
 
-	-- Три больших плаката инструктажа на стенах Депо
+	-- Три больших плаката инструктажа на стенах Депо (лицом внутрь зала)
 	local posterSpecs = {
 		{
 			Name = "PosterBoard_1",
 			Pos = Vector3.new(-11.75, 7.6, 2),
-			Yaw = 90,
+			Yaw = -90,
 			Face = Enum.NormalId.Front,
 			Poster = Layout.BriefingPosters[1],
 		},
 		{
 			Name = "PosterBoard_2",
 			Pos = Vector3.new(-11.75, 7.6, 20),
-			Yaw = 90,
+			Yaw = -90,
 			Face = Enum.NormalId.Front,
 			Poster = Layout.BriefingPosters[2],
 		},
 		{
 			Name = "PosterBoard_3",
 			Pos = Vector3.new(11.75, 7.6, 28),
-			Yaw = -90,
+			Yaw = 90,
 			Face = Enum.NormalId.Front,
 			Poster = Layout.BriefingPosters[3],
 		},
@@ -1585,14 +1591,14 @@ local function buildFuseBooths(stage: Instance)
 		)
 		makeLight(beacon, COLORS.Coil, 13, 0.6)
 
-		-- Стеклянное окошко сбоку
+		-- Стеклянное окошко сбоку (мягкий тёплый тон без ослепляющего неона)
 		makePart(
 			model,
 			"Window",
 			Vector3.new(0.25, 2.2, 2.8),
 			W(CFrame.new(booth.Pos + Vector3.new(-3.25, 4.6, 0))),
-			COLORS.Window,
-			Enum.Material.Neon,
+			Color3.fromRGB(224, 176, 102),
+			Enum.Material.Glass,
 			{ CanCollide = false }
 		)
 		local dispenser = makePart(
@@ -1778,7 +1784,7 @@ local function buildTower(stage: Instance, greybox: Instance)
 		Vector3.new(38, 18, 998),
 	}) do
 		local dirX = if flPos.X < 0 then 1 else -1
-		makeStreetLamp(lattice, "PlateauFlood_" .. i, flPos, dirX, 55)
+		makeStreetLamp(lattice, "PlateauFlood_" .. i, flPos, dirX, 42)
 	end
 
 	-- Ядро вышки + вертикальный луч сигнала в небо (разгорается в финале)

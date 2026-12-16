@@ -72,10 +72,12 @@ local _cartModel: Model? = nil
 local _cartDeck: BasePart? = nil
 local _cartPartOffsets: { { Part: BasePart, Offset: CFrame } } = {}
 local _cartWheelEntries: { { Part: BasePart, Offset: CFrame } } = {}
-local _pumpHandleEntries: { { Part: BasePart, Offset: CFrame, PhaseSign: number } } = {}
+local _pumpHandleEntries: { { Part: BasePart, PivotOffset: CFrame, LocalFromPivot: CFrame, PhaseSign: number } } =
+	{}
 local _fuseBulbParts: { BasePart } = {}
 local _wheelSpinAngle = 0
 local _pumpSwingPhase = 0
+local _pumpBeatImpulse = 0
 local _empEmitter: BasePart? = nil
 local _headLampSpot: SpotLight? = nil
 local _wireParts: { [string]: BasePart } = {}
@@ -243,8 +245,11 @@ local function setCartAtDistance(dist: number, dtForAnim: number?)
 	if dtForAnim ~= nil and dtForAnim > 0 then
 		_wheelSpinAngle = (_wheelSpinAngle + movedDist / 0.825) % (math.pi * 20)
 		local anyPumping = _pumpOccupants.Front ~= nil or _pumpOccupants.Back ~= nil
-		if anyPumping and _cartSpeed > 0.3 then
-			_pumpSwingPhase = (_pumpSwingPhase + dtForAnim * 7.5) % (math.pi * 20)
+		if anyPumping and (_cartSpeed > 0.25 or _pumpBeatImpulse > 0.05) then
+			_pumpSwingPhase = (_pumpSwingPhase + dtForAnim * 7.8) % (math.pi * 20)
+		end
+		if _pumpBeatImpulse > 0 then
+			_pumpBeatImpulse = math.max(0, _pumpBeatImpulse - dtForAnim * 2.2)
 		end
 	end
 
@@ -258,10 +263,14 @@ local function setCartAtDistance(dist: number, dtForAnim: number?)
 			entry.Part.CFrame = newCF * entry.Offset * CFrame.Angles(_wheelSpinAngle, 0, 0)
 		end
 	end
+	local pumpAmp = math.clamp((_cartSpeed / 8.0) + _pumpBeatImpulse, 0, 1)
 	for _, entry in ipairs(_pumpHandleEntries) do
 		if entry.Part.Parent ~= nil then
-			local rock = math.sin(_pumpSwingPhase) * 0.42 * entry.PhaseSign
-			entry.Part.CFrame = newCF * entry.Offset * CFrame.new(0, rock, 0)
+			local tilt = math.sin(_pumpSwingPhase) * math.rad(13) * pumpAmp * entry.PhaseSign
+			entry.Part.CFrame = newCF
+				* entry.PivotOffset
+				* CFrame.Angles(tilt, 0, 0)
+				* entry.LocalFromPivot
 		end
 	end
 
@@ -893,6 +902,8 @@ local function handlePumpBeat(player: Player)
 	else
 		_missStreak[player] = 0
 		_idleCartSec = 0
+		_pumpBeatImpulse = 1.0
+		_pumpSwingPhase = (_pumpSwingPhase + math.pi * 0.85) % (math.pi * 20)
 		local slot = if _pumpOccupants.Front == player then "Front" else "Back"
 		if slot == "Front" then
 			_lastGoodBeatBySlot.Front = nearestBeat
@@ -1127,16 +1138,37 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	table.clear(_wireParts)
 	_wheelSpinAngle = 0
 	_pumpSwingPhase = 0
+	_pumpBeatImpulse = 0
 	local baseCF = (_cartDeck :: BasePart).CFrame
+	local frontPivot = CFrame.new(0, 0.55, -4.6)
+	local backPivot = CFrame.new(0, 0.55, 4.6)
+	local frontMesh = cart:FindFirstChild("PumpHandle_Front_Mesh")
+	local backMesh = cart:FindFirstChild("PumpHandle_Back_Mesh")
 	for _, desc in ipairs(cart:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			local relCF = baseCF:ToObjectSpace(desc.CFrame)
 			if desc.Name == "Wheel" then
 				table.insert(_cartWheelEntries, { Part = desc, Offset = relCF })
-			elseif desc.Name == "PumpHandle_Front" then
-				table.insert(_pumpHandleEntries, { Part = desc, Offset = relCF, PhaseSign = 1 })
-			elseif desc.Name == "PumpHandle_Back" then
-				table.insert(_pumpHandleEntries, { Part = desc, Offset = relCF, PhaseSign = -1 })
+			elseif
+				desc.Name == "PumpHandle_Front"
+				or (frontMesh ~= nil and desc:IsDescendantOf(frontMesh))
+			then
+				table.insert(_pumpHandleEntries, {
+					Part = desc,
+					PivotOffset = frontPivot,
+					LocalFromPivot = frontPivot:ToObjectSpace(relCF),
+					PhaseSign = 1,
+				})
+			elseif
+				desc.Name == "PumpHandle_Back"
+				or (backMesh ~= nil and desc:IsDescendantOf(backMesh))
+			then
+				table.insert(_pumpHandleEntries, {
+					Part = desc,
+					PivotOffset = backPivot,
+					LocalFromPivot = backPivot:ToObjectSpace(relCF),
+					PhaseSign = -1,
+				})
 			else
 				table.insert(_cartPartOffsets, { Part = desc, Offset = relCF })
 			end
@@ -1837,6 +1869,8 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			end
 
 			setCartAtDistance(nextDist, clampedDt)
+		elseif _pumpBeatImpulse > 0 then
+			setCartAtDistance(_routeDist, clampedDt)
 		end
 	end)
 
