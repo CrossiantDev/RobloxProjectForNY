@@ -10,7 +10,7 @@ local Layout = require(ReplicatedStorage.Shared.Config.RadioTowerLayout)
 
 local Greybox = {}
 
-local SCENE_VERSION = 6
+local SCENE_VERSION = 7
 
 local COLORS = {
 	Snow = Color3.fromRGB(208, 222, 238),
@@ -2445,7 +2445,15 @@ function Greybox.Build(opts: { Rebuild: boolean?, OriginCFrame: CFrame? }?): Mod
 	end
 
 	if cfg.Rebuild == true then
-		for _, childName in ipairs({ "Greybox", "FuseBooths", "Events", "Tower", "RailCart" }) do
+		for _, childName in ipairs({
+			"Greybox",
+			"FuseBooths",
+			"Events",
+			"Tower",
+			"RailCart",
+			"SpawnPoints",
+			"Zones",
+		}) do
 			local old = stage:FindFirstChild(childName)
 			if old ~= nil then
 				old:Destroy()

@@ -645,10 +645,6 @@ local function spawnDirectorWave(count: number, forcedZone: string?)
 		end
 		local chosen = candidates[i]
 		local spawnPos = chosen.Pos
-		-- Для UnderBridge спавним на уровне моста, имитируя подъём из оврага
-		if chosen.Kind == "UnderBridge" then
-			spawnPos = Vector3.new(spawnPos.X, _originCF.Position.Y + 1.0, spawnPos.Z)
-		end
 		RadioTowerHordeService.SpawnWaveMember(spawnPos, pickArchetypeForZone(zoneId))
 	end
 end
