@@ -281,10 +281,10 @@ local function wireGiftBoxes()
 			end
 			local bb = Instance.new("BillboardGui")
 			bb.Name = "GiftNameBillboard"
-			bb.Size = UDim2.fromOffset(140, 32)
-			bb.StudsOffset = Vector3.new(0, 2.0, 0)
-			bb.MaxDistance = 32
-			bb.AlwaysOnTop = false
+			bb.Size = UDim2.fromScale(3.1, 0.85)
+			bb.StudsOffset = Vector3.new(0, 1.65, 0)
+			bb.MaxDistance = 30
+			bb.AlwaysOnTop = true
 			bb.Parent = box
 
 			local lbl = Instance.new("TextLabel")
