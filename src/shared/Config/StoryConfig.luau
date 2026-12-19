@@ -1,5 +1,6 @@
 --!strict
 
+local ShopCatalog = require(script.Parent.ShopCatalog)
 local GameTypes = require(script.Parent.Parent.Types.GameTypes)
 
 export type FriendProfile = GameTypes.FriendProfile
@@ -79,6 +80,43 @@ StoryConfig.Acts = {
 		EstimatedMinutes = "7–8 мин",
 	},
 }
+
+-- Only replicated state is used here. The desk and the HUD must give the same next step.
+StoryConfig.ObjectiveAttributes = {
+	"ShiftStarted",
+	"CompletedStage_1",
+	"CompletedStage_2",
+	"ArchiveCompleted",
+	"RadioTowerUnlocked",
+	"CompletedStage_3",
+	"Access_GarageCode",
+}
+
+function StoryConfig.GetObjective(actId: GameTypes.ActId): string
+	if workspace:GetAttribute("Access_GarageCode") then
+		return "Ворота открыты. Соберитесь у гаража."
+	end
+	if not workspace:GetAttribute("ShiftStarted") then
+		return "Смену запускает ведущий через пульт."
+	end
+	if workspace:GetAttribute("CompletedStage_" .. tostring(actId)) then
+		local itemId = ({ "BoilerPass", "ArchiveKey", "GarageCode" })[actId]
+		local item = ShopCatalog.GetItem(itemId)
+		if item then
+			return string.format("Магазин • %s за %d тал.", item.Title, item.Price)
+		end
+	end
+	if actId == 1 then
+		return "01 • Вызовите грузовой лифт на сортировке."
+	elseif actId == 2 then
+		return "02 • Запустите котёл и защитите дом."
+	elseif workspace:GetAttribute("RadioTowerUnlocked") then
+		return "Депо • Доставьте дрезину к радиовышке."
+	elseif workspace:GetAttribute("ArchiveCompleted") then
+		return "Депо • Введите найденный код на пульте."
+	end
+	return "03 • Найдите четыре цифры в Архиве."
+end
 
 StoryConfig.Finale = {
 	Title = "Финал: 00:00",

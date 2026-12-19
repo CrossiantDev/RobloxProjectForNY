@@ -16,6 +16,7 @@ RemoteNames.Events = {
 	MinigameStateChanged = "MinigameStateChanged",
 	MinigameAction = "MinigameAction",
 	CabinStateChanged = "CabinStateChanged",
+	FuseBox = "FuseBox",
 	ArchiveStateChanged = "ArchiveStateChanged",
 	ArchiveAction = "ArchiveAction",
 	RadioTowerStateChanged = "RadioTowerStateChanged",

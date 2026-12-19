@@ -51,8 +51,11 @@ local function updateObjectiveBoard(actId: GameTypes.ActId, isFinale: boolean)
 	else
 		local actMeta = StoryConfig.Acts[actId]
 		if actMeta ~= nil then
-			label.Text =
-				string.format("ЦЕЛЬ СМЕНЫ\n%s\n%s", actMeta.Title, actMeta.Objective)
+			label.Text = string.format(
+				"ЦЕЛЬ СМЕНЫ\n%s\n%s",
+				actMeta.Title,
+				StoryConfig.GetObjective(actId)
+			)
 		end
 	end
 end
@@ -330,6 +333,14 @@ end
 function InventoryService.Start()
 	_trove:Add(InventoryService.ItemGranted)
 	_trove:Connect(GameStateService.PhaseChanged, syncStation)
+	for _, attr in StoryConfig.ObjectiveAttributes do
+		_trove:Connect(Workspace:GetAttributeChangedSignal(attr), function()
+			updateObjectiveBoard(
+				GameStateService.GetCurrentAct(),
+				Workspace:GetAttribute("Access_GarageCode") == true
+			)
+		end)
+	end
 	syncStation()
 
 	local function onPlayerAdded(player: Player)

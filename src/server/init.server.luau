@@ -10,6 +10,7 @@ local ArchiveMinigameService = require(script.Services.ArchiveMinigameService)
 local ArchiveMonsterService = require(script.Services.ArchiveMonsterService)
 local DialogueService = require(script.Services.DialogueService)
 local EconomyService = require(script.Services.EconomyService)
+local FuseBoxService = require(script.Services.FuseBoxService)
 local FinaleService = require(script.Services.FinaleService)
 local GameStateService = require(script.Services.GameStateService)
 local InventoryService = require(script.Services.InventoryService)
@@ -83,6 +84,7 @@ local services = {
 	ArchiveMinigameService,
 	RadioTowerMinigameService,
 	ItemService,
+	FuseBoxService,
 	FinaleService,
 }
 

@@ -544,9 +544,13 @@ function ItemService.Start()
 				_wasDowned[player] = downedNow
 
 				local cabinCold = player:GetAttribute("CabinColdActive") == true
-				local inBoiler = cabinCold
-					or (not inCabin and ZoneService.GetPlayerZone(player) == "Zone_Wing2_Boiler")
-				if inBoiler and now >= (_thermosUntil[player] or 0) then
+				-- The powered auxiliary circuit heats the boiler wing only. The cabin still
+				-- depends on its own stove and the players' positions.
+				local coldRoom = not inCabin
+					and ZoneService.GetPlayerZone(player) == "Zone_Wing2_Boiler"
+					and not Workspace:GetAttribute("CircuitOnline")
+					and not player:GetAttribute("AtSwitchboard")
+				if (cabinCold or coldRoom) and now >= (_thermosUntil[player] or 0) then
 					local rawRateMult = player:GetAttribute("CabinColdRateMultiplier")
 					local rateMult = if typeof(rawRateMult) == "number" and rawRateMult > 0
 						then rawRateMult

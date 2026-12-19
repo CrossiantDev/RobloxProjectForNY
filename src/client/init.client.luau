@@ -6,6 +6,7 @@ local BootController = require(script.Controllers.BootController)
 local CabinMinigameController = require(script.Controllers.CabinMinigameController)
 local CombatFeedbackController = require(script.Controllers.CombatFeedbackController)
 local DialogueController = require(script.Controllers.DialogueController)
+local FuseBoxController = require(script.Controllers.FuseBoxController)
 local FinaleController = require(script.Controllers.FinaleController)
 local HudController = require(script.Controllers.HudController)
 local InputController = require(script.Controllers.InputController)
@@ -33,6 +34,7 @@ local controllers = {
 	CabinMinigameController,
 	ArchiveMinigameController,
 	RadioTowerMinigameController,
+	FuseBoxController,
 	FinaleController,
 }
 

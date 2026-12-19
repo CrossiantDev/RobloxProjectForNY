@@ -810,6 +810,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	_remainingSeconds = CABIN_CFG.DurationSeconds
 	_elapsedSeconds = 0
 	_furnaceHeat = CABIN_CFG.StartingHeat
+	if Workspace:GetAttribute("CircuitOnline") then
+		_furnaceHeat = math.min(100, _furnaceHeat + MinigameConfig.FuseBox.HeatBonus)
+	end
 	_furnaceOutWarned = false
 	_furnaceLowWarned = false
 	_indoorWoodLeft = CABIN_CFG.BaseIndoorWood + #playersList

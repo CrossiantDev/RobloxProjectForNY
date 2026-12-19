@@ -40,7 +40,11 @@ local function setTokens(amount: number)
 	end
 end
 
+local _actId: GameTypes.ActId = 1
+local _phase = "Lobby"
+
 local function setMatchState(actId: GameTypes.ActId, phase: string)
+	_actId, _phase = actId, phase
 	if _actLabel == nil or _objectiveLabel == nil then
 		return
 	end
@@ -54,7 +58,7 @@ local function setMatchState(actId: GameTypes.ActId, phase: string)
 	local actMeta = StoryConfig.Acts[actId]
 	if actMeta ~= nil then
 		_actLabel.Text = actMeta.Title
-		_objectiveLabel.Text = actMeta.Objective
+		_objectiveLabel.Text = StoryConfig.GetObjective(actId)
 	end
 end
 
@@ -91,7 +95,7 @@ local function updateZoneBadge(zoneName: unknown, inHub: unknown)
 	end
 end
 
-local function setupTopbar()
+local function setupTopbar(playerGui: PlayerGui)
 	local objectiveIcon = TopbarPlus.new()
 	objectiveIcon:setName("ObjectiveToggle")
 	objectiveIcon:setLabel("Цель")
@@ -104,26 +108,62 @@ local function setupTopbar()
 		objectiveIcon:modifyTheme({ "IconImage", "ImageRectOffset", starAsset.ImageRectOffset })
 	end
 
-	-- The round has its own instructions. Keep the player's choice for the trip back.
-	local wantsObjective = true
-	local function refreshObjective()
-		local inRound = Workspace:GetAttribute("ActiveRound") ~= nil
-		if _objectiveCard ~= nil then
-			_objectiveCard.Visible = wantsObjective and not inRound
+	-- Give the scenery back after a short briefing. Tapping "Цель" pins the card.
+	local preview = _trove:Extend()
+	local pin = false
+	local function render(active: boolean)
+		if _objectiveCard then
+			_objectiveCard.Visible = active and not Workspace:GetAttribute("ActiveRound")
 		end
-		objectiveIcon:setEnabled(not inRound)
 	end
-	objectiveIcon:select()
-	objectiveIcon:bindEvent("selected", function()
-		wantsObjective = true
-		refreshObjective()
+	local function showBriefly()
+		local inRound = Workspace:GetAttribute("ActiveRound") ~= nil
+		objectiveIcon:setEnabled(not inRound)
+		preview:Clean()
+		if inRound or playerGui:FindFirstChild("IntroCreditsUI") then
+			render(false)
+			return
+		end
+		objectiveIcon:select("StationBriefing")
+		render(true)
+		if not pin then
+			preview:Add(task.delay(7, function()
+				objectiveIcon:deselect()
+				render(false)
+			end))
+		end
+	end
+	objectiveIcon:bindEvent("selected", function(_, source)
+		if source ~= "StationBriefing" then
+			pin = true
+			preview:Clean()
+		end
+		render(true)
 	end)
 	objectiveIcon:bindEvent("deselected", function()
-		wantsObjective = false
-		refreshObjective()
+		pin = false
+		render(false)
 	end)
-	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), refreshObjective)
-	refreshObjective()
+	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), showBriefly)
+	_trove:Connect(playerGui.ChildRemoved, function(child)
+		if child.Name == "IntroCreditsUI" then
+			showBriefly()
+		end
+	end)
+	_trove:Connect(playerGui.ChildAdded, function(child)
+		if child.Name == "IntroCreditsUI" then
+			render(false)
+		end
+	end)
+	if _objectiveLabel then
+		_trove:Connect(_objectiveLabel:GetPropertyChangedSignal("Text"), showBriefly)
+	end
+	for _, attr in StoryConfig.ObjectiveAttributes do
+		_trove:Connect(Workspace:GetAttributeChangedSignal(attr), function()
+			setMatchState(_actId, _phase)
+		end)
+	end
+	showBriefly()
 	_trove:Add(objectiveIcon, "destroy")
 end
 
@@ -149,6 +189,16 @@ function HudController.Start()
 	local objCard = SafeWait.WaitForChildWarn(hudGui, "ObjectiveCard")
 	if objCard ~= nil and objCard:IsA("Frame") then
 		_objectiveCard = objCard
+		objCard.Size = UDim2.fromScale(0.46, 0.173)
+		local bounds = Instance.new("UISizeConstraint")
+		bounds.MaxSize = Vector2.new(510, 82)
+		bounds.Parent = objCard
+		_trove:Add(bounds)
+		local pad = objCard:FindFirstChildOfClass("UIPadding")
+		if pad then
+			pad.PaddingTop = UDim.new(0.095, 0)
+			pad.PaddingBottom = UDim.new(0.04, 0)
+		end
 		local actLbl = objCard:FindFirstChild("ActLabel")
 		local objLbl = objCard:FindFirstChild("ObjectiveLabel")
 		if actLbl ~= nil and actLbl:IsA("TextLabel") then
@@ -186,7 +236,7 @@ function HudController.Start()
 		end
 	end
 
-	setupTopbar()
+	setupTopbar(playerGui :: PlayerGui)
 
 	local currencyEvent = RemoteNames.GetEvent(RemoteNames.Events.CurrencyChanged)
 	if currencyEvent ~= nil then

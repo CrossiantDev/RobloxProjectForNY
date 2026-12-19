@@ -22,9 +22,9 @@ MinigameConfig.Definitions = {
 	FuseBox = {
 		Id = "FuseBox" :: MinigameId,
 		Title = "Калибровка щитка",
-		Description = "Повтори короткий световой код на рубильниках, пока команда держит коридор.",
+		Description = "Повторите две серии вспышек. Резервный нагрев поможет в доме.",
 		WingName = "Wing2_Boiler",
-		UnlockedAtAct = 1 :: GameTypes.ActId,
+		UnlockedAtAct = 2 :: GameTypes.ActId,
 		DurationSeconds = 60,
 		BaseReward = 40,
 		FailureNoisePenalty = 35,
@@ -53,6 +53,13 @@ MinigameConfig.Definitions = {
 		MinPlayersRequired = 1,
 	},
 } :: { [MinigameId]: MinigameDefinition }
+
+MinigameConfig.FuseBox = {
+	Lengths = { 3, 5 },
+	FlashSeconds = 0.62,
+	GapSeconds = 0.28,
+	HeatBonus = 20,
+}
 
 MinigameConfig.Warehouse = {
 	TargetDeliveries = 3,
