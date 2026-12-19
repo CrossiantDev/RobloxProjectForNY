@@ -75,7 +75,7 @@ local ShopCatalog: { ShopItem } = {
 	{
 		Id = "ArchiveKey",
 		Title = "Ключ от Радиорубки",
-		Description = "Открывает архив, радиовышку и запускает Акт 3. Доступно после Дома.",
+		Description = "Открывает Архив для всей смены. Внутри ищите код радиовышки.",
 		Category = "Progress",
 		Price = 105,
 		RequiredAct = 2,
@@ -87,7 +87,7 @@ local ShopCatalog: { ShopItem } = {
 	{
 		Id = "GarageCode",
 		Title = "Код ворот гаража",
-		Description = "Снимает блокировку ворот. Доступно после Архива. Финал...",
+		Description = "Открывает ворота всем игрокам после запуска радиовышки.",
 		Category = "Progress",
 		Price = 140,
 		RequiredAct = 3,

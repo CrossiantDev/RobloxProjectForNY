@@ -63,6 +63,7 @@ local function unlockDoorsForItem(itemId: string)
 		return
 	end
 
+	Workspace:SetAttribute("Access_" .. itemId, true)
 	local unlockedDoorIds: { [string]: boolean } = {}
 
 	for _, child in ipairs(interactables:GetChildren()) do
@@ -73,6 +74,10 @@ local function unlockDoorsForItem(itemId: string)
 				child:SetAttribute("IsLocked", false)
 				child.CanCollide = false
 				child.Transparency = 1
+				local sign = child:FindFirstChild("StationPrint")
+				if sign and sign:IsA("SurfaceGui") then
+					sign.Enabled = false
+				end
 				local doorId = child:GetAttribute("DoorId")
 				if typeof(doorId) == "string" then
 					unlockedDoorIds[doorId] = true
@@ -97,6 +102,7 @@ function InventoryService.SetGarageOpen(open: boolean)
 	if not door or not door:IsA("BasePart") then
 		return
 	end
+	Workspace:SetAttribute("Access_GarageCode", open)
 	door:SetAttribute("IsLocked", not open)
 	door.CanCollide = not open
 	door.Transparency = if open then 1 else 0
@@ -113,16 +119,52 @@ function InventoryService.SetGarageOpen(open: boolean)
 	updateObjectiveBoard(GameStateService.GetCurrentAct(), open)
 end
 
+-- Host skips and ordinary purchases must lead to the same physical station.
+local function syncStation()
+	local act = GameStateService.GetCurrentAct()
+	if act >= 2 then
+		unlockDoorsForItem("BoilerPass")
+	end
+	if act >= 3 then
+		unlockDoorsForItem("ArchiveKey")
+	end
+	updateObjectiveBoard(act, Workspace:GetAttribute("Access_GarageCode") == true)
+	local map = Workspace:FindFirstChild("Map")
+	local hub = map and map:FindFirstChild("Hub_Lobby")
+	local clock = hub and hub:FindFirstChild("WallClockFace", true)
+	local midnight = GameStateService.GetCurrentPhase() == "Finale"
+	local minutes = if midnight then 0 elseif act == 3 then 1435 elseif act == 2 then 1395 else 1360
+	if clock and clock:IsA("BasePart") then
+		local center = CFrame.new(clock.Position) * CFrame.Angles(0, math.pi, 0)
+		for name, degrees in pairs({ HourHand = minutes / 2, MinuteHand = minutes * 6 }) do
+			local hand = hub and hub:FindFirstChild(name, true)
+			if hand and hand:IsA("BasePart") then
+				hand.CFrame = center
+					* CFrame.Angles(0, 0, math.rad(degrees))
+					* CFrame.new(0, hand.Size.Y * 0.36, if name == "HourHand" then -0.31 else -0.37)
+			end
+		end
+	end
+	local kiosk = map and map:FindFirstChild("Shop_Kiosk")
+	local screen = kiosk and kiosk:FindFirstChild("CRTScreen", true)
+	local label = screen and screen:FindFirstChildWhichIsA("TextLabel", true)
+	if label then
+		label.Text = string.format(
+			"ДЕЖУРНЫЙ\nСМЕНА №66\n%02d:%02d\nКАССА: ОК",
+			math.floor(minutes / 60),
+			minutes % 60
+		)
+	end
+end
+
 local function advanceStoryForProgressItem(itemId: string)
 	if GameStateService.GetCurrentPhase() == "Finale" then
 		return
 	end
 	if itemId == "BoilerPass" and GameStateService.GetCurrentAct() < 2 then
 		GameStateService.SetPhase("Act2")
-		updateObjectiveBoard(2, false)
 	elseif itemId == "ArchiveKey" and GameStateService.GetCurrentAct() < 3 then
 		GameStateService.SetPhase("Act3")
-		updateObjectiveBoard(3, false)
 	end
 end
 
@@ -213,6 +255,9 @@ function InventoryService.CanAddItem(player: Player, item: ShopCatalog.ShopItem)
 	if item.Category == "Progress" and GameStateService.GetCurrentPhase() == "Finale" then
 		return false, "Во время финала доступ уже открыт"
 	end
+	if item.Category == "Progress" and Workspace:GetAttribute("Access_" .. item.Id) == true then
+		return false, "Уже открыто для всей смены"
+	end
 	local currentCount = InventoryService.GetCount(player, item.Id)
 	if item.MaxOwned ~= nil and currentCount >= item.MaxOwned then
 		return false, "Достигнут лимит предмета"
@@ -284,6 +329,8 @@ end
 
 function InventoryService.Start()
 	_trove:Add(InventoryService.ItemGranted)
+	_trove:Connect(GameStateService.PhaseChanged, syncStation)
+	syncStation()
 
 	local function onPlayerAdded(player: Player)
 		if _inventories[player] == nil then

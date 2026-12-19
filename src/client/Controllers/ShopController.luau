@@ -68,7 +68,11 @@ local function refreshCards()
 			card.Visible = not (isStationTerminal and item.Category == "Progress")
 		end
 
-		if _currentAct < item.RequiredAct then
+		if item.Category == "Progress" and Workspace:GetAttribute("Access_" .. itemId) == true then
+			button.Text = "ОТКРЫТО"
+			button.BackgroundColor3 = Color3.fromRGB(36, 95, 83)
+			button.Active = false
+		elseif _currentAct < item.RequiredAct then
 			button.Text = string.format("АКТ %d", item.RequiredAct)
 			button.BackgroundColor3 = Color3.fromRGB(92, 84, 73)
 			button.Active = false
@@ -86,7 +90,7 @@ local function refreshCards()
 			button.BackgroundColor3 = Color3.fromRGB(27, 58, 107)
 			button.Active = false
 		elseif not isUnlimited and _currentBalance < item.Price then
-			button.Text = string.format("НУЖНО %d ЖЕТ.", item.Price)
+			button.Text = string.format("НУЖНО %d ТАЛ.", item.Price)
 			button.BackgroundColor3 = Color3.fromRGB(98, 72, 66)
 			button.Active = true
 		else
@@ -311,6 +315,12 @@ function ShopController.Start()
 				refreshCards()
 			end
 		end)
+	end
+
+	for _, item in ipairs(ShopCatalog.Items) do
+		if item.Category == "Progress" then
+			_trove:Connect(Workspace:GetAttributeChangedSignal("Access_" .. item.Id), refreshCards)
+		end
 	end
 
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("UnlimitedTokens"), function()

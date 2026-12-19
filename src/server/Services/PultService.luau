@@ -444,8 +444,8 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 
 	-- Этап 1: Склад #66
 	if actionId == "S1_A1" then
-		MonsterService.Stun(15)
 		MonsterService.ResetToFarWaypoint()
+		MonsterService.Stun(15)
 	elseif actionId == "S1_A2" then
 		NoiseService.Reset()
 	elseif actionId == "S1_A3" then
