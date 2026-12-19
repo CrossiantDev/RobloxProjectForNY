@@ -51,17 +51,17 @@ local _baseAtmo: {
 	nil
 
 local WAREHOUSE_LIGHTING = {
-	Brightness = 0.22,
-	Ambient = Color3.fromRGB(14, 18, 26),
-	OutdoorAmbient = Color3.fromRGB(18, 24, 34),
+	Brightness = 1,
+	Ambient = Color3.fromRGB(62, 76, 98),
+	OutdoorAmbient = Color3.fromRGB(70, 86, 109),
 }
 
 local WAREHOUSE_ATMO = {
-	Density = 0.54,
-	Offset = 0.08,
-	Color = Color3.fromRGB(26, 34, 46),
-	Decay = Color3.fromRGB(10, 14, 22),
-	Haze = 2.6,
+	Density = 0.48,
+	Offset = 0.10,
+	Color = Color3.fromRGB(103, 136, 171),
+	Decay = Color3.fromRGB(36, 52, 72),
+	Haze = 2.1,
 }
 
 local function applyBeamSpecs(light: SpotLight, isLocalViewLight: boolean)

@@ -22,12 +22,20 @@ local function advance()
 	end
 end
 
+function RoundLifecycle.CanStart(): boolean
+	return owner == nil
+		and not closed
+		and Workspace:GetAttribute("ShiftStarted") == true
+		and Workspace:GetAttribute("Paused") ~= true
+end
+
 function RoundLifecycle.TryBegin(stage: string): boolean
-	if owner ~= nil or closed then
+	if not RoundLifecycle.CanStart() then
 		return false
 	end
 	advance()
 	owner = stage
+	Workspace:SetAttribute("ActiveRound", stage)
 	Workspace:SetAttribute(stage .. "MinigameActive", true)
 	return true
 end
@@ -37,6 +45,7 @@ function RoundLifecycle.Finish(stage: string)
 		return
 	end
 	owner = nil
+	Workspace:SetAttribute("ActiveRound", nil)
 	Workspace:SetAttribute(stage .. "MinigameActive", false)
 	advance()
 end

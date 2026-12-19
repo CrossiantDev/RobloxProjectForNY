@@ -571,7 +571,7 @@ local function handleClientAction(player: Player, payload: unknown)
 
 	-- Ввод 4-значного кода на телепорте к 4-й миниигре (Радиовышка) в Крыле 3
 	if kind == "SubmitRadioCode" then
-		if ReviveService.IsDowned(player) then
+		if not RoundLifecycle.CanStart() or ReviveService.IsDowned(player) then
 			return
 		end
 		local inter = Workspace:FindFirstChild("Interactables")
@@ -1128,7 +1128,7 @@ function ArchiveMinigameService.Start()
 		end
 		if prompt ~= nil then
 			_serviceTrove:Connect(prompt.Triggered, function(player: Player)
-				if not _active and not ReviveService.IsDowned(player) then
+				if not _active and GameStateService.CanUseEntrance(player, "Archive") then
 					local ok, msg = ArchiveMinigameService.StartRound(player)
 					if not ok and msg ~= nil then
 						local fb = RemoteNames.GetEvent(RemoteNames.Events.ShopFeedback)
@@ -1162,7 +1162,7 @@ function ArchiveMinigameService.Start()
 		updateRadioTowerStartPrompt()
 		if rPrompt ~= nil then
 			_serviceTrove:Connect(rPrompt.Triggered, function(player: Player)
-				if ReviveService.IsDowned(player) then
+				if not GameStateService.CanUseEntrance(player, "RadioTower") then
 					return
 				end
 				if Workspace:GetAttribute("RadioTowerUnlocked") == true then

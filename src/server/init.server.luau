@@ -97,6 +97,15 @@ end
 local startFn = RemoteNames.GetFunction(RemoteNames.Functions.RequestMinigameStart)
 if startFn ~= nil then
 	startFn.OnServerInvoke = function(player: Player, minigameId: unknown)
+		if
+			typeof(minigameId) ~= "string"
+			or not GameStateService.CanUseEntrance(player, minigameId)
+		then
+			return {
+				Success = false,
+				Message = "После начала смены подойдите к входу на этап",
+			}
+		end
 		if minigameId == "Sorting" or minigameId == "Warehouse" then
 			local started = WarehouseMinigameService.StartRound(player)
 			return { Success = started }

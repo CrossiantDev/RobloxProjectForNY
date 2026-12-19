@@ -1313,7 +1313,7 @@ local function handleClientAction(player: Player, payload: unknown)
 end
 
 local function handleDropoff(player: Player)
-	if not _active or _carryingPlayer ~= player then
+	if not _active or _carryingPlayer ~= player or ReviveService.IsDowned(player) then
 		return
 	end
 	_carryingPlayer = nil
@@ -1667,7 +1667,7 @@ function WarehouseMinigameService.Start()
 		end
 		if prompt ~= nil then
 			_serviceTrove:Connect(prompt.Triggered, function(player: Player)
-				if not _active and not ReviveService.IsDowned(player) then
+				if not _active and GameStateService.CanUseEntrance(player, "Warehouse") then
 					WarehouseMinigameService.StartRound(player)
 				end
 			end)

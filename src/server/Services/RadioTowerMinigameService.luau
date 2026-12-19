@@ -1087,6 +1087,10 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	if initiator ~= nil and Workspace:GetAttribute("RadioTowerUnlocked") ~= true then
 		return false, "Сначала введи 4-значный код из Архива!"
 	end
+	if not RoundLifecycle.CanStart() then
+		return false,
+			"Дождитесь начала смены или окончания текущего этапа"
+	end
 
 	local playersList: { Player } = {}
 	for _, p in ipairs(Players:GetPlayers()) do

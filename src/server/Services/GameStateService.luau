@@ -7,6 +7,7 @@ local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 
 export type ActId = GameTypes.ActId
 export type MatchPhase = GameTypes.MatchPhase
@@ -24,6 +25,56 @@ local _currentPhase: MatchPhase = "Lobby"
 local _completedStages: { [number]: boolean } = {}
 local _radioTowerCode: string? = nil
 local _archiveCompleted = false
+
+local entrances: { [string]: string } = {
+	Sorting = "Start_Sorting",
+	Warehouse = "Start_Sorting",
+	Boiler = "Start_Boiler",
+	Cabin = "Start_Boiler",
+	Archive = "Start_Archive",
+	RadioTower = "Start_RadioTower",
+}
+
+local function entrancePrompt(name: string): ProximityPrompt?
+	local folder = Workspace:FindFirstChild("Interactables")
+	local part = folder and folder:FindFirstChild(name)
+	return if part then part:FindFirstChildOfClass("ProximityPrompt") else nil
+end
+
+local function refreshEntrances()
+	local enabled = RoundLifecycle.CanStart() and _currentPhase ~= "Finale"
+	for _, name in pairs(entrances) do
+		local prompt = entrancePrompt(name)
+		if prompt then
+			prompt.Enabled = enabled
+		end
+	end
+end
+
+function GameStateService.CanUseEntrance(player: Player, stage: string): boolean
+	if
+		not RoundLifecycle.CanStart()
+		or player:GetAttribute("IsDowned")
+		or player:GetAttribute("IsSpectatorHost")
+	then
+		return false
+	end
+	local name = entrances[stage]
+	local prompt = name and entrancePrompt(name)
+	local part = prompt and prompt.Parent
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	return prompt ~= nil
+		and prompt.Enabled
+		and part ~= nil
+		and part:IsA("BasePart")
+		and hum ~= nil
+		and hum.Health > 0
+		and root ~= nil
+		and root:IsA("BasePart")
+		and (root.Position - part.Position).Magnitude <= prompt.MaxActivationDistance + 2
+end
 
 function GameStateService.GetCurrentAct(): ActId
 	return _currentAct
@@ -131,6 +182,11 @@ function GameStateService.Init()
 end
 
 function GameStateService.Start()
+	for _, attr in { "ShiftStarted", "Paused", "ActiveRound", "FinaleActive" } do
+		_trove:Connect(Workspace:GetAttributeChangedSignal(attr), refreshEntrances)
+	end
+	-- Prompts are built by the individual services during Start.
+	task.defer(refreshEntrances)
 	_trove:Add(GameStateService.PhaseChanged)
 	_trove:Add(GameStateService.ActChanged)
 	_trove:Add(GameStateService.StageCompleted)

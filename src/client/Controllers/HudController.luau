@@ -2,6 +2,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local StoryConfig = require(ReplicatedStorage.Shared.Config.StoryConfig)
 local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
@@ -103,17 +104,26 @@ local function setupTopbar()
 		objectiveIcon:modifyTheme({ "IconImage", "ImageRectOffset", starAsset.ImageRectOffset })
 	end
 
+	-- The round has its own instructions. Keep the player's choice for the trip back.
+	local wantsObjective = true
+	local function refreshObjective()
+		local inRound = Workspace:GetAttribute("ActiveRound") ~= nil
+		if _objectiveCard ~= nil then
+			_objectiveCard.Visible = wantsObjective and not inRound
+		end
+		objectiveIcon:setEnabled(not inRound)
+	end
 	objectiveIcon:select()
 	objectiveIcon:bindEvent("selected", function()
-		if _objectiveCard ~= nil then
-			_objectiveCard.Visible = true
-		end
+		wantsObjective = true
+		refreshObjective()
 	end)
 	objectiveIcon:bindEvent("deselected", function()
-		if _objectiveCard ~= nil then
-			_objectiveCard.Visible = false
-		end
+		wantsObjective = false
+		refreshObjective()
 	end)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), refreshObjective)
+	refreshObjective()
 	_trove:Add(objectiveIcon, "destroy")
 end
 

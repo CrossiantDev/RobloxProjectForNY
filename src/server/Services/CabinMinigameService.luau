@@ -1562,6 +1562,9 @@ function CabinMinigameService.Start()
 		if prompt ~= nil then
 			_serviceTrove:Connect(prompt.Triggered, function(player: Player)
 				if not _active and not ReviveService.IsDowned(player) then
+					if not GameStateService.CanUseEntrance(player, "Cabin") then
+						return
+					end
 					local ok, msg = CabinMinigameService.StartRound(player)
 					if not ok and msg ~= nil then
 						local feedbackEvt = RemoteNames.GetEvent(RemoteNames.Events.ShopFeedback)

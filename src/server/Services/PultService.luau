@@ -366,13 +366,16 @@ local function tickFinale(now: number)
 		_rehearsalUntil = 0
 		ReviveService.ResetAllToHub()
 		InventoryService.SetGarageOpen(_garageWasOpen)
-		GameStateService.SetPhase(_previousPhase)
 		RoundLifecycle.EndRehearsal()
+		GameStateService.SetPhase(_previousPhase)
 		addLog("Репетиция завершена")
 	end
 end
 
 local function restartStage(host: Player, abort: () -> (), start: (Player) -> boolean): boolean
+	if Workspace:GetAttribute("Paused") or not Workspace:GetAttribute("ShiftStarted") then
+		return false
+	end
 	abort()
 	if not RoundLifecycle.IsIdle() then
 		return false
