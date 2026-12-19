@@ -1,6 +1,7 @@
 --!strict
 
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
@@ -286,7 +287,11 @@ local function findStrikeTargetInRange(): Player?
 			local pRoot = char:FindFirstChild("HumanoidRootPart") :: BasePart
 			local d = distXZ(pRoot.Position, mRoot.Position)
 			local dy = math.abs(pRoot.Position.Y - mRoot.Position.Y)
-			if d <= bestDist and dy <= 6.5 then
+			if
+				d <= bestDist
+				and dy <= 6.5
+				and CombatGeometry.Clear(mRoot.Position, pRoot.Position, _monsterModel, char)
+			then
 				local flatVel = Vector3.new(
 					pRoot.AssemblyLinearVelocity.X,
 					0,
@@ -324,6 +329,7 @@ local function performInstakill(target: Player)
 
 	_combatLock = true
 	_lastAttackTime = RoundClock.Now()
+	local attackTime = _lastAttackTime
 	setState("Finisher")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -333,12 +339,8 @@ local function performInstakill(target: Player)
 
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
-	local victimPos = Vector3.new(
-		monsterPos.X + dirToVictim.X * 4.6,
-		tRoot.Position.Y,
-		monsterPos.Z + dirToVictim.Z * 4.6
-	)
-	mModel:PivotTo(CFrame.lookAt(monsterPos, Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)))
+	local victimPos = CombatGeometry.FinisherPosition(mRoot, tRoot, dirToVictim, 4.6)
+	mModel:PivotTo(CFrame.lookAt(monsterPos, monsterPos + dirToVictim))
 
 	-- Если у модели (например, сырого меша Tripo AI) нет костной анимации, делаем резкий выпад корпусом
 	if not killPlayed then
@@ -353,7 +355,7 @@ local function performInstakill(target: Player)
 	tHum.WalkSpeed = 0
 	tHum.JumpPower = 0
 	tRoot.Anchored = true
-	char:PivotTo(CFrame.lookAt(victimPos, Vector3.new(monsterPos.X, victimPos.Y, monsterPos.Z)))
+	char:PivotTo(CFrame.lookAt(victimPos, victimPos - dirToVictim))
 
 	broadcastCombat({
 		Kind = "FinisherStart",
@@ -367,7 +369,9 @@ local function performInstakill(target: Player)
 	while RoundClock.Now() < impactAt do
 		if
 			not _active
-			or _state == "Stunned"
+			or _state ~= "Finisher"
+			or mRoot ~= _monsterRoot
+			or attackTime ~= _lastAttackTime
 			or target.Parent == nil
 			or target.Character ~= char
 		then
@@ -380,7 +384,17 @@ local function performInstakill(target: Player)
 		tRoot.Anchored = false
 	end
 
-	if _active and _state == "Finisher" and target.Parent ~= nil and target.Character == char then
+	if
+		_active
+		and _state == "Finisher"
+		and target.Parent ~= nil
+		and target.Character == char
+		and mRoot == _monsterRoot
+		and attackTime == _lastAttackTime
+		and isPlayerTargetable(target)
+		and (mRoot.Position - tRoot.Position).Magnitude <= GameConfig.MONSTER_ATTACK_RANGE + 3.2
+		and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mModel, char)
+	then
 		broadcastCombat({
 			Kind = "FinisherImpact",
 			TargetUserId = target.UserId,
@@ -404,6 +418,9 @@ local function performInstakill(target: Player)
 		tHum.JumpPower = 50
 	end
 
+	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
+		return
+	end
 	_combatLock = false
 	if _state == "Finisher" then
 		_heardPos = nil

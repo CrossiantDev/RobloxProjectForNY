@@ -1,6 +1,7 @@
 --!strict
 
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
@@ -469,6 +470,7 @@ local function performRegularAttack(target: Player)
 
 	_combatLock = true
 	_lastAttackTime = RoundClock.Now()
+	local attackTime = _lastAttackTime
 	setState("Attacking")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -478,7 +480,10 @@ local function performRegularAttack(target: Player)
 	playActionTrack("Attack", 1.0)
 	RoundClock.Wait(0.20)
 
-	if _state == "Attacking" and isPlayerTargetable(target) then
+	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
+		return
+	end
+	if _state == "Attacking" and target.Character == char and isPlayerTargetable(target) then
 		local curChar = target.Character
 		local curRoot = if curChar ~= nil then curChar:FindFirstChild("HumanoidRootPart") else nil
 		local curHum = if curChar ~= nil then curChar:FindFirstChildOfClass("Humanoid") else nil
@@ -487,7 +492,7 @@ local function performRegularAttack(target: Player)
 			if
 				dist <= GameConfig.MONSTER_ATTACK_RANGE + 3.2
 				and curChar
-				and canSeeTarget(mRoot.Position, curChar, curRoot.Position)
+				and CombatGeometry.Clear(mRoot.Position, curRoot.Position, mRoot.Parent, curChar)
 			then
 				local newHealth = math.max(1, curHum.Health - GameConfig.MONSTER_ATTACK_DAMAGE)
 				curHum.Health = newHealth
@@ -517,11 +522,17 @@ local function performRegularAttack(target: Player)
 	end
 
 	RoundClock.Wait(0.26)
+	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
+		return
+	end
 	if _state == "Attacking" then
 		playActionTrack("Recover", 1.0)
 		RoundClock.Wait(0.57)
 	end
 
+	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
+		return
+	end
 	_combatLock = false
 	if _state == "Attacking" then
 		if isPlayerTargetable(target) then
@@ -550,6 +561,7 @@ local function performFinisher(target: Player)
 
 	_combatLock = true
 	_lastAttackTime = RoundClock.Now()
+	local attackTime = _lastAttackTime
 	setState("Finisher")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -558,18 +570,14 @@ local function performFinisher(target: Player)
 	-- Выстраиваем монстра и жертву лицом друг к другу для сцены добивания
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
-	local victimPos = Vector3.new(
-		monsterPos.X + dirToVictim.X * 4.8,
-		tRoot.Position.Y,
-		monsterPos.Z + dirToVictim.Z * 4.8
-	)
-	mModel:PivotTo(CFrame.lookAt(monsterPos, Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)))
+	local victimPos = CombatGeometry.FinisherPosition(mRoot, tRoot, dirToVictim, 4.8)
+	mModel:PivotTo(CFrame.lookAt(monsterPos, monsterPos + dirToVictim))
 
 	RagdollService.Unragdoll(target)
 	tHum.WalkSpeed = 0
 	tHum.JumpPower = 0
 	tRoot.Anchored = true
-	char:PivotTo(CFrame.lookAt(victimPos, Vector3.new(monsterPos.X, victimPos.Y, monsterPos.Z)))
+	char:PivotTo(CFrame.lookAt(victimPos, victimPos - dirToVictim))
 
 	broadcastCombat({
 		Kind = "FinisherStart",
@@ -583,7 +591,12 @@ local function performFinisher(target: Player)
 
 	local impactAt = RoundClock.Now() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
 	while RoundClock.Now() < impactAt do
-		if _state == "Stunned" or target.Parent == nil or target.Character ~= char then
+		if
+			_state ~= "Finisher"
+			or target.Parent == nil
+			or target.Character ~= char
+			or attackTime ~= _lastAttackTime
+		then
 			break
 		end
 		RoundClock.Wait(0.05)
@@ -594,7 +607,16 @@ local function performFinisher(target: Player)
 		tRoot.Anchored = false
 	end
 
-	if _state == "Finisher" and target.Parent ~= nil and target.Character == char then
+	if
+		_state == "Finisher"
+		and target.Parent ~= nil
+		and target.Character == char
+		and mRoot == _monsterRoot
+		and attackTime == _lastAttackTime
+		and isPlayerTargetable(target)
+		and (mRoot.Position - tRoot.Position).Magnitude <= GameConfig.MONSTER_ATTACK_RANGE + 3.2
+		and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mModel, char)
+	then
 		tHum.Health = 1
 		local finisherKnockback = dirToVictim * (GameConfig.MONSTER_KNOCKBACK_SPEED * 1.45)
 			+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP * 1.25, 0)
@@ -624,6 +646,9 @@ local function performFinisher(target: Player)
 		end
 	end
 
+	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
+		return
+	end
 	_combatLock = false
 	if _state == "Finisher" then
 		_chaseTarget = nil
@@ -1115,8 +1140,9 @@ function MonsterService.Start()
 					if
 						dist <= GameConfig.MONSTER_ATTACK_RANGE
 						and dy <= 7.0
-						and RoundClock.Now() - _lastAttackTime
-							>= GameConfig.MONSTER_ATTACK_COOLDOWN
+						and RoundClock.Now() - _lastAttackTime >= GameConfig.MONSTER_ATTACK_COOLDOWN
+						and isPlayerTargetable(target)
+						and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mRoot.Parent, char)
 					then
 						if tHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD then
 							task.spawn(performFinisher, target)
