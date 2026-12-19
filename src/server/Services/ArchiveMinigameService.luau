@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -123,7 +125,7 @@ local function decoratePerPlayer(base: { [string]: any }, player: Player): { [st
 	out.IsDead = _deadPlayers[player] == true
 	out.IsCrouching = player:GetAttribute("IsCrouching") == true
 	if hiding then
-		local elapsed = os.clock() - (_hideEnteredAt[player] or os.clock())
+		local elapsed = RoundClock.Now() - (_hideEnteredAt[player] or RoundClock.Now())
 		out.HideRemaining = math.max(0, ARCH_CFG.MaxHideSeconds - elapsed)
 	else
 		out.HideRemaining = 0
@@ -231,7 +233,7 @@ local function enterLocker(player: Player, locker: LockerState)
 
 	locker.Occupant = player
 	_playerLocker[player] = locker
-	_hideEnteredAt[player] = os.clock()
+	_hideEnteredAt[player] = RoundClock.Now()
 	player:SetAttribute("IsCrouching", false)
 	player:SetAttribute("IsHiding", true)
 
@@ -520,6 +522,9 @@ local function spawnClueFolderProp(
 
 	local collected = false
 	_roundTrove:Connect(prompt.Triggered, function(player: Player)
+		if RoundClock.IsPaused() then
+			return
+		end
 		if
 			collected
 			or not _active
@@ -563,6 +568,9 @@ local function spawnClueFolderProp(
 end
 
 local function handleClientAction(player: Player, payload: unknown)
+	if RoundClock.IsPaused() then
+		return
+	end
 	if typeof(payload) ~= "table" then
 		return
 	end
@@ -722,7 +730,7 @@ local function spawnSoloTestAllyBot(
 					local wp = waypoints[math.random(1, #waypoints)]
 					hum:MoveTo(wp.Position)
 				end
-				task.wait(3.2)
+				RoundClock.Wait(3.2)
 			end
 		end))
 	end
@@ -911,6 +919,9 @@ function ArchiveMinigameService.StartRound(
 				table.insert(_lockers, lockerState)
 
 				_roundTrove:Connect(lPrompt.Triggered, function(player: Player)
+					if RoundClock.IsPaused() then
+						return
+					end
 					if isParticipant(player) and _deadPlayers[player] ~= true then
 						enterLocker(player, lockerState)
 					end
@@ -945,6 +956,9 @@ function ArchiveMinigameService.StartRound(
 		refreshExitPromptText()
 
 		_roundTrove:Connect(ePrompt.Triggered, function(player: Player)
+			if RoundClock.IsPaused() then
+				return
+			end
 			if
 				not _active
 				or not isParticipant(player)
@@ -1005,11 +1019,11 @@ function ArchiveMinigameService.StartRound(
 	_roundTrove:Add(task.spawn(function()
 		local standingWalkSec: { [Player]: number } = {}
 		while _active do
-			task.wait(0.25)
+			RoundClock.Wait(0.25)
 			if not _active then
 				break
 			end
-			local now = os.clock()
+			local now = RoundClock.Now()
 			for _, player in ipairs(_participants) do
 				if player.Parent ~= nil then
 					if _playerLocker[player] ~= nil then
@@ -1128,6 +1142,9 @@ function ArchiveMinigameService.Start()
 		end
 		if prompt ~= nil then
 			_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if not _active and GameStateService.CanUseEntrance(player, "Archive") then
 					local ok, msg = ArchiveMinigameService.StartRound(player)
 					if not ok and msg ~= nil then
@@ -1162,6 +1179,9 @@ function ArchiveMinigameService.Start()
 		updateRadioTowerStartPrompt()
 		if rPrompt ~= nil then
 			_serviceTrove:Connect(rPrompt.Triggered, function(player: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if not GameStateService.CanUseEntrance(player, "RadioTower") then
 					return
 				end

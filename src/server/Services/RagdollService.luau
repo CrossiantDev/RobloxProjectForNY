@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -261,7 +263,7 @@ function RagdollService.ApplyKnockbackRagdoll(
 
 	if not isPersistent then
 		local dur = durationSeconds or 1.6
-		task.delay(dur, function()
+		RoundClock.Delay(dur, function()
 			local current = _records[player]
 			if current ~= nil and current.Token == myToken and not current.Persistent then
 				if player:GetAttribute("IsDowned") ~= true then

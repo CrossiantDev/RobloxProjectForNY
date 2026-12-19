@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -245,7 +247,7 @@ local function updateRadioVisuals(online: boolean)
 		if online then
 			glow.Color = Color3.fromRGB(90, 210, 125)
 		else
-			local blink = math.floor(os.clock() * 2.5) % 2 == 0
+			local blink = math.floor(RoundClock.Now() * 2.5) % 2 == 0
 			glow.Color = if blink then Color3.fromRGB(245, 55, 45) else Color3.fromRGB(240, 175, 45)
 		end
 	end
@@ -256,7 +258,7 @@ local function updateRadioVisuals(online: boolean)
 			light.Brightness = 0.8
 			light.Range = 14
 		else
-			local blink = math.floor(os.clock() * 2.5) % 2 == 0
+			local blink = math.floor(RoundClock.Now() * 2.5) % 2 == 0
 			light.Color = Color3.fromRGB(255, 60, 45)
 			light.Brightness = if blink then 3.2 else 0.8
 			light.Range = 36
@@ -535,7 +537,7 @@ local function assignTargetWindow(win: WindowState, _announceSwitch: boolean?)
 	_strikesDoneOnWindow = 0
 	_strikesLeftOnWindow =
 		math.random(CABIN_CFG.WindowMinStrikesPerVisit, CABIN_CFG.WindowMaxStrikesPerVisit)
-	_targetAssignedAt = os.clock()
+	_targetAssignedAt = RoundClock.Now()
 	_breachAt = 0
 	CabinMonsterService.SetScriptedMoveGoal(win.OutsidePoint.Position, win.Frame.Position)
 end
@@ -816,10 +818,10 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	_targetWindowIndex = 0
 	_strikesLeftOnWindow = 0
 	_strikesDoneOnWindow = 0
-	_targetAssignedAt = os.clock()
+	_targetAssignedAt = RoundClock.Now()
 	_prevMonsterState = "Patrol"
 	_breachAt = 0
-	_nextStrikeAt = os.clock() + 5.0
+	_nextStrikeAt = RoundClock.Now() + 5.0
 	_nextBreachChaseAt = 0
 	_radioOnline = true
 	_radioFailuresCount = 0
@@ -885,6 +887,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				winState.RepairPrompt = prompt
 
 				_roundTrove:Connect(prompt.Triggered, function(player: Player)
+					if RoundClock.IsPaused() then
+						return
+					end
 					if
 						not _active
 						or not isParticipant(player)
@@ -954,6 +959,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		_roundTrove:Add(fPrompt)
 
 		_roundTrove:Connect(fPrompt.Triggered, function(player: Player)
+			if RoundClock.IsPaused() then
+				return
+			end
 			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
 				return
 			end
@@ -1014,6 +1022,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			_radioPrompt = rPrompt
 
 			_roundTrove:Connect(rPrompt.Triggered, function(player: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if
 					not _active
 					or _radioOnline
@@ -1059,6 +1070,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		_atticPrompt = aPrompt
 
 		_roundTrove:Connect(aPrompt.Triggered, function(player: Player)
+			if RoundClock.IsPaused() then
+				return
+			end
 			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
 				return
 			end
@@ -1066,10 +1080,10 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				sendPlayerNotice(player, "Ты уже несёшь полено!")
 				return
 			end
-			if os.clock() < _atticCooldownUntil then
+			if RoundClock.Now() < _atticCooldownUntil then
 				return
 			end
-			_atticCooldownUntil = os.clock() + CABIN_CFG.AtticWoodCooldownSeconds
+			_atticCooldownUntil = RoundClock.Now() + CABIN_CFG.AtticWoodCooldownSeconds
 			aPrompt.Enabled = false
 			setCarryingWood(player, true, true)
 			broadcastState({
@@ -1099,6 +1113,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		refreshIndoorWoodPrompt()
 
 		_roundTrove:Connect(iPrompt.Triggered, function(player: Player)
+			if RoundClock.IsPaused() then
+				return
+			end
 			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
 				return
 			end
@@ -1139,6 +1156,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 
 			local cooldownUntil = 0
 			_roundTrove:Connect(sPrompt.Triggered, function(player: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
 					return
 				end
@@ -1146,10 +1166,10 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 					sendPlayerNotice(player, "Ты уже несёшь полено!")
 					return
 				end
-				if os.clock() < cooldownUntil then
+				if RoundClock.Now() < cooldownUntil then
 					return
 				end
-				cooldownUntil = os.clock() + 3.5
+				cooldownUntil = RoundClock.Now() + 3.5
 				sPrompt.Enabled = false
 				RoundLifecycle.Delay(3.5, function()
 					if _active and sPrompt.Parent ~= nil then
@@ -1222,7 +1242,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 
 	_roundTrove:Add(task.spawn(function()
 		while _active do
-			task.wait(tickStep)
+			RoundClock.Wait(tickStep)
 			if not _active then
 				break
 			end
@@ -1284,7 +1304,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			if
 				_atticPrompt ~= nil
 				and not _atticPrompt.Enabled
-				and os.clock() >= _atticCooldownUntil
+				and RoundClock.Now() >= _atticCooldownUntil
 			then
 				_atticPrompt.Enabled = true
 			end
@@ -1323,7 +1343,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				break
 			end
 
-			local now = os.clock()
+			local now = RoundClock.Now()
 			local mState = CabinMonsterService.GetState()
 			local mPos = CabinMonsterService.GetPosition()
 
@@ -1561,6 +1581,9 @@ function CabinMinigameService.Start()
 		end
 		if prompt ~= nil then
 			_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if not _active and not ReviveService.IsDowned(player) then
 					if not GameStateService.CanUseEntrance(player, "Cabin") then
 						return

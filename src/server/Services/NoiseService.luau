@@ -1,6 +1,7 @@
 --!strict
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local RunService = game:GetService("RunService")
 
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
@@ -80,7 +81,7 @@ function NoiseService.Start()
 
 	local accumulator = 0
 	_trove:Connect(RunService.Heartbeat, function(dt: number)
-		if _noiseLevel <= 0 then
+		if _noiseLevel <= 0 or RoundClock.IsPaused() then
 			return
 		end
 		_noiseLevel = math.max(0, _noiseLevel - GameConfig.NOISE_DECAY_PER_SECOND * dt)

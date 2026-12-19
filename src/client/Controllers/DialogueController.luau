@@ -974,7 +974,11 @@ local function openQuickQuip(
 end
 
 local function playIntroCredits(playerGui: PlayerGui)
-	if _introPlayed then
+	if
+		_introPlayed
+		or Workspace:GetAttribute("ActiveRound")
+		or Workspace:GetAttribute("FinaleActive")
+	then
 		return
 	end
 	_introPlayed = true
@@ -1033,6 +1037,9 @@ local function playIntroCredits(playerGui: PlayerGui)
 	skipBtn.AnchorPoint = Vector2.new(1, 0)
 	skipBtn.Position = UDim2.fromScale(0.96, 0.07)
 	skipBtn.Size = UDim2.fromScale(0.22, 0.065)
+	local skipSize = Instance.new("UISizeConstraint")
+	skipSize.MinSize = Vector2.new(122, 42)
+	skipSize.Parent = skipBtn
 	skipBtn.BackgroundColor3 = COLORS.Black
 	skipBtn.FontFace = PIXEL_FONT
 	skipBtn.TextScaled = true
@@ -1079,6 +1086,15 @@ local function playIntroCredits(playerGui: PlayerGui)
 		task.delay(0.7, function()
 			if overlay.Parent ~= nil then
 				overlay:Destroy()
+			end
+		end)
+	end
+
+	-- A teammate may enter the lift or the host may start midnight during the credits.
+	for _, attr in { "ActiveRound", "FinaleActive" } do
+		_trove:Connect(Workspace:GetAttributeChangedSignal(attr), function()
+			if Workspace:GetAttribute(attr) then
+				finishIntro()
 			end
 		end)
 	end

@@ -3,6 +3,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local RoundClock = require(script.Parent.RoundClock)
 
 -- One server owns one round. The idle interval has its own generation so
 -- a scheduled return or restart cannot affect the next team's spawn.
@@ -78,7 +79,7 @@ function RoundLifecycle.Delay(seconds: number, callback: () -> ())
 	end
 	local expected = runId
 	local timer: thread
-	timer = task.delay(seconds, function()
+	timer = RoundClock.Delay(seconds, function()
 		pending:Pop(timer)
 		if expected == runId then
 			callback()

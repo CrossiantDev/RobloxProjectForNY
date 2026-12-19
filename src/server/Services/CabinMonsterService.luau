@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local PathfindingService = game:GetService("PathfindingService")
 local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
@@ -385,7 +387,7 @@ local function performRegularAttack(target: Player)
 	end
 
 	_combatLock = true
-	_lastAttackTime = os.clock()
+	_lastAttackTime = RoundClock.Now()
 	setState("Attacking")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -393,7 +395,7 @@ local function performRegularAttack(target: Player)
 	facePositionXZ(mRoot, tRoot.Position)
 	playActionTrack("Attack", 1.25)
 
-	task.wait(0.32)
+	RoundClock.Wait(0.32)
 
 	if _active and _state == "Attacking" and isPlayerTargetable(target) then
 		local curChar = target.Character
@@ -429,7 +431,7 @@ local function performRegularAttack(target: Player)
 		end
 	end
 
-	task.wait(0.75)
+	RoundClock.Wait(0.75)
 
 	_combatLock = false
 	if _state == "Attacking" then
@@ -458,7 +460,7 @@ local function performFinisher(target: Player)
 	end
 
 	_combatLock = true
-	_lastAttackTime = os.clock()
+	_lastAttackTime = RoundClock.Now()
 	setState("Finisher")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -488,8 +490,8 @@ local function performFinisher(target: Player)
 		ImpactDelay = GameConfig.MONSTER_FINISHER_IMPACT_DELAY,
 	})
 
-	local impactAt = os.clock() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
-	while os.clock() < impactAt do
+	local impactAt = RoundClock.Now() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+	while RoundClock.Now() < impactAt do
 		if
 			not _active
 			or _state == "Stunned"
@@ -498,7 +500,7 @@ local function performFinisher(target: Player)
 		then
 			break
 		end
-		task.wait(0.05)
+		RoundClock.Wait(0.05)
 	end
 
 	if tRoot.Parent ~= nil then
@@ -524,7 +526,7 @@ local function performFinisher(target: Player)
 			0.1,
 			GameConfig.MONSTER_FINISHER_DURATION - GameConfig.MONSTER_FINISHER_IMPACT_DELAY
 		)
-		task.wait(remainingAnim)
+		RoundClock.Wait(remainingAnim)
 	elseif tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
 		local speedMult = target:GetAttribute("SpeedMultiplier")
 		local mult = if typeof(speedMult) == "number" then speedMult else 1
@@ -626,7 +628,7 @@ local function findFreeNearbyFloorPos(
 end
 
 local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Vector3?)
-	_directMoveBlockedUntil = os.clock() + DIRECT_BLOCK_AFTER_STUCK
+	_directMoveBlockedUntil = RoundClock.Now() + DIRECT_BLOCK_AFTER_STUCK
 	local startPos = mRoot.Position
 	local prefFloorY = if avoidGoalPos ~= nil then avoidGoalPos.Y - 3.0 else nil
 	local escapePos = findFreeNearbyFloorPos(startPos, 4.5, 10.0, prefFloorY)
@@ -635,7 +637,7 @@ local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Ve
 	end
 
 	hum:MoveTo(escapePos)
-	task.wait(0.22)
+	RoundClock.Wait(0.22)
 
 	if not _active or _state == "Stunned" or _combatLock or mRoot.Parent == nil then
 		return
@@ -800,42 +802,42 @@ local function moveAlongPath(
 			return true
 		end
 		recoverFromStuck(hum, mRoot, destination)
-		task.wait(0.2)
+		RoundClock.Wait(0.2)
 		return false
 	end
 
-	local startTime = os.clock()
+	local startTime = RoundClock.Now()
 	local totalPoints = #points
 	for wpIdx, pt in ipairs(points) do
 		if
 			not _active
 			or _state == "Stunned"
 			or _combatLock
-			or os.clock() - startTime > maxStepSeconds
+			or RoundClock.Now() - startTime > maxStepSeconds
 			or (expectedGoal ~= nil and _moveGoal ~= expectedGoal)
 			or (expectedState ~= nil and _state ~= expectedState)
 		then
 			return false
 		end
 		hum:MoveTo(pt)
-		local lastMoveToAt = os.clock()
+		local lastMoveToAt = RoundClock.Now()
 		local lastPos = mRoot.Position
-		local lastMoveTime = os.clock()
+		local lastMoveTime = RoundClock.Now()
 		local reachRadius = if wpIdx < totalPoints then 3.2 else 2.6
 		while distXZ(mRoot.Position, pt) > reachRadius or math.abs(mRoot.Position.Y - pt.Y) > 7.5 do
 			if
 				not _active
 				or _state == "Stunned"
 				or _combatLock
-				or os.clock() - startTime > maxStepSeconds
+				or RoundClock.Now() - startTime > maxStepSeconds
 				or (expectedGoal ~= nil and _moveGoal ~= expectedGoal)
 				or (expectedState ~= nil and _state ~= expectedState)
 			then
 				return false
 			end
-			if os.clock() - lastMoveToAt >= 1.0 then
+			if RoundClock.Now() - lastMoveToAt >= 1.0 then
 				hum:MoveTo(pt)
-				lastMoveToAt = os.clock()
+				lastMoveToAt = RoundClock.Now()
 			end
 			if breakOnDirectSight then
 				if _state ~= "Chase" and findNearestVisibleTarget() ~= nil then
@@ -855,7 +857,7 @@ local function moveAlongPath(
 								and dy <= 7.0
 							)
 							or (
-								os.clock() >= _directMoveBlockedUntil
+								RoundClock.Now() >= _directMoveBlockedUntil
 								and canWalkDirect(mRoot.Position, char :: Model, tRoot.Position)
 							)
 						then
@@ -864,11 +866,11 @@ local function moveAlongPath(
 					end
 				end
 			end
-			task.wait(0.16)
+			RoundClock.Wait(0.16)
 			if distXZ(mRoot.Position, lastPos) > 0.75 then
 				lastPos = mRoot.Position
-				lastMoveTime = os.clock()
-			elseif os.clock() - lastMoveTime > STUCK_TIME_LIMIT then
+				lastMoveTime = RoundClock.Now()
+			elseif RoundClock.Now() - lastMoveTime > STUCK_TIME_LIMIT then
 				recoverFromStuck(hum, mRoot, pt)
 				return false
 			end
@@ -963,7 +965,7 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 		and _state ~= "Stunned"
 		and not _combatLock
 	then
-		_holdMoveUntil = os.clock() + 0.65
+		_holdMoveUntil = RoundClock.Now() + 0.65
 		if _monsterHumanoid ~= nil then
 			_monsterHumanoid.WalkSpeed = 0
 			_monsterHumanoid:MoveTo(_monsterRoot.Position)
@@ -975,7 +977,7 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 			_monsterModel:PivotTo(lookCf)
 			if not playActionTrack("Attack", 1.2) then
 				_monsterModel:PivotTo(lookCf * CFrame.Angles(math.rad(-14), 0, 0))
-				task.delay(0.18, function()
+				RoundClock.Delay(0.18, function()
 					if
 						_active
 						and _monsterModel ~= nil
@@ -1017,7 +1019,7 @@ function CabinMonsterService.ForceChase(player: Player)
 	if tRoot ~= nil and tRoot:IsA("BasePart") then
 		_chaseTarget = player
 		_lastKnownTargetPos = tRoot.Position
-		_lastSeenTime = os.clock()
+		_lastSeenTime = RoundClock.Now()
 		if not _combatLock and _state ~= "Stunned" then
 			setState("Chase")
 		end
@@ -1030,7 +1032,7 @@ function CabinMonsterService.Stun(durationSeconds: number?)
 	end
 	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
 	setState("Stunned")
-	_stunUntil = os.clock() + dur
+	_stunUntil = RoundClock.Now() + dur
 	_chaseTarget = nil
 	_lastKnownTargetPos = nil
 	if _monsterHumanoid ~= nil then
@@ -1106,6 +1108,7 @@ function CabinMonsterService.Activate(
 	_active = true
 	_state = "Patrol"
 	_combatLock = false
+	clone:AddTag("StationEnemy")
 	_monsterModel = clone
 	_monsterHumanoid = hum
 	_monsterRoot = root
@@ -1139,7 +1142,7 @@ function CabinMonsterService.Activate(
 	-- Perception & Combat loop
 	_activeTrove:Add(task.spawn(function()
 		while _active do
-			task.wait(0.18)
+			RoundClock.Wait(0.18)
 			if not _active then
 				break
 			end
@@ -1149,7 +1152,7 @@ function CabinMonsterService.Activate(
 			end
 
 			if _state == "Stunned" then
-				if os.clock() >= _stunUntil then
+				if RoundClock.Now() >= _stunUntil then
 					stopActionTrack("Stun")
 					if _teleportYardOnUnstun then
 						_teleportYardOnUnstun = false
@@ -1180,14 +1183,14 @@ function CabinMonsterService.Activate(
 				if seenRoot ~= nil and seenRoot:IsA("BasePart") then
 					_lastKnownTargetPos = seenRoot.Position
 				end
-				_lastSeenTime = os.clock()
+				_lastSeenTime = RoundClock.Now()
 				setState("Chase")
 			elseif _state == "Chase" then
 				local target = _chaseTarget
 				if
 					target == nil
 					or not isPlayerTargetable(target)
-					or os.clock() - _lastSeenTime > GameConfig.MONSTER_MEMORY_SECONDS
+					or RoundClock.Now() - _lastSeenTime > GameConfig.MONSTER_MEMORY_SECONDS
 				then
 					_chaseTarget = nil
 					_lastKnownTargetPos = nil
@@ -1206,7 +1209,7 @@ function CabinMonsterService.Activate(
 					if
 						dist <= GameConfig.MONSTER_ATTACK_RANGE
 						and dy <= 7.0
-						and os.clock() - _lastAttackTime >= CABIN_ATTACK_COOLDOWN
+						and RoundClock.Now() - _lastAttackTime >= CABIN_ATTACK_COOLDOWN
 					then
 						if tHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD then
 							task.spawn(performFinisher, target)
@@ -1227,13 +1230,13 @@ function CabinMonsterService.Activate(
 	_activeTrove:Add(task.spawn(function()
 		local lastVisitedWp: BasePart? = nil
 		local lastChasePos = Vector3.zero
-		local chaseStuckSince = os.clock()
+		local chaseStuckSince = RoundClock.Now()
 
 		while _active do
 			local humLoop = _monsterHumanoid
 			local mRoot = _monsterRoot
 			if humLoop == nil or mRoot == nil then
-				task.wait(0.3)
+				RoundClock.Wait(0.3)
 				continue
 			end
 
@@ -1242,7 +1245,7 @@ function CabinMonsterService.Activate(
 				if _state ~= "Stunned" then
 					setLocomotionTrack(nil)
 				end
-				task.wait(0.15)
+				RoundClock.Wait(0.15)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
 				humLoop.WalkSpeed = CABIN_CHASE_SPEED
 				setLocomotionTrack("Run", 1.15)
@@ -1254,34 +1257,38 @@ function CabinMonsterService.Activate(
 					local stuck = false
 					if (mRoot.Position - lastChasePos).Magnitude > 0.9 then
 						lastChasePos = mRoot.Position
-						chaseStuckSince = os.clock()
-					elseif os.clock() - chaseStuckSince > 0.75 then
+						chaseStuckSince = RoundClock.Now()
+					elseif RoundClock.Now() - chaseStuckSince > 0.75 then
 						stuck = true
-						chaseStuckSince = os.clock()
+						chaseStuckSince = RoundClock.Now()
 					end
 
-					if directSight and not stuck and os.clock() >= _directMoveBlockedUntil then
+					if
+						directSight
+						and not stuck
+						and RoundClock.Now() >= _directMoveBlockedUntil
+					then
 						_lastKnownTargetPos = tRoot.Position
 						humLoop:MoveTo(tRoot.Position)
-						task.wait(0.2)
+						RoundClock.Wait(0.2)
 					else
 						local goal = _lastKnownTargetPos or tRoot.Position
 						moveAlongPath(goal, 6.5, true, nil, "Chase")
 						lastChasePos = mRoot.Position
-						chaseStuckSince = os.clock()
+						chaseStuckSince = RoundClock.Now()
 					end
 				else
-					task.wait(0.2)
+					RoundClock.Wait(0.2)
 				end
 			elseif _moveGoal ~= nil then
 				local goalSnap = _moveGoal
-				if os.clock() < _holdMoveUntil then
+				if RoundClock.Now() < _holdMoveUntil then
 					humLoop.WalkSpeed = 0
 					humLoop:MoveTo(mRoot.Position)
 					if _moveLookTarget ~= nil then
 						facePositionXZ(mRoot, _moveLookTarget)
 					end
-					task.wait(0.15)
+					RoundClock.Wait(0.15)
 				elseif
 					distXZ(mRoot.Position, goalSnap) <= 4.5
 					and math.abs(mRoot.Position.Y - goalSnap.Y) <= 8.0
@@ -1292,7 +1299,7 @@ function CabinMonsterService.Activate(
 						facePositionXZ(mRoot, _moveLookTarget)
 					end
 					setLocomotionTrack("Idle", 1.0)
-					task.wait(0.25)
+					RoundClock.Wait(0.25)
 				else
 					humLoop.WalkSpeed = CABIN_APPROACH_SPEED
 					setLocomotionTrack("Walk", 1.15)
@@ -1307,7 +1314,7 @@ function CabinMonsterService.Activate(
 					moveAlongPath(targetWp.Position, 9, true, nil, "Patrol")
 				else
 					setLocomotionTrack("Idle", 1.0)
-					task.wait(1)
+					RoundClock.Wait(1)
 				end
 			end
 		end

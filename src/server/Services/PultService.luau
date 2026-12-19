@@ -1,6 +1,7 @@
 --!strict
 
 local Players = game:GetService("Players")
+local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TextService = game:GetService("TextService")
@@ -12,7 +13,9 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local InventoryService = require(script.Parent.InventoryService)
+local ItemService = require(script.Parent.ItemService)
 local ArchiveMinigameService = require(script.Parent.ArchiveMinigameService)
 local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local CabinMinigameService = require(script.Parent.CabinMinigameService)
@@ -173,15 +176,38 @@ local function setPressureLevel(level: number)
 	addLog("Давление: " .. info.Label)
 end
 
+-- Keep existing holds (lockers, finishers, archive spectators) intact on resume.
+local pausedRoots: { [BasePart]: boolean } = {}
+
+local function freezeActor(actor: Instance, npc: boolean)
+	local root = actor:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") and not root.Anchored then
+		pausedRoots[root] = npc
+		root.Anchored = true
+	end
+end
+
 local function setPaused(paused: boolean)
-	Workspace:SetAttribute("Paused", paused)
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("Model") and desc:GetAttribute("IsMonster") == true then
-			local root = desc:FindFirstChild("HumanoidRootPart")
-			if root ~= nil and root:IsA("BasePart") then
-				root.Anchored = paused
+	RoundClock.SetPaused(paused)
+	if paused then
+		for _, enemy in CollectionService:GetTagged("StationEnemy") do
+			freezeActor(enemy, true)
+		end
+		for _, player in Players:GetPlayers() do
+			if player.Character then
+				freezeActor(player.Character, false)
 			end
 		end
+	else
+		for root, npc in pausedRoots do
+			if root:IsDescendantOf(Workspace) then
+				root.Anchored = false
+				if npc and root:CanSetNetworkOwnership() then
+					root:SetNetworkOwner(nil)
+				end
+			end
+		end
+		table.clear(pausedRoots)
 	end
 	addLog(if paused then "ТЕХПЕРЕРЫВ ВКЛ" else "ТЕХПЕРЕРЫВ ВЫКЛ")
 end
@@ -466,8 +492,7 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 		)
 	elseif actionId == "S2_A2" then
 		for _, p in ipairs(Players:GetPlayers()) do
-			p:SetAttribute("ColdLevel", 0)
-			p:SetAttribute("ThermosUntil", Workspace:GetServerTimeNow() + 25)
+			ItemService.WarmPlayer(p, 25)
 		end
 	elseif actionId == "S2_A3" then
 		Workspace:SetAttribute(
@@ -910,7 +935,21 @@ function PultService.Init()
 end
 
 function PultService.Start()
+	_trove:Connect(
+		CollectionService:GetInstanceAddedSignal("StationEnemy"),
+		function(actor: Instance)
+			if RoundClock.IsPaused() then
+				freezeActor(actor, true)
+			end
+		end
+	)
 	local function onPlayerAdded(player: Player)
+		_trove:Connect(player.CharacterAdded, function(char: Model)
+			char:WaitForChild("HumanoidRootPart", 10)
+			if RoundClock.IsPaused() and player.Character == char then
+				freezeActor(char, false)
+			end
+		end)
 		if isHost(player) then
 			player:SetAttribute("IsPultAdmin", true)
 		end
@@ -929,6 +968,9 @@ function PultService.Start()
 	end
 
 	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		if isHost(player) and RoundClock.IsPaused() then
+			setPaused(false)
+		end
 		if _clockHost == player then
 			_clockHost = nil
 		end

@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -321,7 +323,7 @@ local function performInstakill(target: Player)
 	end
 
 	_combatLock = true
-	_lastAttackTime = os.clock()
+	_lastAttackTime = RoundClock.Now()
 	setState("Finisher")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -361,8 +363,8 @@ local function performInstakill(target: Player)
 		ImpactDelay = GameConfig.MONSTER_FINISHER_IMPACT_DELAY,
 	})
 
-	local impactAt = os.clock() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
-	while os.clock() < impactAt do
+	local impactAt = RoundClock.Now() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+	while RoundClock.Now() < impactAt do
 		if
 			not _active
 			or _state == "Stunned"
@@ -371,7 +373,7 @@ local function performInstakill(target: Player)
 		then
 			break
 		end
-		task.wait(0.05)
+		RoundClock.Wait(0.05)
 	end
 
 	if tRoot.Parent ~= nil then
@@ -394,7 +396,7 @@ local function performInstakill(target: Player)
 			0.1,
 			GameConfig.MONSTER_FINISHER_DURATION - GameConfig.MONSTER_FINISHER_IMPACT_DELAY
 		)
-		task.wait(remainingAnim)
+		RoundClock.Wait(remainingAnim)
 	elseif tHum.Parent ~= nil and target:GetAttribute("ArchiveDead") ~= true then
 		local speedMult = target:GetAttribute("SpeedMultiplier")
 		local mult = if typeof(speedMult) == "number" then speedMult else 1
@@ -525,7 +527,7 @@ local function findFreeNearbyFloorPos(
 end
 
 local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Vector3?)
-	_directMoveBlockedUntil = os.clock() + DIRECT_BLOCK_AFTER_STUCK
+	_directMoveBlockedUntil = RoundClock.Now() + DIRECT_BLOCK_AFTER_STUCK
 	local startPos = mRoot.Position
 	local escapePos = findFreeNearbyFloorPos(startPos, 4.5, 9.5)
 	if escapePos == nil then
@@ -533,7 +535,7 @@ local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Ve
 	end
 
 	hum:MoveTo(escapePos)
-	task.wait(0.22)
+	RoundClock.Wait(0.22)
 
 	if not _active or _state == "Stunned" or _combatLock or mRoot.Parent == nil then
 		return
@@ -619,26 +621,26 @@ local function moveAlongPath(
 			return true
 		end
 		recoverFromStuck(hum, mRoot, destination)
-		task.wait(0.2)
+		RoundClock.Wait(0.2)
 		return false
 	end
 
-	local startTime = os.clock()
+	local startTime = RoundClock.Now()
 	local totalPoints = #points
 	for wpIdx, pt in ipairs(points) do
 		if
 			not _active
 			or _state ~= expectedState
 			or _combatLock
-			or os.clock() - startTime > maxStepSeconds
+			or RoundClock.Now() - startTime > maxStepSeconds
 			or (expectedHeardSeq ~= nil and _heardSeq ~= expectedHeardSeq)
 		then
 			return false
 		end
 		hum:MoveTo(pt)
-		local lastMoveToAt = os.clock()
+		local lastMoveToAt = RoundClock.Now()
 		local lastPos = mRoot.Position
-		local lastMoveTime = os.clock()
+		local lastMoveTime = RoundClock.Now()
 		local reachRadius = if wpIdx < totalPoints then 3.2 else 2.6
 
 		while distXZ(mRoot.Position, pt) > reachRadius or math.abs(mRoot.Position.Y - pt.Y) > 8.5 do
@@ -646,20 +648,20 @@ local function moveAlongPath(
 				not _active
 				or _state ~= expectedState
 				or _combatLock
-				or os.clock() - startTime > maxStepSeconds
+				or RoundClock.Now() - startTime > maxStepSeconds
 				or (expectedHeardSeq ~= nil and _heardSeq ~= expectedHeardSeq)
 			then
 				return false
 			end
-			if os.clock() - lastMoveToAt >= 1.0 then
+			if RoundClock.Now() - lastMoveToAt >= 1.0 then
 				hum:MoveTo(pt)
-				lastMoveToAt = os.clock()
+				lastMoveToAt = RoundClock.Now()
 			end
-			task.wait(0.16)
+			RoundClock.Wait(0.16)
 			if distXZ(mRoot.Position, lastPos) > 0.75 then
 				lastPos = mRoot.Position
-				lastMoveTime = os.clock()
-			elseif os.clock() - lastMoveTime > STUCK_TIME_LIMIT then
+				lastMoveTime = RoundClock.Now()
+			elseif RoundClock.Now() - lastMoveTime > STUCK_TIME_LIMIT then
 				recoverFromStuck(hum, mRoot, pt)
 				return false
 			end
@@ -710,7 +712,7 @@ function ArchiveMonsterService.ReportSound(origin: Vector3, radius: number, loud
 	if loud ~= true and d > radius then
 		return
 	end
-	local now = os.clock()
+	local now = RoundClock.Now()
 	if loud ~= true and now < _heardPriorityUntil and d > 18 then
 		return
 	end
@@ -734,7 +736,7 @@ function ArchiveMonsterService.Stun(durationSeconds: number?)
 	end
 	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
 	setState("Stunned")
-	_stunUntil = os.clock() + dur
+	_stunUntil = RoundClock.Now() + dur
 	_heardPos = nil
 	if _monsterHumanoid ~= nil then
 		_monsterHumanoid.WalkSpeed = 0
@@ -802,6 +804,7 @@ function ArchiveMonsterService.Activate(
 	_active = true
 	_state = "Patrol"
 	_combatLock = false
+	clone:AddTag("StationEnemy")
 	_monsterModel = clone
 	_monsterHumanoid = hum
 	_monsterRoot = root
@@ -833,7 +836,7 @@ function ArchiveMonsterService.Activate(
 	-- Цикл слуха, контакта и атак (без зрения)
 	_activeTrove:Add(task.spawn(function()
 		while _active do
-			task.wait(0.18)
+			RoundClock.Wait(0.18)
 			if not _active then
 				break
 			end
@@ -843,7 +846,7 @@ function ArchiveMonsterService.Activate(
 			end
 
 			if _state == "Stunned" then
-				if os.clock() >= _stunUntil then
+				if RoundClock.Now() >= _stunUntil then
 					stopActionTrack("Stun")
 					setState("Patrol")
 				end
@@ -854,7 +857,7 @@ function ArchiveMonsterService.Activate(
 				continue
 			end
 
-			local now = os.clock()
+			local now = RoundClock.Now()
 			local bumpedPlayer, bumpedPos = findBumpedTarget()
 			if bumpedPlayer ~= nil and bumpedPos ~= nil then
 				_heardPos = bumpedPos
@@ -893,7 +896,7 @@ function ArchiveMonsterService.Activate(
 			local humLoop = _monsterHumanoid
 			local mRoot = _monsterRoot
 			if humLoop == nil or mRoot == nil then
-				task.wait(0.25)
+				RoundClock.Wait(0.25)
 				continue
 			end
 
@@ -902,7 +905,7 @@ function ArchiveMonsterService.Activate(
 				if _state ~= "Stunned" then
 					setLocomotionTrack(nil)
 				end
-				task.wait(0.15)
+				RoundClock.Wait(0.15)
 			elseif (_state == "Hunt" or _state == "Investigate") and _heardPos ~= nil then
 				local goalSnap = _heardPos
 				local seqSnap = _heardSeq
@@ -924,12 +927,12 @@ function ArchiveMonsterService.Activate(
 
 				local arrived = false
 				if
-					os.clock() >= _directMoveBlockedUntil
+					RoundClock.Now() >= _directMoveBlockedUntil
 					and distXZ(mRoot.Position, goalSnap) <= 18
 					and canWalkDirect(mRoot.Position, goalSnap)
 				then
 					humLoop:MoveTo(goalSnap)
-					task.wait(0.22)
+					RoundClock.Wait(0.22)
 					if distXZ(mRoot.Position, goalSnap) <= 4.2 then
 						arrived = true
 					end
@@ -942,21 +945,21 @@ function ArchiveMonsterService.Activate(
 					and not _combatLock
 					and _state == stateSnap
 					and _heardSeq == seqSnap
-					and (arrived or os.clock() - _heardAt > 7.5)
+					and (arrived or RoundClock.Now() - _heardAt > 7.5)
 				then
 					-- Дошёл до места звука: прислушивается и возвращается в патруль, если тихо
 					humLoop.WalkSpeed = 0
 					humLoop:MoveTo(mRoot.Position)
 					setLocomotionTrack("Idle", 1.0)
-					local listenUntil = os.clock() + 1.8
+					local listenUntil = RoundClock.Now() + 1.8
 					while
 						_active
-						and os.clock() < listenUntil
+						and RoundClock.Now() < listenUntil
 						and _heardSeq == seqSnap
 						and _state == stateSnap
 						and not _combatLock
 					do
-						task.wait(0.15)
+						RoundClock.Wait(0.15)
 					end
 					if
 						_active
@@ -986,11 +989,11 @@ function ArchiveMonsterService.Activate(
 					if reached and _active and _state == "Patrol" and not _combatLock then
 						humLoop.WalkSpeed = 0
 						setLocomotionTrack("Idle", 1.0)
-						task.wait(0.9)
+						RoundClock.Wait(0.9)
 					end
 				else
 					setLocomotionTrack("Idle", 1.0)
-					task.wait(0.8)
+					RoundClock.Wait(0.8)
 				end
 			end
 		end

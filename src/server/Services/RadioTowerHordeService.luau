@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -457,7 +459,7 @@ function RadioTowerHordeService.ApplyEmpBlast(
 		return hitPositions, 0
 	end
 
-	local now = os.clock()
+	local now = RoundClock.Now()
 	for idx = #_agents, 1, -1 do
 		local agent = _agents[idx]
 		if agent.Model.Parent ~= nil and agent.Root.Parent ~= nil then
@@ -583,6 +585,7 @@ function RadioTowerHordeService.SpawnWaveMember(
 	_nextAgentId += 1
 	local clone = template:Clone()
 	clone.Name = string.format("RT_%s_%d", chosenType, _nextAgentId)
+	clone:AddTag("StationEnemy")
 	clone:SetAttribute("IsMonster", true)
 	clone:SetAttribute("MonsterArchetype", chosenType)
 
@@ -663,7 +666,7 @@ function RadioTowerHordeService.SpawnWaveMember(
 		SabotageProgress = 0,
 		SabotageDamageTaken = 0,
 		LastPos = root.Position,
-		StuckSince = os.clock(),
+		StuckSince = RoundClock.Now(),
 		NextPathAt = 0,
 		CachedWaypoints = nil,
 		WpIndex = 1,
@@ -695,14 +698,14 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 	_activeTrove:Add(task.spawn(function()
 		local step = 0.12
 		while _active do
-			task.wait(step)
+			RoundClock.Wait(step)
 			if not _active then
 				break
 			end
 			if Workspace:GetAttribute("Paused") == true then
 				continue
 			end
-			local now = os.clock()
+			local now = RoundClock.Now()
 			local spdScale = getSpeedScale()
 			local cartCF = if _hooks.GetCartCFrame ~= nil then _hooks.GetCartCFrame() else nil
 			local cartPos = if cartCF ~= nil then cartCF.Position else nil

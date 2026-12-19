@@ -218,6 +218,9 @@ local function refreshRadarCard()
 end
 
 local function refreshStatusCard()
+	if Workspace:GetAttribute("Paused") then
+		return
+	end
 	local localPlayer = Players.LocalPlayer
 	local rawThermosUntil = localPlayer:GetAttribute("ThermosUntil")
 	local thermosLeft = if typeof(rawThermosUntil) == "number"
@@ -689,6 +692,7 @@ function ItemController.Start()
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("FlashlightBattery"), refreshBatteryCard)
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("ColdLevel"), refreshStatusCard)
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("ThermosUntil"), refreshStatusCard)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Paused"), refreshStatusCard)
 
 	_trove:Connect(LightingController.BatteryEmpty, function()
 		showToast("Фонарик разряжен! Нужны батарейки", false)

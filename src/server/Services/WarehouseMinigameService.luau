@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -354,7 +356,7 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		monsterState = MonsterService.GetState()
 	end
 
-	local now = os.clock()
+	local now = RoundClock.Now()
 	local decoyCooldowns = {
 		math.max(0, math.ceil(_decoyReadyAt[1] - now)),
 		math.max(0, math.ceil(_decoyReadyAt[2] - now)),
@@ -450,7 +452,7 @@ local function enterDecryptPause(durationSeconds: number)
 	_decryptPhase = "Pause"
 	_decryptGreenCell = 0
 	table.clear(_decryptRedCells)
-	_decryptNextWaveAt = os.clock() + durationSeconds
+	_decryptNextWaveAt = RoundClock.Now() + durationSeconds
 end
 
 local function enterDecryptLitWave(forceGreen: boolean?)
@@ -512,7 +514,7 @@ local function enterDecryptLitWave(forceGreen: boolean?)
 	end
 
 	_decryptPhase = "Lit"
-	_decryptNextWaveAt = os.clock() + (WH_CFG.DecryptLitSeconds or 1.0)
+	_decryptNextWaveAt = RoundClock.Now() + (WH_CFG.DecryptLitSeconds or 1.0)
 end
 
 local function startDecryptSession(player: Player)
@@ -524,7 +526,7 @@ local function startDecryptSession(player: Player)
 	if _roundTrove ~= nil then
 		_roundTrove:Add(task.spawn(function()
 			while _active and _decryptOpenFor == player and _decryptSessionSeq == seq do
-				if os.clock() >= _decryptNextWaveAt then
+				if RoundClock.Now() >= _decryptNextWaveAt then
 					if _decryptPhase == "Lit" then
 						enterDecryptPause(WH_CFG.DecryptOffSeconds or 0.28)
 					else
@@ -532,7 +534,7 @@ local function startDecryptSession(player: Player)
 					end
 					broadcastState(nil)
 				end
-				task.wait(0.08)
+				RoundClock.Wait(0.08)
 			end
 		end))
 	end
@@ -568,7 +570,7 @@ local function updateManifestSurface()
 		if not _active then
 			lbl.Text = "НАКЛАДНАЯ #66\nОЖИДАНИЕ СМЕНЫ"
 		else
-			local now = os.clock()
+			local now = RoundClock.Now()
 			local codeText: string
 			if _activeCrateCodeSolved then
 				codeText = "ВЗЛОМАН"
@@ -731,6 +733,9 @@ local function spawnNextCargoCrate(suppressNotice: boolean?)
 	if _roundTrove ~= nil then
 		_roundTrove:Add(model)
 		_roundTrove:Connect(prompt.Triggered, function(player: Player)
+			if RoundClock.IsPaused() then
+				return
+			end
 			if not _active or _carryingPlayer ~= nil or ReviveService.IsDowned(player) then
 				return
 			end
@@ -765,7 +770,7 @@ local function triggerDecoyAlarm(player: Player, decoyIndex: number)
 	if target == nil then
 		return
 	end
-	local now = os.clock()
+	local now = RoundClock.Now()
 	if now < (_decoyReadyAt[decoyIndex] or 0) then
 		return
 	end
@@ -1041,10 +1046,13 @@ local function isNearActiveCrate(player: Player): boolean
 end
 
 local function handleClientAction(player: Player, payload: unknown)
+	if RoundClock.IsPaused() then
+		return
+	end
 	if not _active or typeof(payload) ~= "table" or ReviveService.IsDowned(player) then
 		return
 	end
-	local now = os.clock()
+	local now = RoundClock.Now()
 	if now - (_lastActionTime[player] or 0) < 0.08 then
 		return
 	end
@@ -1313,6 +1321,9 @@ local function handleClientAction(player: Player, payload: unknown)
 end
 
 local function handleDropoff(player: Player)
+	if RoundClock.IsPaused() then
+		return
+	end
 	if not _active or _carryingPlayer ~= player or ReviveService.IsDowned(player) then
 		return
 	end
@@ -1360,7 +1371,7 @@ local function handleDropoff(player: Player)
 
 		if _roundTrove ~= nil then
 			_roundTrove:Add(task.spawn(function()
-				task.wait(0.55)
+				RoundClock.Wait(0.55)
 				if not _active or _transitionSeq ~= seq then
 					return
 				end
@@ -1380,7 +1391,7 @@ local function handleDropoff(player: Player)
 						NextRunner = nextRunnerName,
 					},
 				})
-				task.wait(2.35)
+				RoundClock.Wait(2.35)
 				if not _active or _transitionSeq ~= seq then
 					return
 				end
@@ -1541,7 +1552,7 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	_rotationOrder = table.clone(playersList)
 	_decoyReadyAt = { [1] = 0, [2] = 0, [3] = 0 }
 	_sirensUsedCount = 0
-	_roundStartedAt = os.clock()
+	_roundStartedAt = RoundClock.Now()
 
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
@@ -1561,7 +1572,7 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	-- Обновляем тактическую карту (маркер Бегуна), проверяем 10с таймер кода и камеры каждые 0.35с
 	_roundTrove:Add(task.spawn(function()
 		while _active do
-			task.wait(0.35)
+			RoundClock.Wait(0.35)
 			if _active then
 				for p in pairs(_activeCameras) do
 					if
@@ -1573,7 +1584,7 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 					end
 				end
 
-				local now = os.clock()
+				local now = RoundClock.Now()
 				local codeExpiredNow = false
 				if _codeRevealedUntil > 0 then
 					if now >= _codeRevealedUntil then
@@ -1639,6 +1650,21 @@ function WarehouseMinigameService.Init()
 end
 
 function WarehouseMinigameService.Start()
+	-- The watcher's breach also changes the physical gate. Keep the map and switches in sync.
+	local warehouse = getWarehouseFolder()
+	local gates = warehouse and warehouse:FindFirstChild("Gates")
+	for index = 1, 4 do
+		local gate = gates and gates:FindFirstChild("WarehouseGate_" .. index)
+		if gate then
+			_serviceTrove:Connect(gate:GetAttributeChangedSignal("IsOpen"), function()
+				local opened = gate:GetAttribute("IsOpen") == true
+				if _active and opened ~= _gateStates[index] then
+					setGateOpen(index, opened)
+					broadcastState(nil)
+				end
+			end)
+		end
+	end
 	local actionEvt = RemoteNames.GetEvent(RemoteNames.Events.MinigameAction)
 	if actionEvt ~= nil then
 		_serviceTrove:Connect(actionEvt.OnServerEvent, handleClientAction)
@@ -1667,6 +1693,9 @@ function WarehouseMinigameService.Start()
 		end
 		if prompt ~= nil then
 			_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if not _active and GameStateService.CanUseEntrance(player, "Warehouse") then
 					WarehouseMinigameService.StartRound(player)
 				end
@@ -1686,6 +1715,9 @@ function WarehouseMinigameService.Start()
 			if prompt ~= nil then
 				prompt.ClickablePrompt = true
 				_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+					if RoundClock.IsPaused() then
+						return
+					end
 					if
 						not _active
 						or _roles[player] ~= "Dispatcher"
@@ -1693,7 +1725,7 @@ function WarehouseMinigameService.Start()
 					then
 						return
 					end
-					local now = os.clock()
+					local now = RoundClock.Now()
 					if now - (_lastGateToggle[player] or 0) < WH_CFG.GateToggleCooldownSeconds then
 						return
 					end
@@ -1715,6 +1747,9 @@ function WarehouseMinigameService.Start()
 					string.format("Приманка → Сектор %s", DECOY_TARGETS[i].Sector)
 				prompt.ClickablePrompt = true
 				_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+					if RoundClock.IsPaused() then
+						return
+					end
 					triggerDecoyAlarm(player, i)
 				end)
 			end
@@ -1729,6 +1764,9 @@ function WarehouseMinigameService.Start()
 			termPrompt.ActionText = "Терминал и дешифровка кода"
 			termPrompt.ClickablePrompt = true
 			_serviceTrove:Connect(termPrompt.Triggered, function(player: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if
 					_active
 					and not _roleTransitionHold
@@ -1737,7 +1775,7 @@ function WarehouseMinigameService.Start()
 				then
 					if
 						_activeCrateCodeSolved
-						or (_codeRevealedUntil > 0 and os.clock() < _codeRevealedUntil)
+						or (_codeRevealedUntil > 0 and RoundClock.Now() < _codeRevealedUntil)
 					then
 						broadcastState({
 							OpenTactical = true,
@@ -1777,6 +1815,9 @@ function WarehouseMinigameService.Start()
 						cPrompt.ActionText = "Смотреть камеры (CCTV)"
 						cPrompt.ObjectText = "Монитор склада"
 						_serviceTrove:Connect(cPrompt.Triggered, function(player: Player)
+							if RoundClock.IsPaused() then
+								return
+							end
 							if
 								_active
 								and _roles[player] == "Dispatcher"
@@ -1801,6 +1842,9 @@ function WarehouseMinigameService.Start()
 				prompt.ActionText = "Спрятаться"
 				prompt.ClickablePrompt = true
 				_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+					if RoundClock.IsPaused() then
+						return
+					end
 					toggleHideLocker(player, locker)
 				end)
 			end

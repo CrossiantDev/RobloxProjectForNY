@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -36,6 +38,10 @@ local _trove = Trove.new()
 local _initialized = false
 local _state: MonsterState = "Patrol"
 local _warehouseMode = true
+
+local function isOnDuty(): boolean
+	return not _warehouseMode or Workspace:GetAttribute("ActiveRound") == "Warehouse"
+end
 local _breachingGate = false
 local _combatLock = false
 local _monsterModel: Model? = nil
@@ -160,6 +166,9 @@ local function distXZ(a: Vector3, b: Vector3): number
 end
 
 local function isPlayerTargetable(player: Player): boolean
+	if not isOnDuty() then
+		return false
+	end
 	if
 		player:GetAttribute("IsSpectatorHost") == true
 		or player:GetAttribute("IsHiding") == true
@@ -218,8 +227,8 @@ local function tryBreachClosedWarehouseGate()
 				setLocomotionTrack(nil)
 				playActionTrack("Attack", 0.85)
 				gate.Color = Color3.fromRGB(220, 45, 45)
-				task.wait(GATE_BREACH_SECONDS)
-				if _state ~= "Stunned" then
+				RoundClock.Wait(GATE_BREACH_SECONDS)
+				if _state ~= "Stunned" and isOnDuty() then
 					gate:SetAttribute("IsOpen", true)
 					gate.CanCollide = false
 					gate.Transparency = 0.78
@@ -459,7 +468,7 @@ local function performRegularAttack(target: Player)
 	end
 
 	_combatLock = true
-	_lastAttackTime = os.clock()
+	_lastAttackTime = RoundClock.Now()
 	setState("Attacking")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -467,7 +476,7 @@ local function performRegularAttack(target: Player)
 	facePositionXZ(mRoot, tRoot.Position)
 
 	playActionTrack("Attack", 1.0)
-	task.wait(0.20)
+	RoundClock.Wait(0.20)
 
 	if _state == "Attacking" and isPlayerTargetable(target) then
 		local curChar = target.Character
@@ -475,7 +484,11 @@ local function performRegularAttack(target: Player)
 		local curHum = if curChar ~= nil then curChar:FindFirstChildOfClass("Humanoid") else nil
 		if curRoot ~= nil and curRoot:IsA("BasePart") and curHum ~= nil then
 			local dist = (curRoot.Position - mRoot.Position).Magnitude
-			if dist <= GameConfig.MONSTER_ATTACK_RANGE + 3.2 then
+			if
+				dist <= GameConfig.MONSTER_ATTACK_RANGE + 3.2
+				and curChar
+				and canSeeTarget(mRoot.Position, curChar, curRoot.Position)
+			then
 				local newHealth = math.max(1, curHum.Health - GameConfig.MONSTER_ATTACK_DAMAGE)
 				curHum.Health = newHealth
 
@@ -503,10 +516,10 @@ local function performRegularAttack(target: Player)
 		end
 	end
 
-	task.wait(0.26)
+	RoundClock.Wait(0.26)
 	if _state == "Attacking" then
 		playActionTrack("Recover", 1.0)
-		task.wait(0.57)
+		RoundClock.Wait(0.57)
 	end
 
 	_combatLock = false
@@ -536,7 +549,7 @@ local function performFinisher(target: Player)
 	end
 
 	_combatLock = true
-	_lastAttackTime = os.clock()
+	_lastAttackTime = RoundClock.Now()
 	setState("Finisher")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -568,12 +581,12 @@ local function performFinisher(target: Player)
 
 	playActionTrack("Finisher", 1.0)
 
-	local impactAt = os.clock() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
-	while os.clock() < impactAt do
+	local impactAt = RoundClock.Now() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+	while RoundClock.Now() < impactAt do
 		if _state == "Stunned" or target.Parent == nil or target.Character ~= char then
 			break
 		end
-		task.wait(0.05)
+		RoundClock.Wait(0.05)
 	end
 
 	-- Отпускаем якорь жертвы
@@ -600,7 +613,7 @@ local function performFinisher(target: Player)
 			0.1,
 			GameConfig.MONSTER_FINISHER_DURATION - GameConfig.MONSTER_FINISHER_IMPACT_DELAY
 		)
-		task.wait(remainingAnim)
+		RoundClock.Wait(remainingAnim)
 	else
 		-- Прервано петардой: жертва спасена из захвата
 		if tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
@@ -697,7 +710,7 @@ local function findFreeNearbyFloorPos(
 end
 
 local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Vector3?)
-	_directMoveBlockedUntil = os.clock() + DIRECT_BLOCK_AFTER_STUCK
+	_directMoveBlockedUntil = RoundClock.Now() + DIRECT_BLOCK_AFTER_STUCK
 	local startPos = mRoot.Position
 	local prefFloorY = if avoidGoalPos ~= nil then avoidGoalPos.Y - 3.0 else nil
 	local escapePos = findFreeNearbyFloorPos(startPos, 5.0, 10.5, prefFloorY)
@@ -706,7 +719,7 @@ local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Ve
 	end
 
 	hum:MoveTo(escapePos)
-	task.wait(0.22)
+	RoundClock.Wait(0.22)
 
 	if _state == "Stunned" or _combatLock or mRoot.Parent == nil then
 		return
@@ -803,43 +816,48 @@ local function moveAlongPath(
 	end
 
 	local points = computePathWaypoints(mRoot.Position, destination)
+	if not isOnDuty() then
+		return false
+	end
 	if points == nil then
 		recoverFromStuck(hum, mRoot, destination)
 		return false
 	end
 
-	local startTime = os.clock()
+	local startTime = RoundClock.Now()
 	local totalPoints = #points
 	for wpIdx, pt in ipairs(points) do
 		if
 			_state == "Stunned"
+			or not isOnDuty()
 			or _combatLock
-			or os.clock() - startTime > maxStepSeconds
+			or RoundClock.Now() - startTime > maxStepSeconds
 			or (expectedState ~= nil and _state ~= expectedState)
 		then
 			return false
 		end
 		tryBreachClosedWarehouseGate()
 		hum:MoveTo(pt)
-		local lastMoveToAt = os.clock()
+		local lastMoveToAt = RoundClock.Now()
 		local lastPos = mRoot.Position
-		local lastMoveTime = os.clock()
+		local lastMoveTime = RoundClock.Now()
 		local reachRadius = if wpIdx < totalPoints then 3.2 else 2.6
 
 		-- ВАЖНО: проверяем плоскую XZ-дистанцию и порог по Y для многоэтажных лестниц
 		while distXZ(mRoot.Position, pt) > reachRadius or math.abs(mRoot.Position.Y - pt.Y) > 7.5 do
 			if
 				_state == "Stunned"
+				or not isOnDuty()
 				or _combatLock
-				or os.clock() - startTime > maxStepSeconds
+				or RoundClock.Now() - startTime > maxStepSeconds
 				or (expectedState ~= nil and _state ~= expectedState)
 			then
 				return false
 			end
 			tryBreachClosedWarehouseGate()
-			if os.clock() - lastMoveToAt >= 1.0 then
+			if RoundClock.Now() - lastMoveToAt >= 1.0 then
 				hum:MoveTo(pt)
-				lastMoveToAt = os.clock()
+				lastMoveToAt = RoundClock.Now()
 			end
 			if breakOnDirectSight then
 				if _state ~= "Chase" and findNearestVisibleTarget() ~= nil then
@@ -858,7 +876,7 @@ local function moveAlongPath(
 						if
 							inStrikeRange
 							or (
-								os.clock() >= _directMoveBlockedUntil
+								RoundClock.Now() >= _directMoveBlockedUntil
 								and hasClearWalkCorridor(
 									mRoot.Position,
 									char :: Model,
@@ -871,11 +889,11 @@ local function moveAlongPath(
 					end
 				end
 			end
-			task.wait(0.16)
+			RoundClock.Wait(0.16)
 			if distXZ(mRoot.Position, lastPos) > 0.75 then
 				lastPos = mRoot.Position
-				lastMoveTime = os.clock()
-			elseif os.clock() - lastMoveTime > STUCK_TIME_LIMIT then
+				lastMoveTime = RoundClock.Now()
+			elseif RoundClock.Now() - lastMoveTime > STUCK_TIME_LIMIT then
 				recoverFromStuck(hum, mRoot, pt)
 				return false
 			end
@@ -936,7 +954,7 @@ end
 function MonsterService.Stun(durationSeconds: number?)
 	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
 	setState("Stunned")
-	_stunUntil = os.clock() + dur
+	_stunUntil = RoundClock.Now() + dur
 	_chaseTarget = nil
 	_investigateTarget = nil
 	_lastKnownTargetPos = nil
@@ -995,6 +1013,7 @@ function MonsterService.Start()
 	clone.Parent = Workspace
 	_trove:Add(clone)
 
+	clone:AddTag("StationEnemy")
 	_monsterModel = clone
 	_monsterHumanoid = clone:FindFirstChildOfClass("Humanoid")
 	_monsterRoot = clone.PrimaryPart
@@ -1016,7 +1035,9 @@ function MonsterService.Start()
 	MonsterService.ResetToFarWaypoint()
 
 	_trove:Connect(NoiseService.AlertTriggered, function(originPos: Vector3)
-		MonsterService.Investigate(originPos)
+		if isOnDuty() then
+			MonsterService.Investigate(originPos)
+		end
 	end)
 
 	_trove:Connect(ReviveService.AllPlayersDowned, function()
@@ -1027,7 +1048,10 @@ function MonsterService.Start()
 	-- Perception & Combat loop
 	_trove:Add(task.spawn(function()
 		while true do
-			task.wait(0.18)
+			RoundClock.Wait(0.18)
+			if not isOnDuty() then
+				continue
+			end
 			local mRoot = _monsterRoot
 			local hum = _monsterHumanoid
 			if mRoot == nil or hum == nil then
@@ -1035,7 +1059,7 @@ function MonsterService.Start()
 			end
 
 			if _state == "Stunned" then
-				if os.clock() >= _stunUntil then
+				if RoundClock.Now() >= _stunUntil then
 					local farPos = getFarthestWaypointPos(mRoot.Position)
 					if farPos ~= nil and _monsterModel ~= nil then
 						_monsterModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
@@ -1059,14 +1083,14 @@ function MonsterService.Start()
 				if seenRoot ~= nil and seenRoot:IsA("BasePart") then
 					_lastKnownTargetPos = seenRoot.Position
 				end
-				_lastSeenTime = os.clock()
+				_lastSeenTime = RoundClock.Now()
 				setState("Chase")
 			elseif _state == "Chase" then
 				local target = _chaseTarget
 				if
 					target == nil
 					or not isPlayerTargetable(target)
-					or os.clock() - _lastSeenTime > GameConfig.MONSTER_MEMORY_SECONDS
+					or RoundClock.Now() - _lastSeenTime > GameConfig.MONSTER_MEMORY_SECONDS
 				then
 					_chaseTarget = nil
 					_lastKnownTargetPos = nil
@@ -1091,7 +1115,8 @@ function MonsterService.Start()
 					if
 						dist <= GameConfig.MONSTER_ATTACK_RANGE
 						and dy <= 7.0
-						and os.clock() - _lastAttackTime >= GameConfig.MONSTER_ATTACK_COOLDOWN
+						and RoundClock.Now() - _lastAttackTime
+							>= GameConfig.MONSTER_ATTACK_COOLDOWN
 					then
 						if tHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD then
 							task.spawn(performFinisher, target)
@@ -1112,20 +1137,28 @@ function MonsterService.Start()
 	_trove:Add(task.spawn(function()
 		local lastVisitedWp: BasePart? = nil
 		local lastChasePos = Vector3.zero
-		local chaseStuckSince = os.clock()
+		local chaseStuckSince = RoundClock.Now()
 
 		while true do
 			local hum = _monsterHumanoid
 			local mRoot = _monsterRoot
+			if not isOnDuty() then
+				if hum and mRoot then
+					hum:MoveTo(mRoot.Position)
+					setLocomotionTrack(nil)
+				end
+				RoundClock.Wait(0.4)
+				continue
+			end
 			if hum == nil or mRoot == nil then
-				task.wait(0.4)
+				RoundClock.Wait(0.4)
 				continue
 			end
 
 			if _state == "Stunned" or _combatLock then
 				hum.WalkSpeed = 0
 				setLocomotionTrack(nil)
-				task.wait(0.15)
+				RoundClock.Wait(0.15)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
 				tryBreachClosedWarehouseGate()
 				local pAttr = Workspace:GetAttribute("Bal_Pressure")
@@ -1146,10 +1179,10 @@ function MonsterService.Start()
 					local stuck = false
 					if (mRoot.Position - lastChasePos).Magnitude > 0.85 then
 						lastChasePos = mRoot.Position
-						chaseStuckSince = os.clock()
-					elseif os.clock() - chaseStuckSince > 0.75 then
+						chaseStuckSince = RoundClock.Now()
+					elseif RoundClock.Now() - chaseStuckSince > 0.75 then
 						stuck = true
-						chaseStuckSince = os.clock()
+						chaseStuckSince = RoundClock.Now()
 					end
 
 					if stuck then
@@ -1161,18 +1194,18 @@ function MonsterService.Start()
 					end
 
 					local canDirectWalk = not stuck
-						and os.clock() >= _directMoveBlockedUntil
+						and RoundClock.Now() >= _directMoveBlockedUntil
 						and hasClearWalkCorridor(mRoot.Position, char, tRoot.Position)
 
 					if canDirectWalk then
 						hum:MoveTo(tRoot.Position)
-						task.wait(0.2)
+						RoundClock.Wait(0.2)
 					else
 						local goal = _lastKnownTargetPos or tRoot.Position
 						moveAlongPath(goal, 2.2, true, "Chase")
 					end
 				else
-					task.wait(0.2)
+					RoundClock.Wait(0.2)
 				end
 			elseif _state == "Investigate" and _investigateTarget ~= nil then
 				tryBreachClosedWarehouseGate()
@@ -1212,7 +1245,7 @@ function MonsterService.Start()
 					moveAlongPath(targetWp.Position, patrolMaxSeconds, true, "Patrol")
 				else
 					setLocomotionTrack(nil)
-					task.wait(1)
+					RoundClock.Wait(1)
 				end
 			end
 		end

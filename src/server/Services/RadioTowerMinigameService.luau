@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -391,7 +393,7 @@ end
 local function updateCartVisuals()
 	if _empEmitter ~= nil and _empEmitter.Parent ~= nil then
 		local light = _empEmitter:FindFirstChildOfClass("PointLight")
-		local isOverheat = os.clock() < _empOverheatUntil
+		local isOverheat = RoundClock.Now() < _empOverheatUntil
 		if _wireCutSocket ~= nil then
 			_empEmitter.Color = Color3.fromRGB(255, 70, 60)
 		elseif isOverheat then
@@ -463,7 +465,7 @@ local function getAntennaTargetFreq(ant: AntennaState, now: number): number
 end
 
 local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
-	local now = os.clock()
+	local now = RoundClock.Now()
 	local antennasSummary = {}
 	local tunedCount = 0
 	for _, ant in ipairs(_antennas) do
@@ -655,7 +657,7 @@ local function spawnStowaway()
 	end
 	_stowawaySpawned = true
 	_stowawayHp = Tuning.Stowaway.Health
-	_lastStowawaySwipe = os.clock()
+	_lastStowawaySwipe = RoundClock.Now()
 
 	local assets = ServerStorage:FindFirstChild("Assets")
 	local rigFolder = if assets ~= nil then assets:FindFirstChild("MonsterRig") else nil
@@ -703,6 +705,9 @@ local function spawnStowaway()
 		prompt.Parent = root
 
 		_roundTrove:Connect(prompt.Triggered, function(plr: Player)
+			if RoundClock.IsPaused() then
+				return
+			end
 			if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
 				return
 			end
@@ -755,10 +760,13 @@ local function clearAllRubble(notice: string)
 end
 
 local function triggerEmpDischarge(player: Player)
+	if RoundClock.IsPaused() then
+		return
+	end
 	if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
 		return
 	end
-	local now = os.clock()
+	local now = RoundClock.Now()
 	if now < _empOverheatUntil or _wireCutSocket ~= nil then
 		return
 	end
@@ -851,7 +859,7 @@ local function handlePumpBeat(player: Player)
 	if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
 		return
 	end
-	if os.clock() < _empOverheatUntil then
+	if RoundClock.Now() < _empOverheatUntil then
 		return
 	end
 	-- Качать можно только встав на передний или задний рычаг (после «Слезть» ритм не срабатывает)
@@ -859,7 +867,7 @@ local function handlePumpBeat(player: Player)
 		return
 	end
 
-	local now = os.clock()
+	local now = RoundClock.Now()
 	local beatInterval = Tuning.Pump.BeatInterval
 	local elapsed = now - _beatOrigin
 	local nearestBeat = math.floor(elapsed / beatInterval + 0.5)
@@ -937,7 +945,7 @@ local function computeDriveForPlayer(player: Player?): number
 	if player == nil or player.Parent == nil or ReviveService.IsDowned(player) then
 		return 0
 	end
-	local now = os.clock()
+	local now = RoundClock.Now()
 	local currentBeat = math.floor((now - _beatOrigin) / Tuning.Pump.BeatInterval)
 	local lastBeat = _lastPumpBeatIdx[player] or -999
 	if currentBeat - lastBeat > 2 then
@@ -1042,6 +1050,9 @@ local function finishRound(success: boolean, reason: string)
 end
 
 local function handleMinigameAction(player: Player, payload: unknown)
+	if RoundClock.IsPaused() then
+		return
+	end
 	if not _active or typeof(payload) ~= "table" or not isParticipant(player) then
 		return
 	end
@@ -1206,7 +1217,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 
 	_cartSpeed = 0
 	_currentZone = "Depot"
-	_beatOrigin = os.clock()
+	_beatOrigin = RoundClock.Now()
 	_pumpOccupants = { Front = nil, Back = nil }
 	table.clear(_pumpScores)
 	table.clear(_lastPumpBeatIdx)
@@ -1242,7 +1253,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	_signal50Hinted = false
 	_signal90Hinted = false
 	_pressure = 0
-	_pressureChangedAt = os.clock()
+	_pressureChangedAt = RoundClock.Now()
 	_reliefUntil = 0
 	_stingerActive = false
 	_segmentsCleared = 0
@@ -1261,6 +1272,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			else nil
 		if prompt ~= nil then
 			_roundTrove:Connect(prompt.Triggered, function(plr: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
 					return
 				end
@@ -1292,6 +1306,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		else nil
 	if fusePrompt ~= nil then
 		_roundTrove:Connect(fusePrompt.Triggered, function(plr: Player)
+			if RoundClock.IsPaused() then
+				return
+			end
 			if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
 				return
 			end
@@ -1331,6 +1348,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		if wPrompt ~= nil then
 			wPrompt.Enabled = false
 			_roundTrove:Connect(wPrompt.Triggered, function(plr: Player)
+				if RoundClock.IsPaused() then
+					return
+				end
 				if not _active or _wireCutSocket ~= sockName or ReviveService.IsDowned(plr) then
 					return
 				end
@@ -1367,6 +1387,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 					setIndicator(disp, Color3.fromRGB(53, 224, 255), true)
 					bPrompt.Enabled = true
 					_roundTrove:Connect(bPrompt.Triggered, function(plr: Player)
+						if RoundClock.IsPaused() then
+							return
+						end
 						if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
 							return
 						end
@@ -1374,7 +1397,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 							return
 						end
 						bState.Stock -= 1
-						bState.RestockAt = os.clock() + Tuning.Fuse.BoothRestock
+						bState.RestockAt = RoundClock.Now() + Tuning.Fuse.BoothRestock
 						setCarryingFuse(plr, true)
 						if bState.Stock <= 0 then
 							bPrompt.Enabled = false
@@ -1415,6 +1438,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			if bPrompt ~= nil then
 				bPrompt.Enabled = true
 				_roundTrove:Connect(bPrompt.Triggered, function(plr: Player)
+					if RoundClock.IsPaused() then
+						return
+					end
 					if
 						not _active
 						or _tunnelBreakerDone
@@ -1454,6 +1480,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			if lPrompt ~= nil then
 				lPrompt.Enabled = true
 				_roundTrove:Connect(lPrompt.Triggered, function(plr: Player)
+					if RoundClock.IsPaused() then
+						return
+					end
 					if not _active or _branchLocked or not isParticipant(plr) then
 						return
 					end
@@ -1486,6 +1515,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 					if rPrompt ~= nil then
 						rPrompt.Enabled = true
 						_roundTrove:Connect(rPrompt.Triggered, function(plr: Player)
+							if RoundClock.IsPaused() then
+								return
+							end
 							if
 								not _active
 								or _rubbleLeft[piece.Name] == nil
@@ -1555,6 +1587,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 						if aPrompt ~= nil then
 							aPrompt.Enabled = false
 							_roundTrove:Connect(aPrompt.Triggered, function(plr: Player)
+								if RoundClock.IsPaused() then
+									return
+								end
 								if
 									not _active
 									or _phase ~= "FinalAntennas"
@@ -1618,7 +1653,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		GetCartCFrame = getCartCF,
 		GetSabotageTarget = function(fromPos: Vector3): RadioTowerHordeService.SabotageTarget?
 			if _phase == "FinalAntennas" then
-				local now = os.clock()
+				local now = RoundClock.Now()
 				local bestAnt: AntennaState? = nil
 				local bestD = math.huge
 				for _, ant in ipairs(_antennas) do
@@ -1712,7 +1747,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			return
 		end
 		local clampedDt = math.min(dt, 0.1)
-		local now = os.clock()
+		local now = RoundClock.Now()
 
 		-- Отцепляем качальщиков, если отошли от дрезины или упали
 		local pumpDropped = false
@@ -1880,7 +1915,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		local spawnAcc = 0
 		local lastEmpForce = 0
 		while _active do
-			task.wait(tickStep)
+			RoundClock.Wait(tickStep)
 			if not _active then
 				break
 			end
@@ -1888,7 +1923,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				continue
 			end
 
-			local now = os.clock()
+			local now = RoundClock.Now()
 			_currentZone = detectZoneFromLocal(getLocalCartPos())
 
 			-- Проверяем команду пульта Pult_ForceEmpReady
@@ -2174,7 +2209,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 						_stingerActive = false
 						if _active then
 							_pressure = 3
-							_pressureChangedAt = os.clock()
+							_pressureChangedAt = RoundClock.Now()
 						end
 					end)
 				elseif not _stingerActive then

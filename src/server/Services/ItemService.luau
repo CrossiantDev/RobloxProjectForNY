@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
@@ -74,7 +76,7 @@ local function syncFlashlightAccessory(player: Player)
 end
 
 local function computeSpeedMultiplier(player: Player): number
-	local now = os.clock()
+	local now = RoundClock.Now()
 	if now < (_thermosUntil[player] or 0) then
 		return GameConfig.THERMOS_SPEED_MULTIPLIER
 	end
@@ -223,7 +225,7 @@ local function spawnFirecrackerProp(originPos: Vector3, targetPos: Vector3, fuse
 		{ CFrame = endCf }
 	):Play()
 
-	task.delay(fuseSeconds, function()
+	RoundClock.Delay(fuseSeconds, function()
 		if clone.Parent ~= nil then
 			clone:Destroy()
 		end
@@ -290,7 +292,7 @@ local function useFirecracker(player: Player): (boolean, string)
 		FuseSeconds = fuse,
 	})
 
-	task.delay(fuse, function()
+	RoundClock.Delay(fuse, function()
 		local stunned = stunActiveMonster(
 			targetPos,
 			GameConfig.FIRECRACKER_STUN_RANGE,
@@ -323,6 +325,14 @@ local function useFirecracker(player: Player): (boolean, string)
 	return true, "Новогодняя петарда запущена!"
 end
 
+function ItemService.WarmPlayer(player: Player, duration: number)
+	local expires = math.max(_thermosUntil[player] or 0, RoundClock.Now() + duration)
+	_thermosUntil[player] = expires
+	player:SetAttribute("ThermosUntil", Workspace:GetServerTimeNow() + expires - RoundClock.Now())
+	setColdLevel(player, 0)
+	applyPlayerWalkSpeed(player)
+end
+
 local function useHotThermos(player: Player): (boolean, string)
 	if not InventoryService.HasItem(player, "HotThermos") then
 		return false, "Нет термоса с чаем"
@@ -331,13 +341,7 @@ local function useHotThermos(player: Player): (boolean, string)
 		return false, "Не удалось использовать термос"
 	end
 
-	_thermosUntil[player] = os.clock() + GameConfig.THERMOS_DURATION_SECONDS
-	player:SetAttribute(
-		"ThermosUntil",
-		Workspace:GetServerTimeNow() + GameConfig.THERMOS_DURATION_SECONDS
-	)
-	setColdLevel(player, 0)
-	applyPlayerWalkSpeed(player)
+	ItemService.WarmPlayer(player, GameConfig.THERMOS_DURATION_SECONDS)
 
 	broadcastItemEffect({
 		Kind = "HotThermos",
@@ -378,6 +382,16 @@ function ItemService.Init()
 end
 
 function ItemService.Start()
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Paused"), function()
+		if not RoundClock.IsPaused() then
+			for player, expires in _thermosUntil do
+				local remaining = expires - RoundClock.Now()
+				if remaining > 0 then
+					player:SetAttribute("ThermosUntil", Workspace:GetServerTimeNow() + remaining)
+				end
+			end
+		end
+	end)
 	local function onPlayerAdded(player: Player)
 		_battery[player] = GameConfig.FLASHLIGHT_MAX_BATTERY
 		_flashlightOn[player] = false
@@ -395,7 +409,7 @@ function ItemService.Start()
 		player:SetAttribute("SpeedMultiplier", 1)
 
 		_trove:Connect(player.CharacterAdded, function()
-			task.wait(0.25)
+			RoundClock.Wait(0.25)
 			syncFlashlightAccessory(player)
 			applyPlayerWalkSpeed(player)
 		end)
@@ -442,7 +456,7 @@ function ItemService.Start()
 	local useFn = RemoteNames.GetFunction(RemoteNames.Functions.UseItem)
 	if useFn ~= nil then
 		useFn.OnServerInvoke = function(player: Player, rawItemId: unknown)
-			local now = os.clock()
+			local now = RoundClock.Now()
 			if now - (_lastUseTime[player] or 0) < USE_COOLDOWN_SECONDS then
 				return {
 					Success = false,
@@ -451,6 +465,9 @@ function ItemService.Start()
 			end
 			_lastUseTime[player] = now
 
+			if RoundClock.IsPaused() then
+				return { Success = false, Message = "Технический перерыв" }
+			end
 			if typeof(rawItemId) ~= "string" then
 				return {
 					Success = false,
@@ -490,10 +507,8 @@ function ItemService.Start()
 
 	_trove:Add(task.spawn(function()
 		while true do
-			task.wait(TICK_INTERVAL)
-			local now = os.clock()
-			local monsterPos = getActiveMonsterPosition(nil)
-			local _ = monsterPos
+			RoundClock.Wait(TICK_INTERVAL)
+			local now = RoundClock.Now()
 			radarAcc += TICK_INTERVAL
 			local sendRadar = radarAcc >= RADAR_INTERVAL
 			if sendRadar then

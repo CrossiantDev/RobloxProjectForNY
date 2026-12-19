@@ -1,5 +1,7 @@
 --!strict
 
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -130,7 +132,7 @@ function ReviveService.IsAllDownedPending(): boolean
 end
 
 function ReviveService.IsImmune(player: Player): boolean
-	return os.clock() < (_immuneUntil[player] or 0)
+	return RoundClock.Now() < (_immuneUntil[player] or 0)
 end
 
 function ReviveService.GetAlivePlayers(): { Player }
@@ -154,7 +156,7 @@ function ReviveService.RevivePlayer(player: Player)
 	_resetSeq += 1
 	_pendingRun = nil
 	_downed[player] = false
-	_immuneUntil[player] = os.clock() + IMMUNITY_AFTER_REVIVE_SECONDS
+	_immuneUntil[player] = RoundClock.Now() + IMMUNITY_AFTER_REVIVE_SECONDS
 	player:SetAttribute("IsDowned", false)
 	clearPrompt(player)
 	RagdollService.Unragdoll(player)
@@ -194,6 +196,9 @@ function ReviveService.DownPlayer(player: Player)
 	_prompts[player] = prompt
 
 	prompt.Triggered:Connect(function(rescuer: Player)
+		if RoundClock.IsPaused() then
+			return
+		end
 		if rescuer ~= player and not _downed[rescuer] then
 			ReviveService.RevivePlayer(player)
 			DialogueService.TriggerPlayerRevived()
