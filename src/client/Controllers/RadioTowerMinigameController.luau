@@ -47,6 +47,7 @@ local PALETTE = {
 
 local EMP_ACTION = "RadioTowerTriggerEmp"
 local PUMP_ACTION = "RadioTowerPumpBeat"
+local TUNE_ACTION = "RadioTowerTune"
 local FREQ_SLIDE_SPEED = 6.8 -- МГц в секунду при удержании кнопки
 
 local _trove = Trove.new()
@@ -60,6 +61,10 @@ local _zone = "Depot"
 local _empPct = 35
 local _empOverheat = 0
 local _wireCut = false
+local _repairSocket: string? = nil
+local _repairPrompt: ProximityPrompt? = nil
+local _repairInput: InputObject? = nil
+local _repairStarted = 0
 local _nearCart = false
 local _onPump = false
 local _blackout = false
@@ -70,10 +75,14 @@ local _lastAudioStinger = false
 
 -- Ритм-качалка
 local _beatInterval = Tuning.Pump.BeatInterval
-local _beatPhase = 0
+local _beatOrigin = 0
+local _goodZone: Frame? = nil
+local _perfectZone: Frame? = nil
 local _lastPumpTap = 0
 local _lastEmpTap = 0
 local _coilPhase = 0
+local _fadedCart: Instance? = nil
+local _fadedParts: { [BasePart]: number } = {}
 
 -- Настройка частоты антенны
 local _tuningAntennaName: string? = nil
@@ -121,6 +130,7 @@ local _antProgLabel: TextLabel? = nil
 
 local _noticeLabel: TextLabel? = nil
 local _noticeSeq = 0
+local _noticePending = false
 
 local _briefingModal: Frame? = nil
 local _briefingTitle: TextLabel? = nil
@@ -164,9 +174,11 @@ local function showNotice(text: string, isAlert: boolean)
 	local seq = _noticeSeq
 	_noticeLabel.Text = text
 	_noticeLabel.BackgroundColor3 = if isAlert then PALETTE.SovietRed else PALETTE.DarkWood
-	_noticeLabel.Visible = true
+	_noticePending = true
+	_noticeLabel.Visible = Players.LocalPlayer.PlayerGui:GetAttribute("CornerQuipVisible") ~= true
 	task.delay(4.2, function()
 		if _noticeSeq == seq and _noticeLabel ~= nil then
+			_noticePending = false
 			_noticeLabel.Visible = false
 		end
 	end)
@@ -179,7 +191,9 @@ local function showPumpGrade(grade: string)
 	_pumpGradeSeq += 1
 	local seq = _pumpGradeSeq
 	if grade == "Perfect" then
-		_pumpGradeLabel.Text = "ИДЕАЛЬНО! +ЭМП"
+		_pumpGradeLabel.Text = if _wireCut or _empPct >= 100
+			then "ИДЕАЛЬНО!"
+			else "ИДЕАЛЬНО! +ЭМП"
 		_pumpGradeLabel.TextColor3 = PALETTE.EmpBright
 		AudioController.PlaySfx("RadarBeep", { PlaybackSpeed = 1.35, VolumeScale = 0.65 })
 	elseif grade == "Good" then
@@ -201,6 +215,7 @@ end
 
 local function canUseEmp(): boolean
 	return _isActive
+		and not Workspace:GetAttribute("Paused")
 		and _empPct >= 25
 		and _empOverheat <= 0
 		and not _wireCut
@@ -220,8 +235,64 @@ local function trySendEmp()
 	sendAction({ Action = "RadioTower_Emp" })
 end
 
+local function availableRepair(): ProximityPrompt?
+	if
+		not _wireCut
+		or not _repairSocket
+		or not _nearCart
+		or Workspace:GetAttribute("Paused")
+		or Players.LocalPlayer:GetAttribute("IsDowned")
+		or _tuningAntennaName
+	then
+		return nil
+	end
+	local char = Players.LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local stage = Workspace:FindFirstChild("RadioTowerStage")
+	local cart = stage and stage:FindFirstChild("RailCart")
+	local wire = cart and cart:FindFirstChild(_repairSocket)
+	if
+		root
+		and root:IsA("BasePart")
+		and wire
+		and wire:IsA("BasePart")
+		and (root.Position - wire.Position).Magnitude <= Tuning.Wire.RepairDistance
+	then
+		local prompt = wire:FindFirstChildOfClass("ProximityPrompt")
+		return if prompt and prompt.Enabled then prompt else nil
+	end
+	return nil
+end
+
+local function endRepair()
+	local prompt = _repairPrompt
+	_repairInput = nil
+	_repairPrompt = nil
+	if prompt and prompt.Parent then
+		prompt:InputHoldEnd()
+	end
+end
+
+local function beginRepair(input: InputObject)
+	if _repairInput then
+		return
+	end
+	local prompt = availableRepair()
+	if not prompt then
+		return
+	end
+	_repairInput = input
+	_repairPrompt = prompt
+	_repairStarted = os.clock()
+	prompt:InputHoldBegin()
+end
+
 local function canPumpNow(): boolean
-	return _isActive and _onPump and _tuningAntennaName == nil and _empOverheat <= 0
+	return _isActive
+		and not Workspace:GetAttribute("Paused")
+		and _onPump
+		and _tuningAntennaName == nil
+		and _empOverheat <= 0
 end
 
 local function trySendPumpBeat()
@@ -256,7 +327,7 @@ local function bindKeys(shouldBind: boolean)
 				trySendEmp()
 			end
 			return Enum.ContextActionResult.Pass
-		end, false, Enum.KeyCode.Q)
+		end, false, Enum.KeyCode.Q, Enum.KeyCode.ButtonR1)
 
 		ContextActionService:BindAction(PUMP_ACTION, function(_name, inputState)
 			if inputState == Enum.UserInputState.Begin then
@@ -264,7 +335,23 @@ local function bindKeys(shouldBind: boolean)
 			end
 			return Enum.ContextActionResult.Pass
 		end, false, Enum.KeyCode.R)
+
+		ContextActionService:BindActionAtPriority(
+			TUNE_ACTION,
+			function()
+				return if _tuningAntennaName
+					then Enum.ContextActionResult.Sink
+					else Enum.ContextActionResult.Pass
+			end,
+			false,
+			Enum.ContextActionPriority.High.Value,
+			Enum.KeyCode.A,
+			Enum.KeyCode.D,
+			Enum.KeyCode.Left,
+			Enum.KeyCode.Right
+		)
 	else
+		ContextActionService:UnbindAction(TUNE_ACTION)
 		ContextActionService:UnbindAction(EMP_ACTION)
 		ContextActionService:UnbindAction(PUMP_ACTION)
 	end
@@ -571,10 +658,11 @@ local function updateAntennaModalVisuals()
 	local bandW = Tuning.Final.BandWidth
 
 	if _antTitleLabel ~= nil then
-		_antTitleLabel.Text = "НАСТРОЙКА: " .. string.upper(info.Title)
+		_antTitleLabel.Text = "Антенна • " .. info.Title
 		local ok, col = pcall(Color3.fromHex, info.ColorHex)
 		if ok and typeof(col) == "Color3" then
 			_antTitleLabel.BackgroundColor3 = col
+			_antTitleLabel.TextColor3 = PALETTE.Ink
 		end
 	end
 
@@ -631,7 +719,7 @@ local function buildGui(playerGui: PlayerGui)
 	local panel = Instance.new("Frame")
 	panel.Name = "RadioTowerPanel"
 	panel.Visible = false
-	panel.Position = UDim2.fromScale(0.015, 0.18)
+	panel.Position = UDim2.fromScale(0.015, 0.21)
 	panel.Size = UDim2.fromScale(0.31, 0.34)
 	panel.BackgroundColor3 = PALETTE.Paper
 	panel.BorderSizePixel = 0
@@ -700,6 +788,7 @@ local function buildGui(playerGui: PlayerGui)
 	routeLbl.Font = Enum.Font.GothamBold
 	routeLbl.TextScaled = true
 	routeLbl.TextColor3 = PALETTE.CreamText
+	routeLbl.TextStrokeTransparency = 0.25
 	routeLbl.Text = "ПУТЬ: 0%"
 	routeLbl.Parent = routeTrack
 	addTextConstraint(routeLbl, 9, 14)
@@ -743,6 +832,7 @@ local function buildGui(playerGui: PlayerGui)
 	empLbl.Font = Enum.Font.GothamBold
 	empLbl.TextScaled = true
 	empLbl.TextColor3 = PALETTE.CreamText
+	empLbl.TextStrokeTransparency = 0.2
 	empLbl.Text = "ЭМП: 35%"
 	empLbl.Parent = empTrack
 	addTextConstraint(empLbl, 9, 14)
@@ -813,7 +903,7 @@ local function buildGui(playerGui: PlayerGui)
 	local antRow = Instance.new("Frame")
 	antRow.Name = "AntennaStatusRow"
 	antRow.Visible = false
-	antRow.Position = UDim2.fromScale(0.015, 0.53)
+	antRow.Position = UDim2.fromScale(0.015, 0.565)
 	antRow.Size = UDim2.fromScale(0.31, 0.085)
 	antRow.BackgroundColor3 = PALETTE.DarkWood
 	antRow.BorderSizePixel = 0
@@ -844,8 +934,12 @@ local function buildGui(playerGui: PlayerGui)
 	empBtn.Name = "EmpButton"
 	empBtn.Visible = false
 	empBtn.ZIndex = 30
-	empBtn.Position = UDim2.fromScale(0.75, 0.40)
-	empBtn.Size = UDim2.new(0.22, 0, 0, 48)
+	empBtn.Position = UDim2.fromScale(0.765, 0.35)
+	empBtn.Size = UDim2.fromScale(0.215, 0.175)
+	local empBounds = Instance.new("UISizeConstraint")
+	empBounds.MinSize = Vector2.new(0, 48)
+	empBounds.MaxSize = Vector2.new(320, 78)
+	empBounds.Parent = empBtn
 	empBtn.BackgroundColor3 = PALETTE.EmpCyan
 	empBtn.Font = Enum.Font.GothamBold
 	empBtn.TextScaled = true
@@ -857,8 +951,30 @@ local function buildGui(playerGui: PlayerGui)
 	addTextConstraint(empBtn, 10, 16)
 	_empBtn = empBtn
 
-	_trove:Connect(empBtn.Activated, function()
-		trySendEmp()
+	_trove:Connect(empBtn.InputBegan, function(input: InputObject)
+		if
+			input.UserInputType ~= Enum.UserInputType.Touch
+			and input.UserInputType ~= Enum.UserInputType.MouseButton1
+		then
+			return
+		end
+		if _wireCut then
+			beginRepair(input)
+		else
+			trySendEmp()
+		end
+	end)
+	_trove:Connect(UserInputService.InputEnded, function(input: InputObject)
+		if input == _repairInput then
+			endRepair()
+		end
+	end)
+	_trove:Connect(UserInputService.WindowFocusReleased, endRepair)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Paused"), function()
+		if Workspace:GetAttribute("Paused") then
+			endRepair()
+			_freqHoldDir = 0
+		end
 	end)
 
 	-- 3. Нижняя панель ритм-качалки (между джойстиком и прыжком)
@@ -867,8 +983,12 @@ local function buildGui(playerGui: PlayerGui)
 	pumpPanel.Visible = false
 	pumpPanel.ZIndex = 24
 	pumpPanel.AnchorPoint = Vector2.new(0.5, 1)
-	pumpPanel.Position = UDim2.fromScale(0.5, 0.96)
-	pumpPanel.Size = UDim2.fromScale(0.42, 0.23)
+	pumpPanel.Position = UDim2.fromScale(0.50, 0.985)
+	pumpPanel.Size = UDim2.fromScale(0.42, 0.31)
+	local pumpBounds = Instance.new("UISizeConstraint")
+	pumpBounds.MinSize = Vector2.new(245, 86)
+	pumpBounds.MaxSize = Vector2.new(620, 140)
+	pumpBounds.Parent = pumpPanel
 	pumpPanel.BackgroundColor3 = PALETTE.DarkWood
 	pumpPanel.BackgroundTransparency = 0.08
 	pumpPanel.BorderSizePixel = 0
@@ -895,8 +1015,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local beatTrack = Instance.new("Frame")
 	beatTrack.Name = "BeatTrack"
-	beatTrack.Position = UDim2.fromScale(0.05, 0.10)
-	beatTrack.Size = UDim2.fromScale(0.90, 0.24)
+	beatTrack.Position = UDim2.fromScale(0.04, 0.07)
+	beatTrack.Size = UDim2.fromScale(0.92, 0.21)
 	beatTrack.BackgroundColor3 = Color3.fromRGB(30, 34, 42)
 	beatTrack.BorderSizePixel = 0
 	beatTrack.Parent = pumpPanel
@@ -904,12 +1024,11 @@ local function buildGui(playerGui: PlayerGui)
 	addStroke(beatTrack, PALETTE.Slate, 1.5)
 
 	-- Зелёная зона GOOD по центру
-	local goodSpan = math.clamp((Tuning.Pump.GoodWindow * 2) / Tuning.Pump.BeatInterval, 0.15, 0.55)
 	local goodZone = Instance.new("Frame")
 	goodZone.Name = "GoodZone"
 	goodZone.AnchorPoint = Vector2.new(0.5, 0.5)
 	goodZone.Position = UDim2.fromScale(0.5, 0.5)
-	goodZone.Size = UDim2.fromScale(goodSpan, 0.85)
+	_goodZone = goodZone
 	goodZone.BackgroundColor3 = PALETTE.PineGreen
 	goodZone.BackgroundTransparency = 0.25
 	goodZone.BorderSizePixel = 0
@@ -917,13 +1036,11 @@ local function buildGui(playerGui: PlayerGui)
 	addCorner(goodZone, 5)
 
 	-- Яркая центральная зона PERFECT
-	local perfSpan =
-		math.clamp((Tuning.Pump.PerfectWindow * 2) / Tuning.Pump.BeatInterval, 0.06, 0.30)
 	local perfZone = Instance.new("Frame")
 	perfZone.Name = "PerfectZone"
 	perfZone.AnchorPoint = Vector2.new(0.5, 0.5)
 	perfZone.Position = UDim2.fromScale(0.5, 0.5)
-	perfZone.Size = UDim2.fromScale(perfSpan, 0.92)
+	_perfectZone = perfZone
 	perfZone.BackgroundColor3 = PALETTE.EmpCyan
 	perfZone.BackgroundTransparency = 0.15
 	perfZone.BorderSizePixel = 0
@@ -948,8 +1065,8 @@ local function buildGui(playerGui: PlayerGui)
 	-- Крупная сенсорная кнопка КАЧАТЬ В ТАКТ
 	local pumpBtn = Instance.new("TextButton")
 	pumpBtn.Name = "PumpTapButton"
-	pumpBtn.Position = UDim2.fromScale(0.05, 0.42)
-	pumpBtn.Size = UDim2.fromScale(0.68, 0.50)
+	pumpBtn.Position = UDim2.fromScale(0.04, 0.36)
+	pumpBtn.Size = UDim2.fromScale(0.66, 0.57)
 	pumpBtn.BackgroundColor3 = PALETTE.PineGreen
 	pumpBtn.Font = Enum.Font.GothamBlack
 	pumpBtn.TextScaled = true
@@ -961,14 +1078,24 @@ local function buildGui(playerGui: PlayerGui)
 	addTextConstraint(pumpBtn, 11, 20)
 	_pumpBtn = pumpBtn
 
-	_trove:Connect(pumpBtn.Activated, function()
-		trySendPumpBeat()
+	_trove:Connect(pumpBtn.InputBegan, function(input: InputObject)
+		if
+			input.UserInputType == Enum.UserInputType.Touch
+			or input.UserInputType == Enum.UserInputType.MouseButton1
+		then
+			trySendPumpBeat()
+		end
+	end)
+	_trove:Connect(pumpBtn.Activated, function(input: InputObject)
+		if input.KeyCode == Enum.KeyCode.ButtonA then
+			trySendPumpBeat()
+		end
 	end)
 
 	local leavePumpBtn = Instance.new("TextButton")
 	leavePumpBtn.Name = "LeavePumpButton"
-	leavePumpBtn.Position = UDim2.fromScale(0.76, 0.42)
-	leavePumpBtn.Size = UDim2.fromScale(0.19, 0.50)
+	leavePumpBtn.Position = UDim2.fromScale(0.73, 0.36)
+	leavePumpBtn.Size = UDim2.fromScale(0.23, 0.57)
 	leavePumpBtn.BackgroundColor3 = PALETTE.SovietRed
 	leavePumpBtn.Font = Enum.Font.GothamBold
 	leavePumpBtn.TextScaled = true
@@ -981,10 +1108,6 @@ local function buildGui(playerGui: PlayerGui)
 	_leavePumpBtn = leavePumpBtn
 
 	_trove:Connect(leavePumpBtn.Activated, function()
-		_onPump = false
-		if _pumpPanel ~= nil then
-			_pumpPanel.Visible = false
-		end
 		sendAction({ Action = "RadioTower_LeavePump" })
 	end)
 
@@ -994,8 +1117,13 @@ local function buildGui(playerGui: PlayerGui)
 	antModal.Visible = false
 	antModal.ZIndex = 40
 	antModal.AnchorPoint = Vector2.new(0.5, 0.5)
-	antModal.Position = UDim2.fromScale(0.5, 0.50)
-	antModal.Size = UDim2.fromScale(0.62, 0.46)
+	antModal.Position = UDim2.fromScale(0.5, 0.59)
+	antModal.Size = UDim2.fromScale(0.61, 0.70)
+	antModal.Active = true
+	local antBounds = Instance.new("UISizeConstraint")
+	antBounds.MinSize = Vector2.new(0, 196)
+	antBounds.MaxSize = Vector2.new(720, 330)
+	antBounds.Parent = antModal
 	antModal.BackgroundColor3 = PALETTE.Paper
 	antModal.BorderSizePixel = 0
 	antModal.Parent = gui
@@ -1005,8 +1133,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local antTitle = Instance.new("TextLabel")
 	antTitle.Name = "AntTitle"
-	antTitle.Position = UDim2.fromScale(0.03, 0.05)
-	antTitle.Size = UDim2.fromScale(0.75, 0.16)
+	antTitle.Position = UDim2.fromScale(0.04, 0.05)
+	antTitle.Size = UDim2.fromScale(0.70, 0.15)
 	antTitle.BackgroundColor3 = PALETTE.SovietRed
 	antTitle.Font = Enum.Font.Code
 	antTitle.TextScaled = true
@@ -1019,8 +1147,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local antClose = Instance.new("TextButton")
 	antClose.Name = "AntClose"
-	antClose.Position = UDim2.fromScale(0.80, 0.05)
-	antClose.Size = UDim2.fromScale(0.17, 0.16)
+	antClose.Position = UDim2.fromScale(0.765, 0.05)
+	antClose.Size = UDim2.fromScale(0.195, 0.25)
 	antClose.BackgroundColor3 = PALETTE.DarkWood
 	antClose.Font = Enum.Font.GothamBold
 	antClose.TextScaled = true
@@ -1037,8 +1165,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local antFreqLbl = Instance.new("TextLabel")
 	antFreqLbl.Name = "AntFreqLabel"
-	antFreqLbl.Position = UDim2.fromScale(0.04, 0.24)
-	antFreqLbl.Size = UDim2.fromScale(0.92, 0.12)
+	antFreqLbl.Position = UDim2.fromScale(0.04, 0.21)
+	antFreqLbl.Size = UDim2.fromScale(0.70, 0.11)
 	antFreqLbl.BackgroundTransparency = 1
 	antFreqLbl.Font = Enum.Font.GothamBold
 	antFreqLbl.TextScaled = true
@@ -1051,8 +1179,8 @@ local function buildGui(playerGui: PlayerGui)
 	-- Шкала радиочастоты 88..108 МГц
 	local dialTrack = Instance.new("Frame")
 	dialTrack.Name = "DialTrack"
-	dialTrack.Position = UDim2.fromScale(0.04, 0.38)
-	dialTrack.Size = UDim2.fromScale(0.92, 0.17)
+	dialTrack.Position = UDim2.fromScale(0.04, 0.36)
+	dialTrack.Size = UDim2.fromScale(0.92, 0.14)
 	dialTrack.BackgroundColor3 = Color3.fromRGB(32, 38, 46)
 	dialTrack.BorderSizePixel = 0
 	dialTrack.Parent = antModal
@@ -1087,8 +1215,8 @@ local function buildGui(playerGui: PlayerGui)
 	-- Прогресс захвата волны
 	local progTrack = Instance.new("Frame")
 	progTrack.Name = "AntProgTrack"
-	progTrack.Position = UDim2.fromScale(0.04, 0.58)
-	progTrack.Size = UDim2.fromScale(0.92, 0.13)
+	progTrack.Position = UDim2.fromScale(0.04, 0.54)
+	progTrack.Size = UDim2.fromScale(0.92, 0.115)
 	progTrack.BackgroundColor3 = Color3.fromRGB(64, 54, 46)
 	progTrack.BorderSizePixel = 0
 	progTrack.Parent = antModal
@@ -1119,13 +1247,15 @@ local function buildGui(playerGui: PlayerGui)
 	-- Две крупные сенсорные кнопки удержания частоты
 	local leftBtn = Instance.new("TextButton")
 	leftBtn.Name = "FreqDownButton"
-	leftBtn.Position = UDim2.fromScale(0.04, 0.75)
-	leftBtn.Size = UDim2.fromScale(0.44, 0.20)
+	leftBtn.Position = UDim2.fromScale(0.04, 0.70)
+	leftBtn.Size = UDim2.fromScale(0.44, 0.25)
 	leftBtn.BackgroundColor3 = PALETTE.DarkWood
 	leftBtn.Font = Enum.Font.GothamBlack
 	leftBtn.TextScaled = true
 	leftBtn.TextColor3 = PALETTE.CreamText
-	leftBtn.Text = "◀ НИЖЕ (A)"
+	leftBtn.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Touch
+		then "◀ НИЖЕ"
+		else "◀ НИЖЕ (A)"
 	leftBtn.Parent = antModal
 	addCorner(leftBtn, 10)
 	addStroke(leftBtn, PALETTE.Amber, 2)
@@ -1133,13 +1263,15 @@ local function buildGui(playerGui: PlayerGui)
 
 	local rightBtn = Instance.new("TextButton")
 	rightBtn.Name = "FreqUpButton"
-	rightBtn.Position = UDim2.fromScale(0.52, 0.75)
-	rightBtn.Size = UDim2.fromScale(0.44, 0.20)
+	rightBtn.Position = UDim2.fromScale(0.52, 0.70)
+	rightBtn.Size = UDim2.fromScale(0.44, 0.25)
 	rightBtn.BackgroundColor3 = PALETTE.DarkWood
 	rightBtn.Font = Enum.Font.GothamBlack
 	rightBtn.TextScaled = true
 	rightBtn.TextColor3 = PALETTE.CreamText
-	rightBtn.Text = "ВЫШЕ (D) ▶"
+	rightBtn.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Touch
+		then "ВЫШЕ ▶"
+		else "ВЫШЕ (D) ▶"
 	rightBtn.Parent = antModal
 	addCorner(rightBtn, 10)
 	addStroke(rightBtn, PALETTE.Amber, 2)
@@ -1179,8 +1311,8 @@ local function buildGui(playerGui: PlayerGui)
 	notice.Visible = false
 	notice.ZIndex = 35
 	notice.AnchorPoint = Vector2.new(0.5, 0)
-	notice.Position = UDim2.fromScale(0.5, 0.08)
-	notice.Size = UDim2.fromScale(0.58, 0.08)
+	notice.Position = UDim2.fromScale(0.525, 0.018)
+	notice.Size = UDim2.fromScale(0.50, 0.15)
 	notice.BackgroundColor3 = PALETTE.DarkWood
 	notice.Font = Enum.Font.GothamBold
 	notice.TextScaled = true
@@ -1335,7 +1467,9 @@ local function updatePhaseBanner(
 			_phaseLabel.BackgroundColor3 = PALETTE.SovietRed
 			_phaseLabel.TextColor3 = PALETTE.CreamText
 		else
-			_phaseLabel.Text = "НАСЫПЬ • КАЧАЙТЕ ДРЕЗИНУ В ТАКТ"
+			_phaseLabel.Text = if zone == "Depot"
+				then "ДЕПО • ЗАЙМИТЕ РЫЧАГ"
+				else "НАСЫПЬ • КАЧАЙТЕ В ТАКТ"
 			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood
 			_phaseLabel.TextColor3 = PALETTE.CreamText
 		end
@@ -1392,6 +1526,55 @@ local function updatePhaseBanner(
 			else PALETTE.SovietRed
 		_phaseLabel.TextColor3 = PALETTE.CreamText
 	end
+end
+
+-- Hide only the six coil pieces between this camera and its character.
+-- Never change server transparency, collisions or another rider's view.
+local function fadeCoil(cart: Instance?)
+	if cart == _fadedCart then
+		return
+	end
+	for part, previous in pairs(_fadedParts) do
+		if part.Parent then
+			part.LocalTransparencyModifier = previous
+		end
+	end
+	table.clear(_fadedParts)
+	_fadedCart = cart
+	if cart then
+		for _, name in ipairs({
+			"CoilBase",
+			"CoilMast",
+			"CoilRing_1",
+			"CoilRing_2",
+			"CoilRing_3",
+			"EmpEmitter",
+		}) do
+			local part = cart:FindFirstChild(name)
+			if part and part:IsA("BasePart") then
+				_fadedParts[part] = part.LocalTransparencyModifier
+				part.LocalTransparencyModifier = 1
+			end
+		end
+	end
+end
+
+local function coilBlocksView(emitter: BasePart): boolean
+	local camera = Workspace.CurrentCamera
+	local character = Players.LocalPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not (_nearCart or _onPump) or not camera or not root or not root:IsA("BasePart") then
+		return false
+	end
+	local eye = camera.CFrame.Position
+	local target = root.Position + Vector3.new(0, 1.4, 0)
+	local ray = (target - eye) * Vector3.new(1, 0, 1)
+	local alpha = (emitter.Position - eye):Dot(ray) / math.max(0.01, ray:Dot(ray))
+	if alpha < -0.15 or alpha > 1 then
+		return false
+	end
+	local closest = eye:Lerp(target, math.max(0, alpha)) - emitter.Position
+	return closest.Y < 2.2 and closest.Y > -7 and closest.X ^ 2 + closest.Z ^ 2 < 2.8 ^ 2
 end
 
 local function applyState(data: { [string]: any })
@@ -1465,9 +1648,12 @@ local function applyState(data: { [string]: any })
 	end
 
 	if not active then
+		fadeCoil(nil)
 		_empPct = 0
 		_empOverheat = 0
 		_wireCut = false
+		_repairSocket = nil
+		endRepair()
 		_nearCart = false
 		_onPump = false
 		_tuningAntennaName = nil
@@ -1527,8 +1713,18 @@ local function applyState(data: { [string]: any })
 	if typeof(data.BeatInterval) == "number" and data.BeatInterval > 0.1 then
 		_beatInterval = data.BeatInterval
 	end
-	if typeof(data.BeatPhase) == "number" then
-		_beatPhase = data.BeatPhase % 1
+	if typeof(data.BeatOrigin) == "number" then
+		_beatOrigin = data.BeatOrigin
+	end
+	if _goodZone and _perfectZone then
+		_goodZone.Size = UDim2.fromScale(
+			math.min(1, 2 * (data.GoodWindow or Tuning.Pump.GoodWindow) / _beatInterval),
+			0.85
+		)
+		_perfectZone.Size = UDim2.fromScale(
+			math.min(1, 2 * (data.PerfectWindow or Tuning.Pump.PerfectWindow) / _beatInterval),
+			0.92
+		)
 	end
 
 	_phase = phase
@@ -1536,6 +1732,10 @@ local function applyState(data: { [string]: any })
 	_empPct = empPct
 	_empOverheat = empOverheat
 	_wireCut = wireCut
+	_repairSocket = if typeof(data.RepairSocket) == "string" then data.RepairSocket else nil
+	if _repairPrompt and availableRepair() ~= _repairPrompt then
+		endRepair()
+	end
 	_nearCart = data.NearCart == true
 	_onPump = data.OnPump == true
 	_pressure = pressure
@@ -1615,19 +1815,19 @@ local function applyState(data: { [string]: any })
 	end
 	if _statusBadge ~= nil then
 		if wireCut then
-			_statusBadge.Text = "ПОЧИНИ ПРОВОД НА ДРЕЗИНЕ!"
+			_statusBadge.Text = "НУЖЕН РЕМОНТ"
 			_statusBadge.BackgroundColor3 = PALETTE.SovietRed
 			_statusBadge.TextColor3 = PALETTE.CreamText
 		elseif stowaway then
-			_statusBadge.Text = "БЕЗБИЛЕТНИК НА КРЫШЕ!"
+			_statusBadge.Text = "БЕЗБИЛЕТНИК!"
 			_statusBadge.BackgroundColor3 = PALETTE.SovietRed
 			_statusBadge.TextColor3 = PALETTE.CreamText
 		elseif carryingFuse then
-			_statusBadge.Text = "В РУКАХ: ПРЕДОХРАНИТЕЛЬ"
+			_statusBadge.Text = "НЕСУ ПРЕДОХР."
 			_statusBadge.BackgroundColor3 = PALETTE.EmpBright
 			_statusBadge.TextColor3 = PALETTE.Ink
 		elseif fuses <= 0 then
-			_statusBadge.Text = "НЕТ ПРЕДОХРАНИТЕЛЕЙ! (Х0.5)"
+			_statusBadge.Text = "НЕТ ПРЕДОХРАНИТЕЛЕЙ"
 			_statusBadge.BackgroundColor3 = PALETTE.Amber
 			_statusBadge.TextColor3 = PALETTE.Ink
 		else
@@ -1669,11 +1869,18 @@ local function applyState(data: { [string]: any })
 		for idx, pill in ipairs(_antennaPills) do
 			local ant = antennasList[idx]
 			if ant ~= nil then
+				pill.TextColor3 = PALETTE.CreamText
 				if ant.Tuned then
 					pill.Text = string.format("А%d: ОК %dс", idx, ant.HoldLeft)
 					pill.BackgroundColor3 = PALETTE.PineGreen
+				elseif
+					ant.ActiveTunerId ~= 0 and ant.ActiveTunerId ~= Players.LocalPlayer.UserId
+				then
+					pill.Text = string.format("А%d · занята", idx)
+					pill.BackgroundColor3 = PALETTE.Slate
 				else
 					pill.Text = string.format("А%d: %d%%", idx, ant.TuneProgress)
+					pill.TextColor3 = PALETTE.Ink
 					local ok, col = pcall(Color3.fromHex, ant.ColorHex)
 					pill.BackgroundColor3 = if ok and typeof(col) == "Color3"
 						then col
@@ -1702,6 +1909,12 @@ local function applyState(data: { [string]: any })
 		_freqHoldDir = 0
 	end
 	updateAntennaModalVisuals()
+	if _panel then
+		_panel.Visible = _tuningAntennaName == nil
+	end
+	if _antennaRow then
+		_antennaRow.Visible = _antennaRow.Visible and _tuningAntennaName == nil
+	end
 
 	-- Видимость нижней панели качалки: ТОЛЬКО когда игрок встал на рычаг!
 	if _pumpPanel ~= nil then
@@ -1711,13 +1924,14 @@ local function applyState(data: { [string]: any })
 			_leavePumpBtn.Visible = true
 		end
 		if _pumpBtn ~= nil then
-			_pumpBtn.Size = UDim2.fromScale(0.68, 0.50)
 			if empOverheat > 0 then
 				_pumpBtn.BackgroundColor3 = PALETTE.OverheatOrange
 				_pumpBtn.Text = string.format("ПЕРЕГРЕВ (%dс)", empOverheat)
 			else
 				_pumpBtn.BackgroundColor3 = PALETTE.PineGreen
-				_pumpBtn.Text = "КАЧАТЬ В ТАКТ (R)"
+				_pumpBtn.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Touch
+					then "КАЧАТЬ В ТАКТ"
+					else "КАЧАТЬ В ТАКТ (R)"
 			end
 		end
 	end
@@ -1729,7 +1943,17 @@ local function applyState(data: { [string]: any })
 		if wireCut then
 			_empBtn.BackgroundColor3 = PALETTE.SovietRed
 			_empBtn.TextColor3 = PALETTE.CreamText
-			_empBtn.Text = "ПРОВОД ПЕРЕКУШЕН"
+			if _repairPrompt then
+				local progress =
+					math.clamp((os.clock() - _repairStarted) / Tuning.Wire.RepairHold, 0, 1)
+				_empBtn.Text = string.format("РЕМОНТ %d%%", math.floor(progress * 100))
+			elseif availableRepair() then
+				_empBtn.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Touch
+					then "ЗАЖМИ • РЕМОНТ"
+					else "РЕМОНТ • УДЕРЖИВАЙ T"
+			else
+				_empBtn.Text = "ПОДОЙДИ К ИСКРАМ"
+			end
 		elseif empOverheat > 0 then
 			_empBtn.BackgroundColor3 = PALETTE.OverheatOrange
 			_empBtn.TextColor3 = PALETTE.CreamText
@@ -1737,7 +1961,9 @@ local function applyState(data: { [string]: any })
 		elseif empPct >= 100 then
 			_empBtn.BackgroundColor3 = PALETTE.EmpBright
 			_empBtn.TextColor3 = PALETTE.Ink
-			_empBtn.Text = "ПОЛНЫЙ ЭМП! (Q)"
+			_empBtn.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Touch
+				then "ПОЛНЫЙ ЭМП!"
+				else "ПОЛНЫЙ ЭМП! (Q)"
 		elseif empPct >= 60 then
 			_empBtn.BackgroundColor3 = PALETTE.EmpCyan
 			_empBtn.TextColor3 = PALETTE.Ink
@@ -1755,23 +1981,20 @@ local function applyState(data: { [string]: any })
 end
 
 local function onRenderStep(dt: number)
-	if not _isActive then
+	if not _isActive or Workspace:GetAttribute("Paused") then
 		return
 	end
 
-	-- 1. Плавная анимация бегунка такта на 60 FPS (центр 0.5 = точный такт)
-	if _beatInterval > 0.1 then
-		_beatPhase = (_beatPhase + dt / _beatInterval) % 1
-		if _beatCursor ~= nil and _pumpPanel ~= nil and _pumpPanel.Visible then
-			local visualX = (_beatPhase + 0.5) % 1
-			_beatCursor.Position = UDim2.fromScale(visualX, 0.5)
-		end
+	-- Server time keeps the cursor independent of frame rate and packet arrival.
+	if _beatCursor and _pumpPanel and _pumpPanel.Visible then
+		local elapsed = Workspace:GetServerTimeNow() - _beatOrigin
+		_beatCursor.Position = UDim2.fromScale((elapsed / _beatInterval + 0.5) % 1, 0.5)
 	end
 
 	-- 2. Плавный сдвиг частоты антенны при удержании кнопки или клавиш A/D
 	if _tuningAntennaName ~= nil and _tuningAntennaInfo ~= nil then
 		local dir = _freqHoldDir
-		if dir == 0 then
+		if dir == 0 and not UserInputService:GetFocusedTextBox() then
 			if
 				UserInputService:IsKeyDown(Enum.KeyCode.A)
 				or UserInputService:IsKeyDown(Enum.KeyCode.Left)
@@ -1823,6 +2046,8 @@ local function onRenderStep(dt: number)
 	local cart = if stage ~= nil then stage:FindFirstChild("RailCart") else nil
 	local emp = if cart ~= nil then cart:FindFirstChild("EmpEmitter") else nil
 	if emp ~= nil and emp:IsA("BasePart") then
+		local blocked = coilBlocksView(emp)
+		fadeCoil(if blocked then cart else nil)
 		local chargeFrac = math.clamp(_empPct / 100, 0, 1)
 		local isFull = _empPct >= 100
 		local speed = if isFull then 5.2 else 1.8 + chargeFrac * 2.4
@@ -1839,7 +2064,7 @@ local function onRenderStep(dt: number)
 
 			local arc = emp:FindFirstChild("TeslaArc_" .. idx)
 			if arc ~= nil and arc:IsA("Beam") then
-				arc.Enabled = not _wireCut and _empPct >= 25
+				arc.Enabled = not blocked and not _wireCut and _empPct >= 25
 				if arc.Enabled then
 					local crackle = math.sin(_coilPhase * 4.5 + idx * 1.9)
 					arc.CurveSize0 = 1.35 * crackle
@@ -1854,6 +2079,8 @@ local function onRenderStep(dt: number)
 			local pulse = if isFull then math.sin(_coilPhase * 2.5) * 0.24 else 0.05
 			light.Brightness = math.max(0.3, baseB + pulse)
 		end
+	elseif _fadedCart then
+		fadeCoil(nil)
 	end
 
 	-- Маяк на Радиовышке разгорается по мере роста сигнала
@@ -1885,6 +2112,12 @@ function RadioTowerMinigameController.Start()
 	end
 
 	buildGui(playerGui)
+	_trove:Connect(playerGui:GetAttributeChangedSignal("CornerQuipVisible"), function()
+		if _noticeLabel then
+			_noticeLabel.Visible = _noticePending
+				and playerGui:GetAttribute("CornerQuipVisible") ~= true
+		end
+	end)
 
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
 	if evt ~= nil then
@@ -1908,6 +2141,8 @@ function RadioTowerMinigameController.Start()
 	_trove:Connect(RunService.RenderStepped, onRenderStep)
 
 	_trove:Add(function()
+		endRepair()
+		fadeCoil(nil)
 		bindKeys(false)
 		setTunnelFlashlight(false)
 		setWinterAtmosphere(false)

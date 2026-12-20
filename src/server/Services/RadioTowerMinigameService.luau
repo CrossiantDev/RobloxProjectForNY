@@ -97,6 +97,7 @@ local _branchLocked = false
 -- Ритм-качалка
 local _beatOrigin = 0
 local _pumpOccupants: { Front: Player?, Back: Player? } = { Front = nil, Back = nil }
+local _handles: { [string]: BasePart } = {}
 local _pumpScores: { [Player]: { number } } = {}
 local _lastPumpBeatIdx: { [Player]: number } = {}
 local _lastGoodBeatBySlot: { Front: number, Back: number } = { Front = -1, Back = -1 }
@@ -132,6 +133,7 @@ local _switchTimer = 0
 local _switchTouched = false
 
 local _rubbleLeft: { [string]: BasePart } = {}
+local _rubbleFlare: BasePart? = nil
 local _rubbleWaitSec = 0
 
 local _stowawayModel: Model? = nil
@@ -186,6 +188,15 @@ end
 
 local function getCartPos(): Vector3
 	return getCartCF().Position
+end
+
+local function isOnDeck(deck: CFrame, position: Vector3): boolean
+	local point = deck:PointToObjectSpace(position)
+	-- Проезжающий вагон не должен волочить того, кто стоит на шпалах.
+	return math.abs(point.X) <= 4.35
+		and math.abs(point.Z) <= 7.35
+		and point.Y >= 1.8
+		and point.Y <= 8
 end
 
 local function getLocalCartPos(): Vector3
@@ -276,7 +287,7 @@ local function setCartAtDistance(dist: number, dtForAnim: number?)
 		end
 	end
 
-	-- Плавно везём игроков, стоящих на платформе дрезины или держащих рычаг
+	-- Переносим только игроков на платформе.
 	if math.abs(movedDist) > 0.001 then
 		local deltaCF = newCF * oldCF:Inverse()
 		for _, p in ipairs(_participants) do
@@ -284,12 +295,7 @@ local function setCartAtDistance(dist: number, dtForAnim: number?)
 				local char = p.Character
 				local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
 				if root ~= nil and root:IsA("BasePart") then
-					local localPos = oldCF:PointToObjectSpace(root.Position)
-					local onDeck = math.abs(localPos.X) <= 4.6
-						and math.abs(localPos.Z) <= 7.6
-						and localPos.Y >= -0.5
-						and localPos.Y <= 7.5
-					if onDeck or _pumpOccupants.Front == p or _pumpOccupants.Back == p then
+					if isOnDeck(oldCF, root.Position) then
 						root.CFrame = deltaCF * root.CFrame
 					end
 				end
@@ -356,22 +362,50 @@ local function setCarryingFuse(player: Player, carrying: boolean)
 	end
 end
 
-local function leavePump(player: Player)
-	if _pumpOccupants.Front == player then
-		_pumpOccupants.Front = nil
+local function getOperatorRoot(player: Player): BasePart?
+	if player.Parent ~= Players or not isParticipant(player) or ReviveService.IsDowned(player) then
+		return nil
 	end
-	if _pumpOccupants.Back == player then
-		_pumpOccupants.Back = nil
-	end
-	player:SetAttribute("OnPumpHandle", nil)
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	return if root and root:IsA("BasePart") and hum and hum.Health > 0 then root else nil
 end
 
-local function leaveAntenna(player: Player)
+local function setPromptEnabled(part: BasePart?, enabled: boolean)
+	local prompt = part and part:FindFirstChildOfClass("ProximityPrompt")
+	if prompt then
+		prompt.Enabled = enabled
+	end
+end
+
+local function leavePump(player: Player): boolean
+	if _pumpOccupants.Front == player then
+		_pumpOccupants.Front = nil
+		_lastGoodBeatBySlot.Front = -1
+		setPromptEnabled(_handles.Front, _active and _phase ~= "FinalAntennas")
+	elseif _pumpOccupants.Back == player then
+		_pumpOccupants.Back = nil
+		_lastGoodBeatBySlot.Back = -1
+		setPromptEnabled(_handles.Back, _active and _phase ~= "FinalAntennas")
+	else
+		return false
+	end
+	_pumpScores[player] = nil
+	_missStreak[player] = nil
+	player:SetAttribute("OnPumpHandle", nil)
+	return true
+end
+
+local function leaveAntenna(player: Player): boolean
 	for _, ant in ipairs(_antennas) do
 		if ant.ActiveTuner == player then
 			ant.ActiveTuner = nil
+			setPromptEnabled(ant.Panel, _active and _phase == "FinalAntennas")
+			return true
 		end
 	end
+	return false
 end
 
 local function getEmpTier(charge: number): {
@@ -498,15 +532,18 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 		CartSpeed = math.floor(_cartSpeed * 10 + 0.5) / 10,
 		Fuses = _cartFuses,
 		MaxFuses = Tuning.Fuse.Slots,
-		EmpCharge = math.floor(_empCharge + 0.5),
+		EmpCharge = math.floor(_empCharge),
 		EmpOverheat = math.max(0, math.ceil(_empOverheatUntil - now)),
 		WireCut = _wireCutSocket ~= nil,
+		RepairSocket = _wireCutSocket,
 		Stowaway = _stowawayModel ~= nil and _stowawayModel.Parent ~= nil,
 		Blackout = _blackoutActive,
 		Pressure = _pressure,
 		Stinger = _stingerActive,
 		BeatInterval = Tuning.Pump.BeatInterval,
-		BeatPhase = ((now - _beatOrigin) % Tuning.Pump.BeatInterval) / Tuning.Pump.BeatInterval,
+		BeatOrigin = RoundClock.ToServerTime(_beatOrigin),
+		GoodWindow = Tuning.Pump.GoodWindow,
+		PerfectWindow = Tuning.Pump.PerfectWindow,
 		TunnelGateLeft = math.ceil(_tunnelGateTimer),
 		SwitchLeft = math.ceil(_switchTimer),
 		SwitchBranch = _chosenBranch,
@@ -540,7 +577,7 @@ local function broadcastState(extra: { [string]: any }?)
 			local distCart = if root ~= nil and root:IsA("BasePart")
 				then (root.Position - cartPos).Magnitude
 				else 999
-			perPlayer.NearCart = distCart <= 22
+			perPlayer.NearCart = distCart <= Tuning.Emp.ControlDistance
 			perPlayer.OnPump = (_pumpOccupants.Front == player or _pumpOccupants.Back == player)
 			perPlayer.CarryingFuse = _carryingFuse[player] == true
 
@@ -739,7 +776,19 @@ local function spawnStowaway()
 	})
 end
 
+local function setRubbleFlare(enabled: boolean)
+	if _rubbleFlare then
+		_rubbleFlare.Transparency = if enabled then 0 else 1
+		_rubbleFlare.CanCollide = false
+		local light = _rubbleFlare:FindFirstChildOfClass("PointLight")
+		if light then
+			light.Enabled = enabled
+		end
+	end
+end
+
 local function clearAllRubble(notice: string)
+	setRubbleFlare(false)
 	for name, part in pairs(_rubbleLeft) do
 		if part.Parent ~= nil then
 			part.Transparency = 1
@@ -763,7 +812,14 @@ local function triggerEmpDischarge(player: Player)
 	if RoundClock.IsPaused() then
 		return
 	end
-	if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+	local operator = getOperatorRoot(player)
+	if not _active or not operator then
+		return
+	end
+	if
+		_phase ~= "FinalAntennas"
+		and (operator.Position - getCartPos()).Magnitude > Tuning.Emp.ControlDistance
+	then
 		return
 	end
 	local now = RoundClock.Now()
@@ -856,22 +912,32 @@ local function triggerEmpDischarge(player: Player)
 end
 
 local function handlePumpBeat(player: Player)
-	if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+	if not _active or _phase == "FinalAntennas" then
 		return
 	end
 	if RoundClock.Now() < _empOverheatUntil then
 		return
 	end
 	-- Качать можно только встав на передний или задний рычаг (после «Слезть» ритм не срабатывает)
-	if _pumpOccupants.Front ~= player and _pumpOccupants.Back ~= player then
+	local handle = if _pumpOccupants.Front == player
+		then _handles.Front
+		elseif _pumpOccupants.Back == player then _handles.Back
+		else nil
+	local root = getOperatorRoot(player)
+	if
+		not handle
+		or not root
+		or not isOnDeck(getCartCF(), root.Position)
+		or (root.Position - handle.Position).Magnitude > Tuning.Pump.ReleaseDistance
+	then
 		return
 	end
 
-	local now = RoundClock.Now()
+	local now = RoundClock.InputTime(player, Tuning.Pump.MaxInputRewind)
 	local beatInterval = Tuning.Pump.BeatInterval
 	local elapsed = now - _beatOrigin
 	local nearestBeat = math.floor(elapsed / beatInterval + 0.5)
-	if _lastPumpBeatIdx[player] == nearestBeat then
+	if nearestBeat <= (_lastPumpBeatIdx[player] or -1) then
 		return
 	end
 	_lastPumpBeatIdx[player] = nearestBeat
@@ -936,7 +1002,7 @@ local function handlePumpBeat(player: Player)
 		evt:FireClient(player, {
 			Kind = "PumpFeedback",
 			Grade = grade,
-			EmpCharge = math.floor(_empCharge + 0.5),
+			EmpCharge = math.floor(_empCharge),
 		})
 	end
 end
@@ -962,7 +1028,7 @@ local function computeDriveForPlayer(player: Player?): number
 	return sum / #hist
 end
 
-local function finishRound(success: boolean, reason: string)
+local function finishRound(success: boolean, reason: string, returningAfterWipe: boolean?)
 	if not _active then
 		return
 	end
@@ -1033,18 +1099,11 @@ local function finishRound(success: boolean, reason: string)
 		DialogueService.TriggerDefeatTaunt("RadioTower", finishedParticipants)
 	end
 
-	RoundLifecycle.Delay(2.0, function()
-		ReviveService.ResetAllToHub()
-		for _, p in ipairs(finishedParticipants) do
-			if p.Parent ~= nil then
-				local char = p.Character
-				local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
-				if hum ~= nil then
-					hum.WalkSpeed = 16
-				end
-			end
-		end
-	end)
+	if not returningAfterWipe then
+		RoundLifecycle.Delay(2.0, function()
+			ReviveService.ResetAllToHub(finishedParticipants)
+		end)
+	end
 
 	table.clear(_participants)
 end
@@ -1062,19 +1121,23 @@ local function handleMinigameAction(player: Player, payload: unknown)
 		triggerEmpDischarge(player)
 	elseif action == "RadioTower_PumpBeat" then
 		handlePumpBeat(player)
-	elseif action == "RadioTower_LeavePump" then
-		leavePump(player)
+	elseif
+		(action == "RadioTower_LeavePump" and leavePump(player))
+		or (action == "RadioTower_LeaveAntenna" and leaveAntenna(player))
+	then
 		broadcastState(nil)
-	elseif action == "RadioTower_AntennaFreq" and typeof(data.Freq) == "number" then
+	elseif
+		action == "RadioTower_AntennaFreq"
+		and typeof(data.Freq) == "number"
+		and data.Freq >= Tuning.Final.FreqMin
+		and data.Freq <= Tuning.Final.FreqMax
+	then
 		for _, ant in ipairs(_antennas) do
 			if ant.ActiveTuner == player then
 				ant.TunerFreq = math.clamp(data.Freq, Tuning.Final.FreqMin, Tuning.Final.FreqMax)
 				break
 			end
 		end
-	elseif action == "RadioTower_LeaveAntenna" then
-		leaveAntenna(player)
-		broadcastState(nil)
 	end
 end
 
@@ -1140,6 +1203,11 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		_roundTrove:Clean()
 	end
 	_roundTrove = Trove.new()
+	_roundTrove:Connect(Workspace:GetAttributeChangedSignal("Paused"), function()
+		if _active and not RoundClock.IsPaused() then
+			broadcastState(nil)
+		end
+	end)
 
 	-- Записываем оффсеты частей дрезины относительно PrimaryPart (Deck)
 	table.clear(_cartPartOffsets)
@@ -1262,6 +1330,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	updateCartVisuals()
 
 	-- Подключаем рычаги качалки, слот предохранителей, кнопку ЭМП и провода дрезины
+	table.clear(_handles)
 	for _, slotInfo in ipairs({
 		{ Name = "PumpHandle_Front", Slot = "Front" },
 		{ Name = "PumpHandle_Back", Slot = "Back" },
@@ -1270,31 +1339,44 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		local prompt = if handle ~= nil
 			then handle:FindFirstChildOfClass("ProximityPrompt")
 			else nil
-		if prompt ~= nil then
+		if prompt and handle and handle:IsA("BasePart") then
+			_handles[slotInfo.Slot] = handle
+			prompt.Enabled = true
+			prompt.MaxActivationDistance = Tuning.Pump.HandleReach
 			_roundTrove:Connect(prompt.Triggered, function(plr: Player)
-				if RoundClock.IsPaused() then
+				if
+					not _active
+					or RoundClock.IsPaused()
+					or _phase == "FinalAntennas"
+					or not prompt.Enabled
+				then
 					return
 				end
-				if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
+				local root = getOperatorRoot(plr)
+				if
+					not root
+					or (root.Position - handle.Position).Magnitude > Tuning.Pump.HandleReach
+				then
 					return
 				end
-				if slotInfo.Slot == "Front" then
-					if _pumpOccupants.Front == plr then
-						leavePump(plr)
-					else
-						leavePump(plr)
-						_pumpOccupants.Front = plr
-						plr:SetAttribute("OnPumpHandle", "Front")
-					end
+				-- Check the destination before releasing the player's current slot.
+				local front = slotInfo.Slot == "Front"
+				local occupant = if front then _pumpOccupants.Front else _pumpOccupants.Back
+				if occupant ~= nil then
+					return
+				end
+				leavePump(plr)
+				if front then
+					_pumpOccupants.Front = plr
 				else
-					if _pumpOccupants.Back == plr then
-						leavePump(plr)
-					else
-						leavePump(plr)
-						_pumpOccupants.Back = plr
-						plr:SetAttribute("OnPumpHandle", "Back")
-					end
+					_pumpOccupants.Back = plr
 				end
+				prompt.Enabled = false
+				plr:SetAttribute("OnPumpHandle", slotInfo.Slot)
+				-- Board from the platform, even when the prompt was used beside the track.
+				local side = if getCartCF():PointToObjectSpace(root.Position).X < 0 then -1 else 1
+				root.CFrame = getCartCF() * CFrame.new(side * 1.3, 3.7, if front then -3.5 else 5.6)
+				root.AssemblyLinearVelocity = Vector3.zero
 				broadcastState(nil)
 			end)
 		end
@@ -1304,12 +1386,22 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	local fusePrompt = if fuseSock ~= nil
 		then fuseSock:FindFirstChildOfClass("ProximityPrompt")
 		else nil
-	if fusePrompt ~= nil then
+	if fusePrompt and fuseSock and fuseSock:IsA("BasePart") then
+		fusePrompt.MaxActivationDistance = 7
+		fusePrompt.KeyboardKeyCode = Enum.KeyCode.G
+		fusePrompt.GamepadKeyCode = Enum.KeyCode.ButtonY
+		fusePrompt.UIOffset = Vector2.new(0, -44)
 		_roundTrove:Connect(fusePrompt.Triggered, function(plr: Player)
 			if RoundClock.IsPaused() then
 				return
 			end
-			if not _active or not isParticipant(plr) or ReviveService.IsDowned(plr) then
+			local root = getOperatorRoot(plr)
+			if
+				not _active
+				or not root
+				or (root.Position - fuseSock.Position).Magnitude
+					> fusePrompt.MaxActivationDistance
+			then
 				return
 			end
 			if _carryingFuse[plr] == true then
@@ -1340,18 +1432,30 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	local empBtn = cart:FindFirstChild("EmpButton")
 	local empPrompt = if empBtn ~= nil then empBtn:FindFirstChildOfClass("ProximityPrompt") else nil
 	if empPrompt ~= nil then
-		_roundTrove:Connect(empPrompt.Triggered, triggerEmpDischarge)
+		-- Для разряда уже есть кнопка на экране и клавиша Q.
+		empPrompt.Enabled = false
 	end
 
 	for sockName, part in pairs(_wireParts) do
 		local wPrompt = part:FindFirstChildOfClass("ProximityPrompt")
 		if wPrompt ~= nil then
 			wPrompt.Enabled = false
+			wPrompt.HoldDuration = Tuning.Wire.RepairHold
+			wPrompt.MaxActivationDistance = Tuning.Wire.RepairDistance
+			wPrompt.KeyboardKeyCode = Enum.KeyCode.T
+			wPrompt.GamepadKeyCode = Enum.KeyCode.ButtonL1
+			wPrompt.Style = Enum.ProximityPromptStyle.Custom
 			_roundTrove:Connect(wPrompt.Triggered, function(plr: Player)
 				if RoundClock.IsPaused() then
 					return
 				end
-				if not _active or _wireCutSocket ~= sockName or ReviveService.IsDowned(plr) then
+				local root = getOperatorRoot(plr)
+				if
+					not _active
+					or _wireCutSocket ~= sockName
+					or not root
+					or (root.Position - part.Position).Magnitude > Tuning.Wire.RepairDistance
+				then
 					return
 				end
 				_wireCutSocket = nil
@@ -1436,13 +1540,14 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				then breaker:FindFirstChildOfClass("ProximityPrompt")
 				else nil
 			if bPrompt ~= nil then
-				bPrompt.Enabled = true
+				bPrompt.Enabled = false
 				_roundTrove:Connect(bPrompt.Triggered, function(plr: Player)
 					if RoundClock.IsPaused() then
 						return
 					end
 					if
 						not _active
+						or _phase ~= "WaitTunnelBreaker"
 						or _tunnelBreakerDone
 						or not isParticipant(plr)
 						or ReviveService.IsDowned(plr)
@@ -1478,12 +1583,17 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				then lever:FindFirstChildOfClass("ProximityPrompt")
 				else nil
 			if lPrompt ~= nil then
-				lPrompt.Enabled = true
+				lPrompt.Enabled = false
 				_roundTrove:Connect(lPrompt.Triggered, function(plr: Player)
 					if RoundClock.IsPaused() then
 						return
 					end
-					if not _active or _branchLocked or not isParticipant(plr) then
+					if
+						not _active
+						or _phase ~= "WaitSwitch"
+						or _branchLocked
+						or not getOperatorRoot(plr)
+					then
 						return
 					end
 					_switchTouched = true
@@ -1504,22 +1614,31 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		end
 
 		table.clear(_rubbleLeft)
+		_rubbleFlare = nil
 		local rubble = eventsFolder:FindFirstChild("Rubble")
 		if rubble ~= nil then
 			for _, piece in ipairs(rubble:GetChildren()) do
-				if piece:IsA("BasePart") then
+				if piece:IsA("BasePart") and piece.Name == "RubbleFlare" then
+					_rubbleFlare = piece
+					setRubbleFlare(true)
+				elseif
+					piece:IsA("BasePart")
+					and piece:GetAttribute("RubbleKind")
+					and piece:FindFirstChildOfClass("ProximityPrompt")
+				then
 					piece.Transparency = 0
 					piece.CanCollide = true
 					_rubbleLeft[piece.Name] = piece
 					local rPrompt = piece:FindFirstChildOfClass("ProximityPrompt")
 					if rPrompt ~= nil then
-						rPrompt.Enabled = true
+						rPrompt.Enabled = false
 						_roundTrove:Connect(rPrompt.Triggered, function(plr: Player)
 							if RoundClock.IsPaused() then
 								return
 							end
 							if
 								not _active
+								or _phase ~= "WaitRubble"
 								or _rubbleLeft[piece.Name] == nil
 								or not isParticipant(plr)
 								or ReviveService.IsDowned(plr)
@@ -1593,13 +1712,22 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 								if
 									not _active
 									or _phase ~= "FinalAntennas"
-									or not isParticipant(plr)
-									or ReviveService.IsDowned(plr)
+									or aState.ActiveTuner ~= nil
+									or not aPrompt.Enabled
+								then
+									return
+								end
+								local root = getOperatorRoot(plr)
+								if
+									not root
+									or (root.Position - panel.Position).Magnitude
+										> aPrompt.MaxActivationDistance
 								then
 									return
 								end
 								leaveAntenna(plr)
 								aState.ActiveTuner = plr
+								aPrompt.Enabled = false
 								aState.TunerFreq = aState.BaseFreq - 3.5
 								broadcastState(nil)
 							end)
@@ -1666,7 +1794,12 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 					end
 				end
 				if bestAnt ~= nil then
-					return { Kind = "Antenna", Id = bestAnt.Name, Pos = bestAnt.Panel.Position }
+					return {
+						Kind = "Antenna",
+						Id = bestAnt.Name,
+						Pos = bestAnt.Panel.Position,
+						Part = bestAnt.Panel,
+					}
 				end
 			elseif _wireCutSocket == nil then
 				local bestName: string? = nil
@@ -1683,7 +1816,12 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 					end
 				end
 				if bestName ~= nil and bestPos ~= nil then
-					return { Kind = "Wire", Id = bestName, Pos = bestPos }
+					return {
+						Kind = "Wire",
+						Id = bestName,
+						Pos = bestPos,
+						Part = _wireParts[bestName],
+					}
 				end
 			end
 			return nil
@@ -1754,14 +1892,13 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		for _, slotKey in ipairs({ "Front", "Back" }) do
 			local occ = if slotKey == "Front" then _pumpOccupants.Front else _pumpOccupants.Back
 			if occ ~= nil then
-				local char = occ.Character
-				local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+				local root = getOperatorRoot(occ)
+				local handle = _handles[slotKey]
 				if
-					occ.Parent == nil
-					or ReviveService.IsDowned(occ)
-					or root == nil
-					or not root:IsA("BasePart")
-					or (root.Position - getCartPos()).Magnitude > 11.5
+					not root
+					or not handle
+					or not isOnDeck(getCartCF(), root.Position)
+					or (root.Position - handle.Position).Magnitude > Tuning.Pump.ReleaseDistance
 				then
 					leavePump(occ)
 					pumpDropped = true
@@ -1832,6 +1969,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				setCartAtDistance(gateDist)
 				_cartSpeed = 0
 				_phase = "WaitTunnelBreaker"
+				setPromptEnabled(stage.Events.Tunnel.BreakerPanel, true)
 				broadcastState({
 					Notice = "Ворота тоннеля закрыты! Вставьте предохранитель в щиток у выхода!",
 				})
@@ -1852,6 +1990,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				setCartAtDistance(switchDist)
 				_cartSpeed = 0
 				_phase = "WaitSwitch"
+				setPromptEnabled(stage.Events.Switch.SwitchLever, true)
 				_switchTimer = Tuning.Switch.Countdown
 				_segmentsCleared = math.max(_segmentsCleared, 1)
 				DialogueService.TriggerHint("RadioTower_Switch", _participants, 15, true)
@@ -1868,6 +2007,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				setCartAtDistance(rubbleDist)
 				_cartSpeed = 0
 				_phase = "WaitRubble"
+				for _, piece in pairs(_rubbleLeft) do
+					setPromptEnabled(piece, true)
+				end
 				_rubbleWaitSec = 0
 				_segmentsCleared = math.max(_segmentsCleared, 2)
 				DialogueService.TriggerHint("RadioTower_Rubble", _participants, 15, true)
@@ -1889,6 +2031,11 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				setCartAtDistance(dockDist)
 				_cartSpeed = 0
 				_phase = "FinalAntennas"
+				for _, player in ipairs(_participants) do
+					leavePump(player)
+				end
+				setPromptEnabled(_handles.Front, false)
+				setPromptEnabled(_handles.Back, false)
 				_segmentsCleared = 3
 				for _, ant in ipairs(_antennas) do
 					local pr = ant.Panel:FindFirstChildOfClass("ProximityPrompt")
@@ -1923,6 +2070,11 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				continue
 			end
 
+			-- Общим поражением и единственным возвратом в холл управляет
+			-- ReviveService. Пока все лежат, сигнал и волны не продвигаются.
+			if countAliveParticipants() == 0 then
+				continue
+			end
 			local now = RoundClock.Now()
 			_currentZone = detectZoneFromLocal(getLocalCartPos())
 
@@ -2016,6 +2168,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				_switchTimer = math.max(0, _switchTimer - tickStep)
 				if _switchTimer <= 0 then
 					_branchLocked = true
+					setPromptEnabled(stage.Events.Switch.SwitchLever, false)
 					local curDist = _routeDist
 					rebuildRouteTables(_chosenBranch)
 					setCartAtDistance(curDist)
@@ -2054,6 +2207,8 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 							and root:IsA("BasePart")
 							and hum ~= nil
 							and not ReviveService.IsDowned(p)
+							and not ReviveService.IsImmune(p)
+							and hum.Health > 0
 							and (root.Position - cartPos).Magnitude <= 10
 						then
 							if hum.Health - Tuning.Stowaway.SwipeDamage <= 1 then
@@ -2087,7 +2242,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 							or not root:IsA("BasePart")
 							or (root.Position - ant.Panel.Position).Magnitude > 16
 						then
-							ant.ActiveTuner = nil
+							leaveAntenna(p)
 						else
 							local targetFreq = getAntennaTargetFreq(ant, now)
 							if
@@ -2100,7 +2255,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 								)
 								if ant.TuneProgress >= 1 then
 									ant.TunedUntil = now + holdDur
-									ant.ActiveTuner = nil
+									leaveAntenna(p)
 									broadcastState({
 										Notice = "Антенна «"
 											.. ant.Title
@@ -2241,15 +2396,6 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 				end
 			end
 
-			-- Проверка поражения (все участники упали)
-			if countAliveParticipants() == 0 then
-				finishRound(
-					false,
-					"Вся команда выбыла на пути к Радиовышке!"
-				)
-				break
-			end
-
 			broadcastState(nil)
 		end
 	end))
@@ -2317,7 +2463,8 @@ function RadioTowerMinigameService.Start()
 		if _active then
 			finishRound(
 				false,
-				"Вся команда пала на пути к Радиовышке!"
+				"Вся команда пала на пути к Радиовышке!",
+				true
 			)
 		end
 	end)
@@ -2325,7 +2472,11 @@ function RadioTowerMinigameService.Start()
 	_serviceTrove:Connect(Players.PlayerRemoving, function(player: Player)
 		leavePump(player)
 		leaveAntenna(player)
-		setCarryingFuse(player, false)
+		_lastPumpBeatIdx[player] = nil
+		if _carryingFuse[player] then
+			setCarryingFuse(player, false)
+		end
+		_carryingFuse[player] = nil
 		player:SetAttribute("InRadioTowerMinigame", false)
 		if not _active then
 			return

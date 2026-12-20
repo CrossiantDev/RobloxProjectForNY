@@ -11,6 +11,18 @@ function RoundClock.Now(): number
 	return (pausedAt or os.clock()) - pausedSeconds
 end
 
+-- Map a simulation timestamp to the clock available on all clients. Resample
+-- after a break so the wall time spent on pause never advances a moving target.
+function RoundClock.ToServerTime(simTime: number): number
+	return Workspace:GetServerTimeNow() - (RoundClock.Now() - simTime)
+end
+
+-- Estimate when input happened from server-observed RTT only. A client never
+-- supplies a grade, a cursor position or an arbitrary timestamp to rewind to.
+function RoundClock.InputTime(player: Player, maxRewind: number): number
+	return RoundClock.Now() - math.clamp(player:GetNetworkPing() * 0.5, 0, maxRewind)
+end
+
 function RoundClock.IsPaused(): boolean
 	return pausedAt ~= nil
 end

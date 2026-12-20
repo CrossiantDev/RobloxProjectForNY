@@ -17,7 +17,9 @@ Tuning.Pump = {
 	SyncBonus = 1.25,
 	Acceleration = 5,
 	Deceleration = 4.5,
-	ClientClockTolerance = 0.5,
+	MaxInputRewind = 0.35,
+	HandleReach = 8,
+	ReleaseDistance = 9,
 	MissStreakHint = 4,
 	IdleHintAfter = 8,
 }
@@ -44,6 +46,7 @@ Tuning.Fuse = {
 }
 
 Tuning.Emp = {
+	ControlDistance = 22,
 	MaxCharge = 100,
 	MinToFire = 25,
 	ChargePerfect = 4.0,
@@ -67,6 +70,7 @@ Tuning.Wire = {
 	CutTime = 3,
 	InterruptDamage = 20,
 	RepairHold = 2.0,
+	RepairDistance = 9,
 }
 
 Tuning.Tunnel = {

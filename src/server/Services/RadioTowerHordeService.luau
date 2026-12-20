@@ -1,10 +1,12 @@
 --!strict
 
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
@@ -22,6 +24,7 @@ export type SabotageTarget = {
 	Kind: "Wire" | "Antenna",
 	Id: string,
 	Pos: Vector3,
+	Part: BasePart,
 }
 
 export type HordeHooks = {
@@ -55,6 +58,7 @@ type HordeAgent = {
 	DashDir: Vector3,
 	DashCooldownUntil: number,
 	DashHitPlayers: { [Player]: boolean },
+	DashParams: RaycastParams?,
 	-- ArchiveMonster sabotage state
 	SabotageId: string?,
 	SabotageKind: ("Wire" | "Antenna")?,
@@ -64,6 +68,8 @@ type HordeAgent = {
 	LastPos: Vector3,
 	StuckSince: number,
 	NextPathAt: number,
+	PathTrove: any,
+	PathPending: boolean,
 	CachedWaypoints: { { Pos: Vector3, Jump: boolean } }?,
 	WpIndex: number,
 	StuckStrikes: number,
@@ -153,11 +159,7 @@ local function setAgentLoco(agent: HordeAgent, track: string?, speed: number?)
 	if agent.AnimHandle == nil then
 		return
 	end
-	if track == nil then
-		agent.AnimHandle:StopLocomotion(0.12)
-	else
-		agent.AnimHandle:SetLocomotion(track, speed or 1.0)
-	end
+	agent.AnimHandle:SetLocomotion(track, speed or 1.0)
 end
 
 local function playAgentAction(agent: HordeAgent, track: string, speed: number?)
@@ -173,7 +175,11 @@ local function isTargetable(player: Player): boolean
 	if _hooks.TargetFilter ~= nil and not _hooks.TargetFilter(player) then
 		return false
 	end
-	if ReviveService.IsDowned(player) then
+	if
+		ReviveService.IsDowned(player)
+		or ReviveService.IsImmune(player)
+		or player:GetAttribute("IsHiding") == true
+	then
 		return false
 	end
 	local char = player.Character
@@ -205,7 +211,8 @@ local function findNearestTarget(fromPos: Vector3): (Player?, BasePart?, number)
 end
 
 -- Проверка: смотрит ли хотя бы один живой игрок или фара дрезины на StationWatcher
-local function isWatchedByPlayerOrLamp(monsterPos: Vector3): boolean
+local function isWatchedByPlayerOrLamp(agent: HordeAgent): boolean
+	local monsterPos = agent.Root.Position
 	local cfg = Tuning.Monsters.StationWatcher
 	for _, player in ipairs(Players:GetPlayers()) do
 		if isTargetable(player) then
@@ -217,7 +224,16 @@ local function isWatchedByPlayerOrLamp(monsterPos: Vector3): boolean
 				local flatDir = Vector3.new(toMonster.X, 0, toMonster.Z)
 				if flatDir.Magnitude > 0.05 then
 					local look = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
-					if look.Magnitude > 0.05 and look.Unit:Dot(flatDir.Unit) >= cfg.ViewDot then
+					if
+						look.Magnitude > 0.05
+						and look.Unit:Dot(flatDir.Unit) >= cfg.ViewDot
+						and CombatGeometry.Clear(
+							root.Position + Vector3.yAxis,
+							monsterPos,
+							char,
+							agent.Model
+						)
+					then
 						return true
 					end
 				end
@@ -230,12 +246,15 @@ local function isWatchedByPlayerOrLamp(monsterPos: Vector3): boolean
 		local cartCF = _hooks.GetCartCFrame()
 		if cartCF ~= nil then
 			-- Локальный -Z платформы дрезины = вперёд (LookVector)
-			local lampPos = cartCF.Position + cartCF.LookVector * 6.5
+			local lampPos = cartCF:PointToWorldSpace(Vector3.new(0, 1.5, -6.9))
 			local toMonster = monsterPos - lampPos
 			local dist = toMonster.Magnitude
 			if dist <= cfg.LampCone.Range and dist > 0.1 then
 				local cosLim = math.cos(math.rad(cfg.LampCone.Angle))
-				if cartCF.LookVector:Dot(toMonster.Unit) >= cosLim then
+				if
+					cartCF.LookVector:Dot(toMonster.Unit) >= cosLim
+					and CombatGeometry.Clear(lampPos, monsterPos, agent.Model, nil)
+				then
 					return true
 				end
 			end
@@ -245,7 +264,13 @@ local function isWatchedByPlayerOrLamp(monsterPos: Vector3): boolean
 	return false
 end
 
-local function damagePlayer(player: Player, damage: number, knockDir: Vector3?, knockForce: number?)
+local function damagePlayer(
+	agent: HordeAgent,
+	player: Player,
+	damage: number,
+	knockDir: Vector3?,
+	knockForce: number?
+)
 	if not isTargetable(player) then
 		return
 	end
@@ -267,7 +292,8 @@ local function damagePlayer(player: Player, damage: number, knockDir: Vector3?, 
 	broadcastCombat({
 		Kind = "Hit",
 		TargetUserId = player.UserId,
-		MonsterPosition = root.Position,
+		AttackerPos = agent.Root.Position,
+		MonsterPosition = agent.Root.Position,
 	})
 
 	if hum.Health - damage <= 1 then
@@ -283,6 +309,7 @@ local function destroyAgentAt(idx: number, creditKill: boolean)
 		return
 	end
 	local mPos = if agent.Root.Parent ~= nil then agent.Root.Position else agent.LastPos
+	agent.PathTrove:Destroy()
 	if agent.AnimHandle ~= nil then
 		agent.AnimHandle:SetLocomotion(nil)
 	end
@@ -302,20 +329,13 @@ local function hasClearWalkLine(agent: HordeAgent, targetPos: Vector3): boolean
 	if dist < 1 then
 		return true
 	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { agent.Model }
-	params.IgnoreWater = true
+	local params = CombatGeometry.SolidParams(agent.Model, nil, true)
 
 	local dir = flat.Unit * math.min(dist, 24)
 	for _, hOff in ipairs({ 0.5, 2.5 }) do
 		local hit = Workspace:Raycast(Vector3.new(mPos.X, mPos.Y + hOff, mPos.Z), dir, params)
-		if hit ~= nil and hit.Instance.CanCollide then
-			-- Игнорируем детали игрока-цели
-			local p = Players:GetPlayerFromCharacter(hit.Instance.Parent)
-			if p == nil then
-				return false
-			end
+		if hit ~= nil then
+			return false
 		end
 	end
 	return true
@@ -330,35 +350,45 @@ local function moveAgentToward(agent: HordeAgent, targetPos: Vector3, now: numbe
 		return
 	end
 
-	if agent.CachedWaypoints == nil or now >= agent.NextPathAt then
+	-- ComputeAsync уступает поток. Медленный расчёт одного пути не должен
+	-- останавливать всю орду или менять индексы посреди её обхода.
+	if not agent.PathPending and now >= agent.NextPathAt then
 		agent.NextPathAt = now + 0.9
-		local path = PathfindingService:CreatePath({
-			AgentRadius = 1.8,
-			AgentHeight = 6.5,
-			AgentCanJump = true,
-			WaypointSpacing = 5,
-		})
-		local ok = pcall(function()
-			path:ComputeAsync(mPos, targetPos)
-		end)
-		if ok and path.Status == Enum.PathStatus.Success then
-			local rawWps = path:GetWaypoints()
-			local pts: { { Pos: Vector3, Jump: boolean } } = {}
-			for w = 2, #rawWps do
-				table.insert(pts, {
-					Pos = rawWps[w].Position,
-					Jump = rawWps[w].Action == Enum.PathWaypointAction.Jump,
-				})
+		agent.PathPending = true
+		agent.PathTrove:Clean()
+		agent.PathTrove:Add(task.defer(function()
+			local path = PathfindingService:CreatePath({
+				AgentRadius = 1.8,
+				AgentHeight = 6.5,
+				AgentCanJump = true,
+				WaypointSpacing = 5,
+			})
+			local ok = pcall(function()
+				path:ComputeAsync(mPos, targetPos)
+			end)
+			agent.PathPending = false
+			if agent.Model.Parent == nil then
+				return
 			end
-			if #pts > 0 then
-				agent.CachedWaypoints = pts
-				agent.WpIndex = 1
+			if ok and path.Status == Enum.PathStatus.Success then
+				local rawWps = path:GetWaypoints()
+				local pts: { { Pos: Vector3, Jump: boolean } } = {}
+				for w = 2, #rawWps do
+					table.insert(pts, {
+						Pos = rawWps[w].Position,
+						Jump = rawWps[w].Action == Enum.PathWaypointAction.Jump,
+					})
+				end
+				if #pts > 0 then
+					agent.CachedWaypoints = pts
+					agent.WpIndex = 1
+				else
+					agent.CachedWaypoints = nil
+				end
 			else
 				agent.CachedWaypoints = nil
 			end
-		else
-			agent.CachedWaypoints = nil
-		end
+		end))
 	end
 
 	local wps = agent.CachedWaypoints
@@ -381,10 +411,7 @@ local function tryUnstickAgent(agent: HordeAgent, targetPos: Vector3?): boolean
 	agent.CachedWaypoints = nil
 	agent.NextPathAt = 0
 
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { agent.Model }
-	params.IgnoreWater = true
+	local params = CombatGeometry.SolidParams(agent.Model, nil, true)
 
 	-- Сначала пробуем прыжок и отход в чистую от стен сторону по лучу
 	agent.Humanoid.Jump = true
@@ -401,8 +428,9 @@ local function tryUnstickAgent(agent: HordeAgent, targetPos: Vector3?): boolean
 		-goalDir,
 	}
 	for _, dir in ipairs(candidates) do
-		local hit = Workspace:Raycast(mPos + Vector3.new(0, 1.5, 0), dir * 6.5, params)
-		if hit == nil or not hit.Instance.CanCollide then
+		local hit =
+			Workspace:Blockcast(CFrame.new(mPos), Vector3.new(2.0, 3.6, 2.0), dir * 4.5, params)
+		if hit == nil then
 			-- Проверяем, что под новой точкой есть пол (не овраг)
 			local testPos = mPos + dir * 4.5 + Vector3.new(0, 2.5, 0)
 			local floorHit = Workspace:Raycast(testPos, Vector3.new(0, -10, 0), params)
@@ -490,6 +518,7 @@ function RadioTowerHordeService.ApplyEmpBlast(
 				else
 					agent.StunUntil = math.max(agent.StunUntil, now + stunSeconds)
 					agent.DashState = "Chase"
+					agent.DashParams = nil
 					if agent.Telegraph ~= nil then
 						agent.Telegraph.Enabled = false
 					end
@@ -661,6 +690,7 @@ function RadioTowerHordeService.SpawnWaveMember(
 		DashDir = Vector3.new(0, 0, 1),
 		DashCooldownUntil = 0,
 		DashHitPlayers = {},
+		DashParams = nil,
 		SabotageId = nil,
 		SabotageKind = nil,
 		SabotageProgress = 0,
@@ -668,6 +698,8 @@ function RadioTowerHordeService.SpawnWaveMember(
 		LastPos = root.Position,
 		StuckSince = RoundClock.Now(),
 		NextPathAt = 0,
+		PathTrove = Trove.new(),
+		PathPending = false,
 		CachedWaypoints = nil,
 		WpIndex = 1,
 		StuckStrikes = 0,
@@ -677,6 +709,53 @@ function RadioTowerHordeService.SpawnWaveMember(
 	setAgentLoco(agent, "Run", 1.1)
 	table.insert(_agents, agent)
 	return true
+end
+
+local function stepDash(agent: HordeAgent, now: number, dt: number)
+	local cfg = Tuning.Monsters.CabinMonster
+	local root = agent.Root
+	local pos = root.Position
+	for _, player in Players:GetPlayers() do
+		if agent.DashHitPlayers[player] or not isTargetable(player) then
+			continue
+		end
+		local target = (player.Character :: Model):FindFirstChild("HumanoidRootPart") :: BasePart
+		if
+			(pos - target.Position).Magnitude <= cfg.DashHitRadius + 1.2
+			and CombatGeometry.Clear(pos, target.Position, agent.Model, target.Parent)
+		then
+			agent.DashHitPlayers[player] = true
+			damagePlayer(agent, player, cfg.DashDamage, agent.DashDir, cfg.DashKnockback)
+		end
+	end
+
+	local travel = cfg.DashSpeed * math.clamp(dt, 1 / 60, 0.12)
+	if
+		now >= agent.DashStateUntil
+		or Workspace:Blockcast(
+			CFrame.lookAt(pos, pos + agent.DashDir),
+			Vector3.new(2.0, 3.5, 1.8),
+			agent.DashDir * (travel + 0.4),
+			agent.DashParams
+		)
+	then
+		agent.DashState = "Recover"
+		agent.DashStateUntil = now + cfg.RecoverStun
+		agent.DashCooldownUntil = agent.DashStateUntil + cfg.Cooldown
+		agent.DashParams = nil
+		agent.Humanoid.WalkSpeed = 0
+		agent.Humanoid:Move(Vector3.zero)
+		root.AssemblyLinearVelocity = Vector3.yAxis * root.AssemblyLinearVelocity.Y
+		if agent.Telegraph then
+			agent.Telegraph.Enabled = false
+		end
+		return
+	end
+	agent.Humanoid.WalkSpeed = cfg.DashSpeed
+	agent.Humanoid:Move(agent.DashDir)
+	root.AssemblyLinearVelocity = agent.DashDir * cfg.DashSpeed
+		+ Vector3.yAxis * root.AssemblyLinearVelocity.Y
+	setAgentLoco(agent, "Run", 1.9)
 end
 
 function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
@@ -694,7 +773,24 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 	_nextAgentId = 0
 	table.clear(_agents)
 
-	-- Основной ИИ-цикл 3 архетипов (шаг 0.12с для точных рывков и взгляда)
+	-- За один такт ИИ рывок проходит почти 6 стад. Проверяем стену до шага физики.
+	_activeTrove:Connect(RunService.PreSimulation, function(dt: number)
+		if not _active or RoundClock.IsPaused() then
+			return
+		end
+		local now = RoundClock.Now()
+		for _, agent in _agents do
+			if
+				agent.DashState == "Dash"
+				and agent.Root.Parent ~= nil
+				and agent.Model.Parent ~= nil
+			then
+				stepDash(agent, now, dt)
+			end
+		end
+	end)
+
+	-- Основной ИИ-цикл 3 архетипов
 	_activeTrove:Add(task.spawn(function()
 		local step = 0.12
 		while _active do
@@ -713,7 +809,7 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 			for idx = #_agents, 1, -1 do
 				local agent = _agents[idx]
 				if agent.Model.Parent == nil or agent.Root.Parent == nil then
-					table.remove(_agents, idx)
+					destroyAgentAt(idx, false)
 					continue
 				end
 
@@ -736,13 +832,19 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 					agent.Humanoid:MoveTo(mPos)
 					setAgentLoco(agent, nil)
 					continue
+				elseif agent.StunUntil > 0 then
+					agent.StunUntil = 0
+					agent.StuckSince = now
+					if agent.AnimHandle ~= nil then
+						agent.AnimHandle:StopAction("Stun")
+					end
 				end
 
 				----------------------------------------------------------------
 				-- 1. StationWatcher: замирает на взгляде / фаре, быстр в темноте
 				----------------------------------------------------------------
 				if agent.Archetype == "StationWatcher" then
-					local watched = isWatchedByPlayerOrLamp(mPos)
+					local watched = isWatchedByPlayerOrLamp(agent)
 					if watched then
 						agent.Humanoid.WalkSpeed = 0
 						agent.Humanoid:MoveTo(mPos)
@@ -764,10 +866,12 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 					if
 						dTarget <= cfg.AttackRange
 						and now - agent.LastAttackAt >= cfg.AttackCooldown
+						and CombatGeometry.Clear(mPos, tRoot.Position, agent.Model, tRoot.Parent)
 					then
 						agent.LastAttackAt = now
 						playAgentAction(agent, "Attack", 1.2)
 						damagePlayer(
+							agent,
 							target,
 							cfg.Damage,
 							computeHorizontalDir(mPos, tRoot.Position),
@@ -796,7 +900,16 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 							agent.Telegraph.Enabled = true
 						end
 						local windupElapsed = cfg.Windup - (agent.DashStateUntil - now)
-						if not agent.DashAimLocked and tRoot ~= nil then
+						if
+							not agent.DashAimLocked
+							and tRoot ~= nil
+							and CombatGeometry.Clear(
+								mPos,
+								tRoot.Position,
+								agent.Model,
+								tRoot.Parent
+							)
+						then
 							agent.DashDir = computeHorizontalDir(mPos, tRoot.Position)
 							agent.Root.CFrame = CFrame.lookAt(mPos, mPos + agent.DashDir)
 							if windupElapsed >= cfg.AimLockAt then
@@ -806,68 +919,12 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 						if now >= agent.DashStateUntil then
 							agent.DashState = "Dash"
 							agent.DashStateUntil = now + cfg.DashTime
+							agent.DashParams = CombatGeometry.SolidParams(agent.Model, nil, true)
 							table.clear(agent.DashHitPlayers)
 							playAgentAction(agent, "Attack", 1.4)
 						end
 						continue
 					elseif agent.DashState == "Dash" then
-						-- Не даём монстру впечатываться в стены на скорости рывка
-						local dashHit = Workspace:Raycast(
-							mPos + Vector3.new(0, 1.5, 0),
-							agent.DashDir * 3.5,
-							(function()
-								local p = RaycastParams.new()
-								p.FilterType = Enum.RaycastFilterType.Exclude
-								p.FilterDescendantsInstances = { agent.Model }
-								p.IgnoreWater = true
-								return p
-							end)()
-						)
-						if
-							dashHit ~= nil
-							and dashHit.Instance.CanCollide
-							and Players:GetPlayerFromCharacter(dashHit.Instance.Parent) == nil
-						then
-							agent.DashState = "Recover"
-							agent.DashStateUntil = now + cfg.RecoverStun
-							agent.DashCooldownUntil = now + cfg.RecoverStun + cfg.Cooldown
-							agent.Root.AssemblyLinearVelocity = Vector3.zero
-							if agent.Telegraph ~= nil then
-								agent.Telegraph.Enabled = false
-							end
-							continue
-						end
-						agent.Humanoid.WalkSpeed = cfg.DashSpeed
-						agent.Root.AssemblyLinearVelocity = agent.DashDir * cfg.DashSpeed
-							+ Vector3.new(0, agent.Root.AssemblyLinearVelocity.Y, 0)
-						setAgentLoco(agent, "Run", 1.9)
-
-						-- Проверка попадания по игрокам на пути рывка
-						for _, plr in ipairs(Players:GetPlayers()) do
-							if not agent.DashHitPlayers[plr] and isTargetable(plr) then
-								local pRoot = (plr.Character :: Model):FindFirstChild(
-									"HumanoidRootPart"
-								) :: BasePart
-								if distXZ(mPos, pRoot.Position) <= cfg.DashHitRadius + 1.2 then
-									agent.DashHitPlayers[plr] = true
-									damagePlayer(
-										plr,
-										cfg.DashDamage,
-										agent.DashDir,
-										cfg.DashKnockback
-									)
-								end
-							end
-						end
-
-						if now >= agent.DashStateUntil then
-							agent.DashState = "Recover"
-							agent.DashStateUntil = now + cfg.RecoverStun
-							agent.DashCooldownUntil = now + cfg.RecoverStun + cfg.Cooldown
-							if agent.Telegraph ~= nil then
-								agent.Telegraph.Enabled = false
-							end
-						end
 						continue
 					elseif agent.DashState == "Recover" then
 						agent.Humanoid.WalkSpeed = 0
@@ -886,7 +943,9 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 						continue
 					end
 
-					if dTarget <= cfg.WindupRange and now >= agent.DashCooldownUntil then
+					local reachable = dTarget <= cfg.WindupRange
+						and CombatGeometry.Clear(mPos, tRoot.Position, agent.Model, tRoot.Parent)
+					if reachable and now >= agent.DashCooldownUntil then
 						agent.DashState = "Windup"
 						agent.DashStateUntil = now + cfg.Windup
 						agent.DashAimLocked = false
@@ -894,10 +953,17 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 					elseif
 						dTarget <= GameConfig.MONSTER_ATTACK_RANGE
 						and now - agent.LastAttackAt >= 1.8
+						and reachable
 					then
 						agent.LastAttackAt = now
 						playAgentAction(agent, "Attack", 1.15)
-						damagePlayer(target, 18, computeHorizontalDir(mPos, tRoot.Position), 20)
+						damagePlayer(
+							agent,
+							target,
+							18,
+							computeHorizontalDir(mPos, tRoot.Position),
+							20
+						)
 					else
 						agent.Humanoid.WalkSpeed = agent.BaseSpeed * spdScale
 						setAgentLoco(agent, "Run", 1.15)
@@ -919,10 +985,17 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 						and nearRoot ~= nil
 						and dNear <= cfg.SelfDefenseRange
 						and now - agent.LastAttackAt >= 2.0
+						and CombatGeometry.Clear(
+							mPos,
+							nearRoot.Position,
+							agent.Model,
+							nearRoot.Parent
+						)
 					then
 						agent.LastAttackAt = now
 						playAgentAction(agent, "Kill", 1.1)
 						damagePlayer(
+							agent,
 							nearPlr,
 							cfg.SwipeDamage,
 							computeHorizontalDir(mPos, nearRoot.Position),
@@ -935,8 +1008,16 @@ function RadioTowerHordeService.Activate(hooksOrFilter: any): boolean
 						else nil
 
 					if sabTarget ~= nil then
-						local dSab = distXZ(mPos, sabTarget.Pos)
-						if dSab <= 7.8 then
+						local dSab = (mPos - sabTarget.Pos).Magnitude
+						if
+							dSab <= 7.8
+							and CombatGeometry.Clear(
+								mPos,
+								sabTarget.Pos,
+								agent.Model,
+								sabTarget.Part
+							)
+						then
 							agent.Humanoid.WalkSpeed = 0
 							agent.Humanoid:MoveTo(mPos)
 							setAgentLoco(agent, "Idle", 1.0)

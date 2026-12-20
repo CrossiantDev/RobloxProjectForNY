@@ -900,12 +900,41 @@ local function openQuickQuip(
 	_cornerBody.Text = formatted
 	_cornerBody.MaxVisibleGraphemes = 0
 
+	-- В дрезине левую сторону занимает приборная панель. Оставляем
+	-- свободными и её, и шкалу антенны под верхней строкой.
+	local radio = Workspace:GetAttribute("ActiveRound") == "RadioTower"
+	local shown = if radio then UDim2.fromScale(0.525, 0.005) else _cornerPosShown
+	local hidden = if radio then UDim2.fromScale(0.525, -0.32) else _cornerPosHidden
+	_cornerFrame.AnchorPoint = if radio then Vector2.new(0.5, 0) else Vector2.zero
+	_cornerFrame.Size = if radio then UDim2.fromScale(0.50, 0.20) else UDim2.fromScale(0.36, 0.145)
+	local limit = _cornerFrame:FindFirstChildOfClass("UISizeConstraint")
+	if limit then
+		limit.MinSize = Vector2.new(220, if radio then 58 else 70)
+		limit.MaxSize = Vector2.new(if radio then 510 else 365, 108)
+	end
+	local inset = _cornerFrame:FindFirstChildOfClass("UIPadding")
+	if inset then
+		inset.PaddingTop = UDim.new(0, if radio then 6 else 10)
+		inset.PaddingBottom = UDim.new(0, 10)
+	end
+	local left = if radio then 0.18 else 0.26
+	_cornerSpeaker.Position = UDim2.fromScale(left, 0)
+	_cornerSpeaker.Size = UDim2.fromScale(1 - left, 0.24)
+	_cornerBody.Position = UDim2.fromScale(left, 0.25)
+	_cornerBody.Size = UDim2.fromScale(1 - left, 0.75)
+	if _cornerPortrait then
+		_cornerPortrait.Size = UDim2.fromScale(left - 0.02, 0.92)
+	end
 	_cornerFrame.Visible = true
-	_cornerFrame.Position = _cornerPosHidden
+	_cornerFrame.Position = hidden
 	TweenService:Create(
 		_cornerFrame,
-		TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-		{ Position = _cornerPosShown }
+		TweenInfo.new(
+			0.22,
+			if radio then Enum.EasingStyle.Quad else Enum.EasingStyle.Back,
+			Enum.EasingDirection.Out
+		),
+		{ Position = shown }
 	):Play()
 
 	local voiceDur = playVoiceClip(voiceId)
@@ -962,7 +991,7 @@ local function openQuickQuip(
 		local hideTween = TweenService:Create(
 			_cornerFrame,
 			TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-			{ Position = _cornerPosHidden }
+			{ Position = hidden }
 		)
 		hideTween:Play()
 		task.delay(0.26, function()
@@ -1389,6 +1418,12 @@ local function buildGui(playerGui: PlayerGui)
 	corner.ResampleMode = Enum.ResamplerMode.Pixelated
 	corner.Parent = gui
 	_cornerFrame = corner
+	_trove:Connect(corner:GetPropertyChangedSignal("Visible"), function()
+		playerGui:SetAttribute("CornerQuipVisible", corner.Visible)
+	end)
+	_trove:Add(function()
+		playerGui:SetAttribute("CornerQuipVisible", nil)
+	end)
 
 	local cornerLimit = Instance.new("UISizeConstraint")
 	cornerLimit.MinSize = Vector2.new(220, 70)
