@@ -4,6 +4,7 @@ local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterPlayer = game:GetService("StarterPlayer")
 local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
@@ -12,6 +13,7 @@ local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
+local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 local DialogueService = require(script.Parent.DialogueService)
 local RagdollService = require(script.Parent.RagdollService)
 
@@ -21,13 +23,13 @@ ReviveService.AllPlayersDowned = Signal.new()
 
 local IMMUNITY_AFTER_REVIVE_SECONDS = 4
 local DEFAULT_WALK_SPEED = 16
-local DEFAULT_JUMP_POWER = 50
+local RESCUE_REACH = 8
 
 local _trove = Trove.new()
 local _initialized = false
-local _downed: { [Player]: boolean } = {}
+local _frozenUntil: { [Player]: number } = {}
 local _immuneUntil: { [Player]: number } = {}
-local _prompts: { [Player]: ProximityPrompt } = {}
+local _rescueTroves: { [Player]: any } = {}
 local _pendingRun: number? = nil
 local _resetSeq = 0
 
@@ -43,11 +45,12 @@ local function broadcastDowned(player: Player, isDowned: boolean)
 end
 
 local function clearPrompt(player: Player)
-	local prompt = _prompts[player]
-	if prompt ~= nil then
-		prompt:Destroy()
-		_prompts[player] = nil
+	local scope = _rescueTroves[player]
+	if scope then
+		_rescueTroves[player] = nil
+		scope:Destroy()
 	end
+	player:SetAttribute("FrostSeconds", nil)
 end
 
 local function setFrostVisual(char: Model, enabled: boolean)
@@ -80,22 +83,40 @@ local function applyMovementState(player: Player, isDowned: boolean)
 		if isDowned then
 			hum.WalkSpeed = 0
 			hum.JumpPower = 0
+			hum.JumpHeight = 0
 		else
 			local rawMult = player:GetAttribute("SpeedMultiplier")
 			local mult = if typeof(rawMult) == "number" then rawMult else 1
 			hum.WalkSpeed = DEFAULT_WALK_SPEED * mult
-			hum.JumpPower = DEFAULT_JUMP_POWER
+			hum.JumpPower = StarterPlayer.CharacterJumpPower
+			hum.JumpHeight = StarterPlayer.CharacterJumpHeight
 			hum.Health = hum.MaxHealth
 		end
 	end
 end
 
+local function inCurrentTeam(player: Player): boolean
+	if
+		player.Parent ~= Players
+		or player:GetAttribute("IsSpectatorHost")
+		or player:GetAttribute("ArchiveDead")
+	then
+		return false
+	end
+	local round = Workspace:GetAttribute("ActiveRound")
+	if round == "Warehouse" then
+		local role = player:GetAttribute("WarehouseRole")
+		return typeof(role) == "string" and role ~= ""
+	end
+	return typeof(round) ~= "string" or player:GetAttribute("In" .. round .. "Minigame") == true
+end
+
 local function allDowned(): boolean
 	local anyPlayer = false
 	for _, player in ipairs(Players:GetPlayers()) do
-		if player:GetAttribute("IsSpectatorHost") ~= true then
+		if inCurrentTeam(player) then
 			anyPlayer = true
-			if not _downed[player] then
+			if not _frozenUntil[player] then
 				return false
 			end
 		end
@@ -118,13 +139,19 @@ local function checkAllDowned()
 		if not allDowned() then
 			return
 		end
+		local team = {}
+		for _, member in Players:GetPlayers() do
+			if inCurrentTeam(member) then
+				table.insert(team, member)
+			end
+		end
 		ReviveService.AllPlayersDowned:Fire()
-		ReviveService.ResetAllToHub()
+		ReviveService.ResetAllToHub(team)
 	end)
 end
 
 function ReviveService.IsDowned(player: Player): boolean
-	return _downed[player] == true
+	return _frozenUntil[player] ~= nil
 end
 
 function ReviveService.IsAllDownedPending(): boolean
@@ -138,11 +165,7 @@ end
 function ReviveService.GetAlivePlayers(): { Player }
 	local alive: { Player } = {}
 	for _, player in ipairs(Players:GetPlayers()) do
-		if
-			player:GetAttribute("IsSpectatorHost") ~= true
-			and not _downed[player]
-			and player.Character ~= nil
-		then
+		if inCurrentTeam(player) and not _frozenUntil[player] and player.Character ~= nil then
 			table.insert(alive, player)
 		end
 	end
@@ -150,12 +173,12 @@ function ReviveService.GetAlivePlayers(): { Player }
 end
 
 function ReviveService.RevivePlayer(player: Player)
-	if not _downed[player] then
+	if not _frozenUntil[player] then
 		return
 	end
 	_resetSeq += 1
 	_pendingRun = nil
-	_downed[player] = false
+	_frozenUntil[player] = nil
 	_immuneUntil[player] = RoundClock.Now() + IMMUNITY_AFTER_REVIVE_SECONDS
 	player:SetAttribute("IsDowned", false)
 	clearPrompt(player)
@@ -165,7 +188,7 @@ function ReviveService.RevivePlayer(player: Player)
 end
 
 function ReviveService.DownPlayer(player: Player)
-	if _downed[player] or ReviveService.IsImmune(player) then
+	if not inCurrentTeam(player) or _frozenUntil[player] or ReviveService.IsImmune(player) then
 		return
 	end
 	local char = player.Character
@@ -177,38 +200,62 @@ function ReviveService.DownPlayer(player: Player)
 		return
 	end
 
-	_downed[player] = true
+	clearPrompt(player)
+	_frozenUntil[player] = RoundClock.Now() + GameConfig.FROSTBITE_DURATION
+	player:SetAttribute("FrostSeconds", GameConfig.FROSTBITE_DURATION)
 	player:SetAttribute("IsDowned", true)
 	applyMovementState(player, true)
 	broadcastDowned(player, true)
 	DialogueService.TriggerPlayerDowned(player)
 
-	clearPrompt(player)
+	local scope = Trove.new()
+	_rescueTroves[player] = scope
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "RevivePrompt"
 	prompt.ActionText = "Поднять"
 	prompt.ObjectText = player.DisplayName
 	prompt.HoldDuration = GameConfig.REVIVE_HOLD_DURATION
-	prompt.MaxActivationDistance = 8
+	prompt.MaxActivationDistance = RESCUE_REACH
 	prompt.ClickablePrompt = true
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = root
-	_prompts[player] = prompt
+	scope:Add(prompt)
 
-	prompt.Triggered:Connect(function(rescuer: Player)
-		if RoundClock.IsPaused() then
+	scope:Connect(prompt.Triggered, function(rescuer: Player)
+		if
+			RoundClock.IsPaused()
+			or _rescueTroves[player] ~= scope
+			or player.Character ~= char
+			or not inCurrentTeam(player)
+			or not inCurrentTeam(rescuer)
+			or rescuer == player
+			or _frozenUntil[rescuer]
+			or rescuer:GetAttribute("IsHiding")
+			or rescuer:GetAttribute("IsRagdolled")
+		then
 			return
 		end
-		if rescuer ~= player and not _downed[rescuer] then
-			ReviveService.RevivePlayer(player)
-			DialogueService.TriggerPlayerRevived()
+		local helper = rescuer.Character
+		local helperRoot = helper and helper:FindFirstChild("HumanoidRootPart")
+		local hum = helper and helper:FindFirstChildOfClass("Humanoid")
+		if
+			not helperRoot
+			or not helperRoot:IsA("BasePart")
+			or not hum
+			or hum.Health <= 0
+			or (helperRoot.Position - root.Position).Magnitude > RESCUE_REACH
+			or not CombatGeometry.Clear(helperRoot.Position, root.Position, helper, char)
+		then
+			return
 		end
+		ReviveService.RevivePlayer(player)
+		DialogueService.TriggerPlayerRevived()
 	end)
 
 	checkAllDowned()
 end
 
-function ReviveService.ResetAllToHub()
+function ReviveService.ResetAllToHub(team: { Player }?)
 	local spawnsFolder = Workspace:FindFirstChild("Spawns")
 	local spawnPoints: { BasePart } = {}
 	if spawnsFolder ~= nil then
@@ -219,7 +266,10 @@ function ReviveService.ResetAllToHub()
 		end
 	end
 
-	for index, player in ipairs(Players:GetPlayers()) do
+	for index, player in ipairs(team or Players:GetPlayers()) do
+		if player.Parent ~= Players then
+			continue
+		end
 		ReviveService.RevivePlayer(player)
 		RagdollService.Unragdoll(player)
 		local char = player.Character
@@ -241,10 +291,10 @@ function ReviveService.Start()
 	_trove:Add(ReviveService.AllPlayersDowned)
 
 	local function onPlayerAdded(player: Player)
-		_downed[player] = false
 		player:SetAttribute("IsDowned", false)
 		_trove:Connect(player.CharacterAdded, function()
-			_downed[player] = false
+			_frozenUntil[player] = nil
+			_immuneUntil[player] = nil
 			player:SetAttribute("IsDowned", false)
 			clearPrompt(player)
 		end)
@@ -252,7 +302,7 @@ function ReviveService.Start()
 
 	_trove:Connect(Players.PlayerAdded, onPlayerAdded)
 	_trove:Connect(Players.PlayerRemoving, function(player: Player)
-		_downed[player] = nil
+		_frozenUntil[player] = nil
 		_immuneUntil[player] = nil
 		clearPrompt(player)
 		_trove:Add(task.defer(checkAllDowned))
@@ -261,9 +311,40 @@ function ReviveService.Start()
 	for _, player in ipairs(Players:GetPlayers()) do
 		onPlayerAdded(player)
 	end
+
+	-- Один таймер на смену. При общем поражении приоритет у возврата в холл,
+	-- даже если одному участнику до оттаивания оставалась доля секунды.
+	_trove:Add(task.spawn(function()
+		while true do
+			RoundClock.Wait(0.25)
+			if next(_frozenUntil) == nil then
+				continue
+			end
+			checkAllDowned()
+			local now = RoundClock.Now()
+			local wipe = ReviveService.IsAllDownedPending() and allDowned()
+			for player, deadline in _frozenUntil do
+				local left = math.max(0, math.ceil(deadline - now))
+				if wipe then
+					left = 0
+				elseif left == 0 then
+					ReviveService.RevivePlayer(player)
+					continue
+				end
+				if player:GetAttribute("FrostSeconds") ~= left then
+					player:SetAttribute("FrostSeconds", left)
+				end
+			end
+		end
+	end))
 end
 
 function ReviveService.Destroy()
+	for player in _rescueTroves do
+		clearPrompt(player)
+	end
+	table.clear(_frozenUntil)
+	table.clear(_immuneUntil)
 	_trove:Clean()
 end
 

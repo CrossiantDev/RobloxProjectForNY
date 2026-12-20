@@ -1,10 +1,12 @@
 --!strict
 
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local StoryConfig = require(ReplicatedStorage.Shared.Config.StoryConfig)
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
@@ -167,6 +169,105 @@ local function setupTopbar(playerGui: PlayerGui)
 	_trove:Add(objectiveIcon, "destroy")
 end
 
+local function setupFrostCard(playerGui: PlayerGui)
+	local player = Players.LocalPlayer
+	local overlay = Instance.new("ScreenGui")
+	overlay.Name = "FrostbiteUI"
+	overlay.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	overlay.ResetOnSpawn = false
+	overlay.DisplayOrder = 25
+	overlay.Parent = playerGui
+	_trove:Add(overlay)
+
+	local card = Instance.new("Frame")
+	card.Name = "Recovery"
+	card.AnchorPoint = Vector2.new(0.5, 1)
+	card.Position = UDim2.fromScale(0.5, 0.963)
+	card.Size = UDim2.fromScale(0.43, 0.195)
+	card.BackgroundColor3 = Color3.fromRGB(17, 35, 51)
+	card.BackgroundTransparency = 0.05
+	card.BorderSizePixel = 0
+	card.Visible = false
+	card.Parent = overlay
+	local bounds = Instance.new("UISizeConstraint")
+	bounds.MinSize = Vector2.new(196, 56)
+	bounds.MaxSize = Vector2.new(470, 82)
+	bounds.Parent = card
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = card
+	local outline = Instance.new("UIStroke")
+	outline.Thickness = 2
+	outline.Color = Color3.fromRGB(141, 211, 248)
+	outline.Parent = card
+
+	local function label(
+		name: string,
+		top: number,
+		height: number,
+		font: Enum.Font,
+		maxSize: number
+	): TextLabel
+		local text = Instance.new("TextLabel")
+		text.Name = name
+		text.Position = UDim2.fromScale(0.04, top)
+		text.Size = UDim2.fromScale(0.92, height)
+		text.BackgroundTransparency = 1
+		text.TextColor3 = Color3.fromRGB(231, 246, 255)
+		text.Font = font
+		text.TextScaled = true
+		text.Text = ""
+		text.Parent = card
+		local size = Instance.new("UITextSizeConstraint")
+		size.MinTextSize = 9
+		size.MaxTextSize = maxSize
+		size.Parent = text
+		return text
+	end
+	local title = label("Timer", 0.085, 0.35, Enum.Font.GothamBold, 21)
+	local help = label("Help", 0.47, 0.25, Enum.Font.GothamMedium, 15)
+	local track = Instance.new("Frame")
+	track.Name = "Countdown"
+	track.Position = UDim2.fromScale(0.065, 0.815)
+	track.Size = UDim2.fromScale(0.87, 0.065)
+	track.BackgroundColor3 = Color3.fromRGB(54, 80, 100)
+	track.BorderSizePixel = 0
+	track.Parent = card
+	local fill = Instance.new("Frame")
+	fill.Name = "TimeLeft"
+	fill.BackgroundColor3 = outline.Color
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+
+	local function update()
+		local seconds = player:GetAttribute("FrostSeconds")
+		card.Visible = player:GetAttribute("IsDowned") == true and typeof(seconds) == "number"
+		if typeof(seconds) ~= "number" then
+			return
+		end
+		title.Text = if seconds > 0
+			then string.format("ОБМОРОЖЕНИЕ  •  %d с", seconds)
+			else "ВСЯ СМЕНА ЗАМЁРЗЛА"
+		help.Text = if seconds > 0
+			then string.format(
+				"Напарник может поднять за %d с",
+				GameConfig.REVIVE_HOLD_DURATION
+			)
+			else "Возвращаемся в вестибюль"
+		track.Visible = seconds > 0
+		fill.Size = UDim2.fromScale(math.clamp(seconds / GameConfig.FROSTBITE_DURATION, 0, 1), 1)
+	end
+	_trove:Connect(player:GetAttributeChangedSignal("FrostSeconds"), update)
+	_trove:Connect(player:GetAttributeChangedSignal("IsDowned"), update)
+	_trove:Connect(ProximityPromptService.PromptShown, function(prompt: ProximityPrompt)
+		local char = player.Character
+		if char and prompt.Name == "RevivePrompt" and prompt:IsDescendantOf(char) then
+			prompt.Enabled = false
+		end
+	end)
+	update()
+end
+
 function HudController.Init()
 	if _initialized then
 		return
@@ -237,6 +338,7 @@ function HudController.Start()
 	end
 
 	setupTopbar(playerGui :: PlayerGui)
+	setupFrostCard(playerGui :: PlayerGui)
 
 	local currencyEvent = RemoteNames.GetEvent(RemoteNames.Events.CurrencyChanged)
 	if currencyEvent ~= nil then
