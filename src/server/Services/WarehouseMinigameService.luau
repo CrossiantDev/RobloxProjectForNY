@@ -1,6 +1,7 @@
 --!strict
 
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,12 +9,14 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
+local ClampTiming = require(ReplicatedStorage.Shared.Util.ClampTiming)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
+local WarehouseRoute = require(script.Parent.Parent.Util.WarehouseRoute)
 local GameStateService = require(script.Parent.GameStateService)
 local MonsterService = require(script.Parent.MonsterService)
 local NoiseService = require(script.Parent.NoiseService)
@@ -77,6 +80,9 @@ local _lastGateToggle: { [Player]: number } = {}
 local _lastActionTime: { [Player]: number } = {}
 local _hidingState: { [Player]: { Locker: BasePart, ExitCFrame: CFrame } } = {}
 local _lockpickOpenFor: Player? = nil
+local _clampId = 0
+local _clampOrigin = 0
+local _zoneStart = 0
 local _decryptOpenFor: Player? = nil
 local _decryptProgress = 0
 local _decryptGreenCell = 0
@@ -100,19 +106,7 @@ local function getPlayersWithRole(role: WarehouseRole): { Player }
 	return list
 end
 
-local function getSectorFromPos(pos: Vector3): string
-	local east = pos.X > -66
-	local north = pos.Z < -666
-	if not east and not north then
-		return "А"
-	elseif east and not north then
-		return "Б"
-	elseif not east and north then
-		return "В"
-	else
-		return "Г"
-	end
-end
+local getSectorFromPos = WarehouseRoute.Sector
 
 local function getWarehouseFolder(): Instance?
 	local map = Workspace:FindFirstChild("Map")
@@ -312,6 +306,61 @@ local function attachCarryProp(player: Player)
 	_carryProp = box
 end
 
+local function canWorkOnSeal(player: Player): boolean
+	local anchor = _activeCrateAnchor
+	if
+		not _active
+		or _roleTransitionHold
+		or _carryingPlayer
+		or not anchor
+		or not anchor.Parent
+		or player.Parent ~= Players
+		or _roles[player] ~= "Runner"
+		or ReviveService.IsDowned(player)
+		or player:GetAttribute("IsHiding")
+		or player:GetAttribute("IsRagdolled")
+	then
+		return false
+	end
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	return root ~= nil
+		and root:IsA("BasePart")
+		and hum ~= nil
+		and hum.Health > 0
+		and (root.Position - anchor.Position).Magnitude <= WH_CFG.MaxInteractDistance
+		and CombatGeometry.Clear(root.Position, anchor.Position, char, _activeCrateModel)
+end
+
+local function nextClamp()
+	-- Идентификатор не обнуляется при смене посылки или перезапуске раунда.
+	_clampId += 1
+	_clampOrigin = RoundClock.Now()
+	local margin = WH_CFG.ClampMargin
+	_zoneStart = margin + math.random() * (1 - 2 * margin - WH_CFG.ClampZoneWidth)
+end
+
+local function getRunnerWaypoint(position: Vector3): (Vector3?, number?, boolean)
+	local target: Instance? = nil
+	if _carryingPlayer then
+		local folder = getInteractablesFolder()
+		target = if folder then folder:FindFirstChild("CargoDropoff") else nil
+	elseif #_participants == 1 then
+		target = _activeCrateAnchor
+	end
+	if not target or not target:IsA("BasePart") then
+		return nil, nil, false
+	end
+	local warehouse = getWarehouseFolder()
+	return WarehouseRoute.Next(
+		position,
+		target.Position,
+		if warehouse then warehouse:FindFirstChild("Gates") else nil,
+		_gateStates
+	)
+end
+
 local function buildStatePayloadFor(player: Player): { [string]: any }
 	local role = _roles[player]
 	local hasCoordinator = getRoleHolder("Coordinator") ~= nil
@@ -320,12 +369,18 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 	local runnerStatus = "В пути"
 	local runnerNormX = 0.27
 	local runnerNormY = 0.95
+	local routeTarget: Vector3? = nil
+	local routeGate: number? = nil
+	local routeBlocked = false
 	if runner ~= nil then
 		local rChar = runner.Character
 		local rRoot = if rChar ~= nil then rChar:FindFirstChild("HumanoidRootPart") else nil
 		if rRoot ~= nil and rRoot:IsA("BasePart") then
 			runnerSector = getSectorFromPos(rRoot.Position)
 			runnerNormX, runnerNormY = normalizeWarehousePos(rRoot.Position)
+			if player == runner then
+				routeTarget, routeGate, routeBlocked = getRunnerWaypoint(rRoot.Position)
+			end
 		end
 		if ReviveService.IsDowned(runner) then
 			runnerStatus = "ОБМОРОЖЕН"
@@ -368,6 +423,7 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		and not _activeCrateCodeSolved
 	local codeTimeLeft = if codeActive then math.max(0, math.ceil(_codeRevealedUntil - now)) else 0
 	local canSeeCode = isCoordinator and codeActive
+	local ownsClamp = _lockpickOpenFor == player and _activeCrateCodeSolved
 	local gatesCopy = { _gateStates[1], _gateStates[2], _gateStates[3], _gateStates[4] }
 	local activeCam = if isDispatcher then (_activeCameras[player] or 0) else 0
 
@@ -393,8 +449,11 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		CrateCode = if canSeeCode then _activeCrateCode else "???",
 		CanSeeCode = canSeeCode,
 		CodeTimeLeft = codeTimeLeft,
-		CrateNormX = crateNormX,
-		CrateNormY = crateNormY,
+		CrateNormX = if isCoordinator or isDispatcher then crateNormX else nil,
+		CrateNormY = if isCoordinator or isDispatcher then crateNormY else nil,
+		RouteTarget = routeTarget,
+		RouteGate = routeGate,
+		RouteBlocked = routeBlocked,
 		CodeSolved = _activeCrateCodeSolved,
 		ClampsDone = _activeCrateClampsDone,
 		ClampsRequired = WH_CFG.ClampsRequired,
@@ -411,6 +470,10 @@ local function buildStatePayloadFor(player: Player): { [string]: any }
 		HasCoordinator = hasCoordinator,
 		ActiveCamera = activeCam,
 		LockpickOpen = _lockpickOpenFor == player,
+		ClampId = if ownsClamp then _clampId else nil,
+		ClampOrigin = if ownsClamp then RoundClock.ToServerTime(_clampOrigin) else nil,
+		ZoneStart = if ownsClamp then _zoneStart else nil,
+		DecryptBusy = _decryptOpenFor ~= nil and _decryptOpenFor ~= player,
 		DecryptOpen = (_decryptOpenFor == player and isCoordinator and not _activeCrateCodeSolved),
 		DecryptProgress = _decryptProgress,
 		DecryptRequired = WH_CFG.DecryptTapsRequired or 5,
@@ -518,6 +581,14 @@ local function enterDecryptLitWave(forceGreen: boolean?)
 end
 
 local function startDecryptSession(player: Player)
+	if
+		_decryptOpenFor ~= nil
+		or _carryingPlayer
+		or not _activeCrateModel
+		or player:GetAttribute("IsHiding")
+	then
+		return
+	end
 	stopDecryptSession()
 	_decryptOpenFor = player
 	local seq = _decryptSessionSeq
@@ -576,8 +647,7 @@ local function updateManifestSurface()
 				codeText = "ВЗЛОМАН"
 			elseif _codeRevealedUntil > 0 and now < _codeRevealedUntil then
 				codeText = string.format(
-					"%s (%dс)",
-					_activeCrateCode,
+					"У КООРДИНАТОРА (%dс)",
 					math.ceil(_codeRevealedUntil - now)
 				)
 			else
@@ -639,6 +709,9 @@ local function enableSoloSeal()
 	stopDecryptSession()
 	_codeRevealedUntil = 0
 	_activeCrateCodeSolved = true
+	if _lockpickOpenFor then
+		nextClamp()
+	end
 	updateManifestSurface()
 end
 
@@ -736,16 +809,13 @@ local function spawnNextCargoCrate(suppressNotice: boolean?)
 			if RoundClock.IsPaused() then
 				return
 			end
-			if not _active or _carryingPlayer ~= nil or ReviveService.IsDowned(player) then
-				return
-			end
-			if player:GetAttribute("IsHiding") == true then
-				return
-			end
-			if _roles[player] ~= "Runner" then
+			if _activeCrateModel ~= model or _lockpickOpenFor or not canWorkOnSeal(player) then
 				return
 			end
 			_lockpickOpenFor = player
+			if _activeCrateCodeSolved then
+				nextClamp()
+			end
 			broadcastState({ Notice = "Снимай пломбу — следи за шумом!" })
 		end)
 	end
@@ -1033,16 +1103,11 @@ local function completeCurrentCrate(player: Player)
 	})
 end
 
-local function isNearActiveCrate(player: Player): boolean
-	if _activeCrateAnchor == nil then
-		return false
+local function actionIndex(value: unknown, min: number, max: number): number?
+	if typeof(value) == "number" and value >= min and value <= max and value % 1 == 0 then
+		return value
 	end
-	local char = player.Character
-	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-	if root == nil or not root:IsA("BasePart") then
-		return false
-	end
-	return (root.Position - _activeCrateAnchor.Position).Magnitude <= WH_CFG.MaxInteractDistance
+	return nil
 end
 
 local function handleClientAction(player: Player, payload: unknown)
@@ -1052,12 +1117,6 @@ local function handleClientAction(player: Player, payload: unknown)
 	if not _active or typeof(payload) ~= "table" or ReviveService.IsDowned(player) then
 		return
 	end
-	local now = RoundClock.Now()
-	if now - (_lastActionTime[player] or 0) < 0.08 then
-		return
-	end
-	_lastActionTime[player] = now
-
 	local data = payload :: { [string]: any }
 	local action = data.Action
 
@@ -1073,6 +1132,20 @@ local function handleClientAction(player: Player, payload: unknown)
 		return
 	end
 
+	if action == "CloseDecrypt" then
+		if _decryptOpenFor == player then
+			stopDecryptSession()
+			broadcastState(nil)
+		end
+		return
+	end
+
+	local now = RoundClock.Now()
+	if now - (_lastActionTime[player] or 0) < 0.08 then
+		return
+	end
+	_lastActionTime[player] = now
+
 	if action == "OpenDecrypt" then
 		if
 			_roles[player] ~= "Coordinator"
@@ -1084,8 +1157,7 @@ local function handleClientAction(player: Player, payload: unknown)
 		if _codeRevealedUntil > 0 and now < _codeRevealedUntil then
 			broadcastState({
 				Notice = string.format(
-					"Код уже расшифрован: %s (осталось %dс)",
-					_activeCrateCode,
+					"Код у координатора, осталось %d с",
 					math.max(1, math.ceil(_codeRevealedUntil - now))
 				),
 			})
@@ -1093,14 +1165,6 @@ local function handleClientAction(player: Player, payload: unknown)
 		end
 		startDecryptSession(player)
 		broadcastState(nil)
-		return
-	end
-
-	if action == "CloseDecrypt" then
-		if _decryptOpenFor == player then
-			stopDecryptSession()
-			broadcastState(nil)
-		end
 		return
 	end
 
@@ -1113,11 +1177,10 @@ local function handleClientAction(player: Player, payload: unknown)
 		then
 			return
 		end
-		local rawCh = tonumber(data.Channel)
-		if rawCh == nil then
+		local cell = actionIndex(data.Channel, 1, WH_CFG.DecryptGridSize)
+		if not cell then
 			return
 		end
-		local cell = math.floor(rawCh)
 		local req = WH_CFG.DecryptTapsRequired or 5
 		if _decryptGreenCell > 0 and cell == _decryptGreenCell then
 			_decryptProgress += 1
@@ -1130,8 +1193,7 @@ local function handleClientAction(player: Player, payload: unknown)
 				broadcastState({
 					Feedback = "DecryptOk",
 					Notice = string.format(
-						"Код %s расшифрован! Передай Бегуну за %dс!",
-						_activeCrateCode,
+						"Код у координатора! Передайте бегуну за %d с.",
 						ttl
 					),
 				})
@@ -1162,13 +1224,19 @@ local function handleClientAction(player: Player, payload: unknown)
 		return
 	end
 
-	if action == "SubmitCode" then
-		if _roles[player] ~= "Runner" or _carryingPlayer ~= nil or _activeCrateCodeSolved then
+	if action == "SubmitCode" or action == "ClampAttempt" then
+		if _lockpickOpenFor ~= player then
 			return
 		end
-		if not isNearActiveCrate(player) then
+		if not canWorkOnSeal(player) then
 			_lockpickOpenFor = nil
 			broadcastState(nil)
+			return
+		end
+	end
+
+	if action == "SubmitCode" then
+		if _activeCrateCodeSolved then
 			return
 		end
 		if _codeRevealedUntil <= 0 or now >= _codeRevealedUntil then
@@ -1181,6 +1249,7 @@ local function handleClientAction(player: Player, payload: unknown)
 		local submitted = tostring(data.Code or "")
 		if submitted == _activeCrateCode then
 			_activeCrateCodeSolved = true
+			nextClamp()
 			_codeRevealedUntil = 0
 			updateManifestSurface()
 			broadcastState({
@@ -1205,16 +1274,14 @@ local function handleClientAction(player: Player, payload: unknown)
 	end
 
 	if action == "ClampAttempt" then
-		if
-			_roles[player] ~= "Runner"
-			or _carryingPlayer ~= nil
-			or not _activeCrateCodeSolved
-			or not isNearActiveCrate(player)
-		then
+		if not _activeCrateCodeSolved or data.ClampId ~= _clampId then
 			return
 		end
 		local pos = if _activeCrateAnchor ~= nil then _activeCrateAnchor.Position else Vector3.zero
-		local hit = data.Hit == true
+		local elapsed = RoundClock.InputTime(player, WH_CFG.ClampMaxRewind) - _clampOrigin
+		local center = ClampTiming.Center(elapsed)
+		local hit = center >= _zoneStart and center <= _zoneStart + WH_CFG.ClampZoneWidth
+		nextClamp()
 		if hit then
 			_activeCrateClampsDone += 1
 			NoiseService.AddNoise(WH_CFG.ClampHitNoise, pos)
@@ -1239,11 +1306,10 @@ local function handleClientAction(player: Player, payload: unknown)
 	end
 
 	if action == "ToggleGate" then
-		local gateIdx = tonumber(data.GateIndex)
-		if _roles[player] ~= "Dispatcher" or gateIdx == nil or gateIdx < 1 or gateIdx > 4 then
+		local g = actionIndex(data.GateIndex, 1, 4)
+		if _roles[player] ~= "Dispatcher" or not g then
 			return
 		end
-		local g = math.floor(gateIdx)
 		if now - (_lastGateToggle[player] or 0) < WH_CFG.GateToggleCooldownSeconds then
 			return
 		end
@@ -1257,14 +1323,13 @@ local function handleClientAction(player: Player, payload: unknown)
 		if _roles[player] ~= "Dispatcher" or ReviveService.IsDowned(player) then
 			return
 		end
-		local rawCam = tonumber(data.CameraIndex)
-		if rawCam == nil then
+		local camIdx = actionIndex(data.CameraIndex, 0, 6)
+		if not camIdx then
 			return
 		end
-		local camIdx = math.floor(rawCam)
-		if camIdx <= 0 then
+		if camIdx == 0 then
 			clearPlayerCamera(player)
-		elseif camIdx >= 1 and camIdx <= 6 then
+		else
 			setPlayerCamera(player, camIdx)
 		end
 		broadcastState(nil)
@@ -1272,9 +1337,9 @@ local function handleClientAction(player: Player, payload: unknown)
 	end
 
 	if action == "TriggerDecoy" then
-		local decoyIdx = tonumber(data.DecoyIndex)
-		if decoyIdx ~= nil then
-			triggerDecoyAlarm(player, math.floor(decoyIdx))
+		local decoyIdx = actionIndex(data.DecoyIndex, 1, 3)
+		if decoyIdx then
+			triggerDecoyAlarm(player, decoyIdx)
 		end
 		return
 	end
@@ -1448,46 +1513,80 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 		return
 	end
 
-	if lostRole == "Dispatcher" or #remaining == 1 then
+	-- Сохраняем действующего Бегуна и расшифровку. Если роль освободилась,
+	-- в первую очередь переводим свободного второго Координатора.
+	local function switchRole(player: Player, role: WarehouseRole)
+		if _decryptOpenFor == player then
+			stopDecryptSession()
+		end
+		if _hidingState[player] then
+			unhidePlayer(player)
+		end
+		clearPlayerCamera(player)
+		_roles[player] = role
+		player:SetAttribute("WarehouseRole", role)
+		local spawns = Workspace:FindFirstChild("Spawns")
+		local point = spawns and spawns:FindFirstChild("Warehouse_Spawn_" .. role)
+		if
+			point
+			and point:IsA("BasePart")
+			and player.Character
+			and not ReviveService.IsDowned(player)
+		then
+			player.Character:PivotTo(point.CFrame + Vector3.new(0, 3, 0))
+		end
+	end
+	local function replacement(): Player?
+		local coordinators = getPlayersWithRole("Coordinator")
+		local standby: Player? = nil
+		for _, candidate in remaining do
+			if _roles[candidate] == "Runner" then
+				continue
+			end
+			if not standby or ReviveService.IsDowned(standby) then
+				standby = candidate
+			end
+			if
+				not ReviveService.IsDowned(candidate)
+				and candidate ~= _decryptOpenFor
+				and (
+					(_roles[candidate] == "Coordinator" and #coordinators > 1)
+					or (_roles[candidate] == "Dispatcher" and #remaining < 3)
+				)
+			then
+				return candidate
+			end
+		end
+		return standby
+	end
+
+	if not getRoleHolder("Runner") then
+		local nextRunner = replacement()
+		if nextRunner then
+			switchRole(nextRunner, "Runner")
+		end
+	end
+	if #remaining >= 2 and not getRoleHolder("Coordinator") then
+		local nextCoordinator = replacement()
+		if nextCoordinator then
+			switchRole(nextCoordinator, "Coordinator")
+		end
+	end
+	if #remaining >= 3 and not getRoleHolder("Dispatcher") then
+		local nextDispatcher = replacement()
+		if nextDispatcher then
+			switchRole(nextDispatcher, "Dispatcher")
+		end
+	end
+	if lostRole == "Dispatcher" or not getRoleHolder("Dispatcher") then
 		for i = 1, 4 do
 			setGateOpen(i, true)
 		end
 	end
-	if lostRole == "Runner" then
-		-- Передаём роль Бегуна оставшемуся игроку, чтобы не было софтлока
-		local newRunner = remaining[1]
-		clearPlayerCamera(newRunner)
-		_roles[newRunner] = "Runner"
-		newRunner:SetAttribute("WarehouseRole", "Runner")
-		local spawnRunner = Workspace:FindFirstChild("Spawns")
-			and Workspace.Spawns:FindFirstChild("Warehouse_Spawn_Runner")
-		if spawnRunner ~= nil and spawnRunner:IsA("BasePart") and newRunner.Character ~= nil then
-			newRunner.Character:PivotTo(spawnRunner.CFrame + Vector3.new(0, 3, 0))
-		end
-		if _activeCrateModel == nil then
-			spawnNextCargoCrate(false)
-		end
-	end
-
-	enableSoloSeal()
-	if #remaining >= 2 and getRoleHolder("Coordinator") == nil then
-		for _, candidate in ipairs(remaining) do
-			if _roles[candidate] ~= "Runner" then
-				clearPlayerCamera(candidate)
-				_roles[candidate] = "Coordinator"
-				candidate:SetAttribute("WarehouseRole", "Coordinator")
-				local spawnCoord = Workspace:FindFirstChild("Spawns")
-					and Workspace.Spawns:FindFirstChild("Warehouse_Spawn_Coordinator")
-				if
-					spawnCoord ~= nil
-					and spawnCoord:IsA("BasePart")
-					and candidate.Character ~= nil
-				then
-					candidate.Character:PivotTo(spawnCoord.CFrame + Vector3.new(0, 3, 0))
-				end
-				break
-			end
-		end
+	if not _activeCrateModel and not _carryingPlayer and not _roleTransitionHold then
+		spawnNextCargoCrate(true)
+	else
+		enableSoloSeal()
 	end
 
 	broadcastState({
@@ -1558,6 +1657,11 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 		_roundTrove:Clean()
 	end
 	_roundTrove = Trove.new()
+	_roundTrove:Connect(Workspace:GetAttributeChangedSignal("Paused"), function()
+		if _active and not RoundClock.IsPaused() then
+			broadcastState(nil)
+		end
+	end)
 
 	assignRolesForCycle(0)
 
@@ -1574,6 +1678,18 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 		while _active do
 			RoundClock.Wait(0.35)
 			if _active then
+				if _lockpickOpenFor and not canWorkOnSeal(_lockpickOpenFor) then
+					_lockpickOpenFor = nil
+				end
+				if
+					_decryptOpenFor
+					and (
+						ReviveService.IsDowned(_decryptOpenFor)
+						or _decryptOpenFor:GetAttribute("IsHiding")
+					)
+				then
+					stopDecryptSession()
+				end
 				for p in pairs(_activeCameras) do
 					if
 						p.Parent == nil

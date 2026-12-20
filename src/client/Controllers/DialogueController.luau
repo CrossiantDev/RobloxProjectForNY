@@ -900,24 +900,27 @@ local function openQuickQuip(
 	_cornerBody.Text = formatted
 	_cornerBody.MaxVisibleGraphemes = 0
 
-	-- В дрезине левую сторону занимает приборная панель. Оставляем
-	-- свободными и её, и шкалу антенны под верхней строкой.
-	local radio = Workspace:GetAttribute("ActiveRound") == "RadioTower"
-	local shown = if radio then UDim2.fromScale(0.525, 0.005) else _cornerPosShown
-	local hidden = if radio then UDim2.fromScale(0.525, -0.32) else _cornerPosHidden
-	_cornerFrame.AnchorPoint = if radio then Vector2.new(0.5, 0) else Vector2.zero
-	_cornerFrame.Size = if radio then UDim2.fromScale(0.50, 0.20) else UDim2.fromScale(0.36, 0.145)
+	-- Во время раунда по краям находятся игровые панели. В центре
+	-- верхней строки оставляем место для короткой реплики Дежурного.
+	local round = Workspace:GetAttribute("ActiveRound")
+	local centered = round == "RadioTower" or round == "Warehouse"
+	local shown = if centered then UDim2.fromScale(0.525, 0.005) else _cornerPosShown
+	local hidden = if centered then UDim2.fromScale(0.525, -0.32) else _cornerPosHidden
+	_cornerFrame.AnchorPoint = if centered then Vector2.new(0.5, 0) else Vector2.zero
+	_cornerFrame.Size = if centered
+		then UDim2.fromScale(0.50, 0.20)
+		else UDim2.fromScale(0.36, 0.145)
 	local limit = _cornerFrame:FindFirstChildOfClass("UISizeConstraint")
 	if limit then
-		limit.MinSize = Vector2.new(220, if radio then 58 else 70)
-		limit.MaxSize = Vector2.new(if radio then 510 else 365, 108)
+		limit.MinSize = Vector2.new(220, if centered then 58 else 70)
+		limit.MaxSize = Vector2.new(if centered then 510 else 365, 108)
 	end
 	local inset = _cornerFrame:FindFirstChildOfClass("UIPadding")
 	if inset then
-		inset.PaddingTop = UDim.new(0, if radio then 6 else 10)
+		inset.PaddingTop = UDim.new(0, if centered then 6 else 10)
 		inset.PaddingBottom = UDim.new(0, 10)
 	end
-	local left = if radio then 0.18 else 0.26
+	local left = if centered then 0.18 else 0.26
 	_cornerSpeaker.Position = UDim2.fromScale(left, 0)
 	_cornerSpeaker.Size = UDim2.fromScale(1 - left, 0.24)
 	_cornerBody.Position = UDim2.fromScale(left, 0.25)
@@ -931,7 +934,7 @@ local function openQuickQuip(
 		_cornerFrame,
 		TweenInfo.new(
 			0.22,
-			if radio then Enum.EasingStyle.Quad else Enum.EasingStyle.Back,
+			if centered then Enum.EasingStyle.Quad else Enum.EasingStyle.Back,
 			Enum.EasingDirection.Out
 		),
 		{ Position = shown }

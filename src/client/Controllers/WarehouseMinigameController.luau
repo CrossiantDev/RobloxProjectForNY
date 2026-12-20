@@ -7,7 +7,10 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
+local InputController = require(script.Parent.InputController)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local ClampTiming = require(ReplicatedStorage.Shared.Util.ClampTiming)
+local WH_CFG = require(ReplicatedStorage.Shared.Config.MinigameConfig).Warehouse
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
@@ -28,17 +31,25 @@ local PALETTE = {
 }
 
 local ROLE_TITLES: { [string]: string } = {
-	Runner = "РОЛЬ: БЕГУН (СКЛАД)",
-	Dispatcher = "РОЛЬ: ДИСПЕТЧЕР ВОРОТ",
-	Coordinator = "РОЛЬ: КООРДИНАТОР",
+	Runner = "БЕГУН",
+	Dispatcher = "ДИСПЕТЧЕР",
+	Coordinator = "КООРДИНАТОР",
 	Spectator = "НАБЛЮДАТЕЛЬ",
+}
+local PATROL_NAMES: { [string]: string } = {
+	Patrol = "патруль",
+	Investigate = "идёт на шум",
+	Chase = "погоня",
+	Attacking = "атака",
+	Finisher = "захват",
+	Stunned = "оглушён",
 }
 
 local GATE_POS_ON_MAP: { { X: number, Y: number, Label: string, Desc: string } } = {
-	[1] = { X = 0.501, Y = 0.750, Label = "В1", Desc = "Ворота 1 (А ↔ Б)" },
-	[2] = { X = 0.254, Y = 0.500, Label = "В2", Desc = "Ворота 2 (А ↔ В)" },
-	[3] = { X = 0.748, Y = 0.500, Label = "В3", Desc = "Ворота 3 (Б ↔ Г)" },
-	[4] = { X = 0.501, Y = 0.251, Label = "В4", Desc = "Ворота 4 (В ↔ Г)" },
+	[1] = { X = 0.501, Y = 0.750, Label = "В1", Desc = "В1  ·  А ↔ Б" },
+	[2] = { X = 0.254, Y = 0.500, Label = "В2", Desc = "В2  ·  А ↔ В" },
+	[3] = { X = 0.748, Y = 0.500, Label = "В3", Desc = "В3  ·  Б ↔ Г" },
+	[4] = { X = 0.501, Y = 0.251, Label = "В4", Desc = "В4  ·  В ↔ Г" },
 }
 
 local CAMERA_SPECS: { { Id: number, Short: string, Title: string, Pos: Vector3, Look: Vector3 } } =
@@ -126,7 +137,6 @@ local _cctvColorFx: ColorCorrectionEffect? = nil
 local _activeCameraIdx = 0
 local _cctvPanTime = 0
 local _hiddenCamParts: { BasePart } = {}
-local _hiddenExternalGuiEnabled: { [string]: boolean } = {}
 
 -- Тактический планшет (карта Координатора / пульт Диспетчера)
 local _tacticalPanel: Frame? = nil
@@ -137,7 +147,12 @@ local _crateMarker: Frame? = nil
 local _crateMarkerLabel: TextLabel? = nil
 local _tacticalInfoLabel: TextLabel? = nil
 local _tacticalCodeLabel: TextLabel? = nil
-local _tacticalButtonsBox: Frame? = nil
+local _gateButtons: { TextButton } = {}
+local _sirenButtons: { TextButton } = {}
+local _decryptButton: TextButton? = nil
+local _routeBar: Frame? = nil
+local _routeArrow: TextLabel? = nil
+local _routeLabel: TextLabel? = nil
 
 -- Окно вскрытия пломбы Бегуна
 local _lockpickOverlay: Frame? = nil
@@ -151,10 +166,9 @@ local _clampCursor: Frame? = nil
 local _clampBtn: TextButton? = nil
 
 local _enteredDigits = ""
-local _cursorPos = 0.5
-local _cursorDir = 1
-local _zoneStart = 0.38
-local _zoneWidth = 0.24
+local _clampOrigin = 0
+local _clampId: number? = nil
+local _lastClampSent = 0
 local _lockpickVisible = false
 local _codeSolved = false
 local _noticeSeq = 0
@@ -191,13 +205,18 @@ local function addTextConstraint(label: TextLabel | TextButton, minSize: number,
 	c.Parent = label
 end
 
-local function randomizeClampZone()
-	_zoneWidth = 0.24
-	_zoneStart = 0.14 + math.random() * (0.86 - _zoneWidth - 0.14)
-	if _clampZone ~= nil then
-		_clampZone.Position = UDim2.fromScale(_zoneStart, 0)
-		_clampZone.Size = UDim2.fromScale(_zoneWidth, 1)
+local function attemptClamp()
+	if
+		not _lockpickVisible
+		or not _codeSolved
+		or _clampId == nil
+		or Workspace:GetAttribute("Paused")
+		or os.clock() - _lastClampSent < 0.14
+	then
+		return
 	end
+	_lastClampSent = os.clock()
+	sendAction({ Action = "ClampAttempt", ClampId = _clampId })
 end
 
 local function showNotice(text: string, isAlert: boolean?)
@@ -208,9 +227,11 @@ local function showNotice(text: string, isAlert: boolean?)
 	local seq = _noticeSeq
 	_noticeLabel.Text = text
 	_noticeLabel.BackgroundColor3 = if isAlert then PALETTE.SovietRed else PALETTE.DarkWood
-	_noticeLabel.Visible = true
+	_noticeLabel:SetAttribute("Current", true)
+	_noticeLabel.Visible = Players.LocalPlayer.PlayerGui:GetAttribute("CornerQuipVisible") ~= true
 	task.delay(3.5, function()
 		if _noticeSeq == seq and _noticeLabel ~= nil then
+			_noticeLabel:SetAttribute("Current", false)
 			_noticeLabel.Visible = false
 		end
 	end)
@@ -370,32 +391,6 @@ local function hideCameraAssembly(camIdx: number)
 	end
 end
 
-local function setExternalHudsSuppressed(suppress: boolean)
-	local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-	if playerGui == nil then
-		return
-	end
-	if suppress then
-		for _, guiName in ipairs({ "HUD_Mobile", "ItemsHudUI" }) do
-			local sg = playerGui:FindFirstChild(guiName)
-			if sg ~= nil and sg:IsA("ScreenGui") then
-				if _hiddenExternalGuiEnabled[guiName] == nil then
-					_hiddenExternalGuiEnabled[guiName] = sg.Enabled
-				end
-				sg.Enabled = false
-			end
-		end
-	else
-		for guiName, wasEnabled in pairs(_hiddenExternalGuiEnabled) do
-			local sg = playerGui:FindFirstChild(guiName)
-			if sg ~= nil and sg:IsA("ScreenGui") then
-				sg.Enabled = wasEnabled
-			end
-		end
-		table.clear(_hiddenExternalGuiEnabled)
-	end
-end
-
 local function getCameraTargetCFrame(camIdx: number, panTime: number?): CFrame
 	local spec = CAMERA_SPECS[camIdx]
 	local yaw = math.sin((panTime or 0) * 0.45) * math.rad(26)
@@ -458,7 +453,7 @@ end
 
 local function disableCctvView()
 	restoreHiddenCameraParts()
-	setExternalHudsSuppressed(false)
+
 	_cctvPanTime = 0
 	if _activeCameraIdx == 0 and (_cctvOverlay == nil or not _cctvOverlay.Visible) then
 		return
@@ -494,7 +489,6 @@ local function applyCctvView(camIndex: number)
 		_cctvPanTime = 0
 		hideCameraAssembly(camIndex)
 	end
-	setExternalHudsSuppressed(true)
 
 	if _cctvIrLight ~= nil then
 		_cctvIrLight.Enabled = true
@@ -555,23 +549,55 @@ local function makeMapLabel(
 	return lbl
 end
 
+local function tacticalButton(
+	parent: Frame,
+	name: string,
+	slot: number,
+	payload: { [string]: any }
+): TextButton
+	local btn = Instance.new("TextButton")
+	btn.Name = name
+	btn.Size = UDim2.fromScale(0.485, 0.47)
+	btn.Position = UDim2.fromScale((slot - 1) % 2 * 0.515, math.floor((slot - 1) / 2) * 0.53)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextScaled = true
+	btn.TextWrapped = true
+	btn.Modal = true
+	btn.Parent = parent
+	addCorner(btn, 8)
+	addStroke(btn, PALETTE.Paper, 1.3)
+	addTextConstraint(btn, 10, 18)
+	_trove:Connect(btn.Activated, function()
+		if btn.Interactable then
+			sendAction(payload)
+		end
+	end)
+	return btn
+end
+
 local function buildTacticalPanel(gui: ScreenGui)
 	local panel = Instance.new("Frame")
 	panel.Name = "TacticalPanel"
 	panel.Visible = false
-	panel.Size = UDim2.fromScale(0.62, 0.72)
-	panel.Position = UDim2.fromScale(0.36, 0.17)
+	panel.Size = UDim2.fromScale(0.638, 0.762)
+	panel.Position = UDim2.fromScale(0.347, 0.215)
+	panel.Active = true
+	local bounds = Instance.new("UISizeConstraint")
+	bounds.MinSize = Vector2.new(345, 210)
+	bounds.MaxSize = Vector2.new(880, 570)
+	bounds.Parent = panel
 	panel.BackgroundColor3 = PALETTE.PanelBg
 	panel.BackgroundTransparency = 0.04
 	panel.Parent = gui
 	addCorner(panel, 12)
 	addStroke(panel, PALETTE.Amber, 2)
 	_tacticalPanel = panel
+	_trove:Add(InputController.BindModal(panel))
 
 	local title = Instance.new("TextLabel")
 	title.Name = "Header"
-	title.Size = UDim2.fromScale(0.84, 0.11)
-	title.Position = UDim2.fromScale(0.015, 0.015)
+	title.Size = UDim2.fromScale(0.96, 0.112)
+	title.Position = UDim2.fromScale(0.02, 0.018)
 	title.BackgroundColor3 = PALETTE.SovietRed
 	title.TextColor3 = PALETTE.CreamText
 	title.Font = Enum.Font.GothamBold
@@ -582,30 +608,11 @@ local function buildTacticalPanel(gui: ScreenGui)
 	addTextConstraint(title, 12, 22)
 	_tacticalTitle = title
 
-	local closeBtn = Instance.new("TextButton")
-	closeBtn.Name = "CloseTabletBtn"
-	closeBtn.Size = UDim2.fromScale(0.125, 0.11)
-	closeBtn.Position = UDim2.fromScale(0.865, 0.015)
-	closeBtn.BackgroundColor3 = PALETTE.DarkWood
-	closeBtn.TextColor3 = PALETTE.CreamText
-	closeBtn.Font = Enum.Font.GothamBold
-	closeBtn.TextScaled = true
-	closeBtn.Modal = true
-	closeBtn.Text = "Свернуть"
-	closeBtn.Parent = panel
-	addCorner(closeBtn, 8)
-	addStroke(closeBtn, PALETTE.Paper, 1)
-	addTextConstraint(closeBtn, 10, 16)
-	closeBtn.Activated:Connect(function()
-		_tacticalExpanded = false
-		panel.Visible = false
-	end)
-
 	-- Левая половина: 2D схема склада (пропорции 461:760)
 	local mapContainer = Instance.new("Frame")
 	mapContainer.Name = "MapContainer"
-	mapContainer.Size = UDim2.fromScale(0.46, 0.83)
-	mapContainer.Position = UDim2.fromScale(0.02, 0.145)
+	mapContainer.Size = UDim2.fromScale(0.34, 0.815)
+	mapContainer.Position = UDim2.fromScale(0.02, 0.157)
 	mapContainer.BackgroundColor3 = PALETTE.RadarBg
 	mapContainer.Parent = panel
 	addCorner(mapContainer, 8)
@@ -647,7 +654,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	makeMapLabel(
 		mapFrame,
 		"SecV",
-		"СЕКТОР В",
+		"В",
 		UDim2.fromScale(0.06, 0.11),
 		UDim2.fromScale(0.38, 0.065),
 		Color3.fromRGB(110, 165, 140)
@@ -655,7 +662,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	makeMapLabel(
 		mapFrame,
 		"SecG",
-		"СЕКТОР Г",
+		"Г",
 		UDim2.fromScale(0.56, 0.11),
 		UDim2.fromScale(0.38, 0.065),
 		Color3.fromRGB(110, 165, 140)
@@ -663,7 +670,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	makeMapLabel(
 		mapFrame,
 		"SecA",
-		"СЕКТОР А",
+		"А",
 		UDim2.fromScale(0.06, 0.56),
 		UDim2.fromScale(0.38, 0.065),
 		Color3.fromRGB(110, 165, 140)
@@ -671,7 +678,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	makeMapLabel(
 		mapFrame,
 		"SecB",
-		"СЕКТОР Б",
+		"Б",
 		UDim2.fromScale(0.56, 0.56),
 		UDim2.fromScale(0.38, 0.065),
 		Color3.fromRGB(110, 165, 140)
@@ -688,7 +695,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	makeMapLabel(
 		dispBox,
 		"Lbl",
-		"ДИСП.",
+		"Д",
 		UDim2.fromScale(0, 0),
 		UDim2.fromScale(1, 1),
 		PALETTE.CreamText
@@ -704,7 +711,7 @@ local function buildTacticalPanel(gui: ScreenGui)
 	makeMapLabel(
 		coordBox,
 		"Lbl",
-		"РАДИО",
+		"К",
 		UDim2.fromScale(0, 0),
 		UDim2.fromScale(1, 1),
 		PALETTE.CreamText
@@ -775,32 +782,25 @@ local function buildTacticalPanel(gui: ScreenGui)
 	runnerMark.Name = "RunnerMarker"
 	runnerMark.Visible = false
 	runnerMark.AnchorPoint = Vector2.new(0.5, 0.5)
-	runnerMark.Size = UDim2.fromScale(0.12, 0.075)
+	runnerMark.Size = UDim2.fromScale(0.14, 0.085)
 	runnerMark.BackgroundColor3 = PALETTE.RunnerCyan
 	runnerMark.Parent = mapFrame
 	addCorner(runnerMark, 20)
 	addStroke(runnerMark, PALETTE.Ink, 2)
-	makeMapLabel(
-		runnerMark,
-		"Tag",
-		"БЕГ",
-		UDim2.fromScale(0, 0),
-		UDim2.fromScale(1, 1),
-		PALETTE.Ink
-	)
+	makeMapLabel(runnerMark, "Tag", "Б", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), PALETTE.Ink)
 	_runnerMarker = runnerMark
 
 	-- Правая половина планшета: табло кода/статуса + кнопки управления (сирены / ворота)
 	local rightCol = Instance.new("Frame")
 	rightCol.Name = "RightColumn"
-	rightCol.Size = UDim2.fromScale(0.48, 0.83)
-	rightCol.Position = UDim2.fromScale(0.50, 0.145)
+	rightCol.Size = UDim2.fromScale(0.60, 0.815)
+	rightCol.Position = UDim2.fromScale(0.38, 0.157)
 	rightCol.BackgroundTransparency = 1
 	rightCol.Parent = panel
 
 	local codeBox = Instance.new("TextLabel")
 	codeBox.Name = "CodeBox"
-	codeBox.Size = UDim2.fromScale(1, 0.18)
+	codeBox.Size = UDim2.fromScale(1, 0.14)
 	codeBox.BackgroundColor3 = PALETTE.RadarBg
 	codeBox.TextColor3 = Color3.fromRGB(130, 255, 165)
 	codeBox.Font = Enum.Font.Code
@@ -838,115 +838,65 @@ local function buildTacticalPanel(gui: ScreenGui)
 
 	local btnBox = Instance.new("Frame")
 	btnBox.Name = "ActionButtons"
-	btnBox.Size = UDim2.fromScale(1, 0.52)
-	btnBox.Position = UDim2.fromScale(0, 0.47)
+	btnBox.Size = UDim2.fromScale(1, 0.64)
+	btnBox.Position = UDim2.fromScale(0, 0.36)
 	btnBox.BackgroundTransparency = 1
 	btnBox.Parent = rightCol
-	_tacticalButtonsBox = btnBox
+	-- Оставляем кнопки на месте при обновлении радара, в том числе между
+	-- касанием и отпусканием пальца на медленном соединении.
+	for i = 1, 4 do
+		_gateButtons[i] = tacticalButton(
+			btnBox,
+			"TacticalGate_" .. i,
+			i,
+			{ Action = "ToggleGate", GateIndex = i }
+		)
+	end
+	_decryptButton = tacticalButton(btnBox, "TacticalDecryptBtn", 1, { Action = "OpenDecrypt" })
+	for i = 1, 3 do
+		_sirenButtons[i] = tacticalButton(
+			btnBox,
+			"TacticalDecoy_" .. i,
+			i + 1,
+			{ Action = "TriggerDecoy", DecoyIndex = i }
+		)
+	end
 end
 
-local function rebuildTacticalControls(role: string, data: { [string]: any })
-	if _tacticalButtonsBox == nil then
-		return
+local function refreshTacticalControls(role: string, data: { [string]: any })
+	local coordinator = role == "Coordinator"
+	local gates = data.Gates :: { boolean }?
+	for i, btn in ipairs(_gateButtons) do
+		local isOpen = gates == nil or gates[i] ~= false
+		btn.Visible = not coordinator
+		btn.BackgroundColor3 = if isOpen then PALETTE.PineGreen else PALETTE.SovietRed
+		btn.TextColor3 = PALETTE.CreamText
+		btn.Text = GATE_POS_ON_MAP[i].Desc
+			.. (if isOpen then "\nОТКРЫТЫ" else "\nЗАКРЫТЫ")
 	end
-	for _, child in ipairs(_tacticalButtonsBox:GetChildren()) do
-		if child:IsA("TextButton") then
-			child:Destroy()
-		end
+	local disabled = Color3.fromRGB(78, 72, 66)
+	local decrypt = _decryptButton
+	if decrypt then
+		decrypt.Visible = coordinator
+		decrypt.Interactable = not (data.DecryptBusy or data.CodeSolved or data.CanSeeCode)
+		decrypt.BackgroundColor3 = if decrypt.Interactable then PALETTE.PineGreen else disabled
+		decrypt.TextColor3 = PALETTE.CreamText
+		decrypt.Text = if data.DecryptBusy
+			then "НАПАРНИК\nРАСШИФРОВЫВАЕТ"
+			elseif data.CodeSolved then "КОД ПРИНЯТ"
+			elseif data.CanSeeCode then "ПЕРЕДАЙ КОД"
+			else "ПОЛУЧИТЬ\nКОД"
 	end
-
-	if role == "Coordinator" then
-		local canSeeCode = data.CanSeeCode == true
-		local codeSolved = data.CodeSolved == true
-		local codeLeft = tonumber(data.CodeTimeLeft) or 0
-		local decryptBtn = Instance.new("TextButton")
-		decryptBtn.Name = "TacticalDecryptBtn"
-		decryptBtn.Size = UDim2.fromScale(1, 0.23)
-		decryptBtn.Position = UDim2.fromScale(0, 0)
-		decryptBtn.Font = Enum.Font.GothamBold
-		decryptBtn.TextScaled = true
-		decryptBtn.Modal = true
-		if codeSolved then
-			decryptBtn.BackgroundColor3 = Color3.fromRGB(78, 72, 66)
-			decryptBtn.TextColor3 = PALETTE.CreamText
-			decryptBtn.Text = "ПЛОМБА ЯЩИКА УЖЕ СНЯТА"
-		elseif canSeeCode and codeLeft > 0 then
-			decryptBtn.BackgroundColor3 = PALETTE.PineGreen
-			decryptBtn.TextColor3 = PALETTE.CreamText
-			decryptBtn.Text = string.format(
-				"КОД %s АКТИВЕН (%dс)",
-				tostring(data.CrateCode or "---"),
-				codeLeft
-			)
-		else
-			decryptBtn.BackgroundColor3 = PALETTE.Amber
-			decryptBtn.TextColor3 = PALETTE.Ink
-			decryptBtn.Text = "РАСШИФРОВАТЬ КОД (10с)"
-		end
-		decryptBtn.Parent = _tacticalButtonsBox
-		addCorner(decryptBtn, 8)
-		addStroke(decryptBtn, PALETTE.Paper, 1.5)
-		addTextConstraint(decryptBtn, 9, 18)
-		decryptBtn.Activated:Connect(function()
-			if not codeSolved then
-				sendAction({ Action = "OpenDecrypt" })
-			end
-		end)
-
-		local cds = data.DecoyCooldowns :: { number }?
-		local sectors = {
-			{ Id = 1, Title = "ВКЛЮЧИТЬ СИРЕНУ В СЕКТОРЕ Б" },
-			{ Id = 2, Title = "ВКЛЮЧИТЬ СИРЕНУ В СЕКТОРЕ В" },
-			{ Id = 3, Title = "ВКЛЮЧИТЬ СИРЕНУ В СЕКТОРЕ Г" },
-		}
-		for idx, spec in ipairs(sectors) do
-			local cd = if cds ~= nil then (cds[spec.Id] or 0) else 0
-			local btn = Instance.new("TextButton")
-			btn.Name = "TacticalDecoy_" .. spec.Id
-			btn.Size = UDim2.fromScale(1, 0.22)
-			btn.Position = UDim2.fromScale(0, 0.26 + (idx - 1) * 0.25)
-			btn.BackgroundColor3 = if cd <= 0 then PALETTE.Amber else Color3.fromRGB(78, 72, 66)
-			btn.TextColor3 = if cd <= 0 then PALETTE.Ink else PALETTE.CreamText
-			btn.Font = Enum.Font.GothamBold
-			btn.TextScaled = true
-			btn.Modal = true
-			btn.Text = if cd <= 0 then spec.Title else string.format("%s (%dс)", spec.Title, cd)
-			btn.Parent = _tacticalButtonsBox
-			addCorner(btn, 8)
-			addStroke(btn, PALETTE.Paper, 1.5)
-			addTextConstraint(btn, 9, 17)
-			btn.Activated:Connect(function()
-				if cd <= 0 then
-					sendAction({ Action = "TriggerDecoy", DecoyIndex = spec.Id })
-				end
-			end)
-		end
-	elseif role == "Dispatcher" then
-		local gates = data.Gates :: { boolean }?
-		for i = 1, 4 do
-			local isOpen = gates == nil or gates[i] ~= false
-			local btn = Instance.new("TextButton")
-			btn.Name = "TacticalGate_" .. i
-			btn.Size = UDim2.fromScale(1, 0.22)
-			btn.Position = UDim2.fromScale(0, (i - 1) * 0.255)
-			btn.BackgroundColor3 = if isOpen then PALETTE.PineGreen else PALETTE.SovietRed
-			btn.TextColor3 = PALETTE.CreamText
-			btn.Font = Enum.Font.GothamBold
-			btn.TextScaled = true
-			btn.Modal = true
-			btn.Text = string.format(
-				"%s — %s",
-				GATE_POS_ON_MAP[i].Desc,
-				if isOpen then "ОТКРЫТЫ" else "ЗАКРЫТЫ"
-			)
-			btn.Parent = _tacticalButtonsBox
-			addCorner(btn, 8)
-			addStroke(btn, PALETTE.Paper, 1.5)
-			addTextConstraint(btn, 9, 18)
-			btn.Activated:Connect(function()
-				sendAction({ Action = "ToggleGate", GateIndex = i })
-			end)
-		end
+	local sectors = { "Б", "В", "Г" }
+	for i, btn in ipairs(_sirenButtons) do
+		btn.Visible = coordinator
+		local cd = if data.DecoyCooldowns then data.DecoyCooldowns[i] or 0 else 0
+		btn.Interactable = cd <= 0
+		btn.BackgroundColor3 = if cd <= 0 then PALETTE.Amber else disabled
+		btn.TextColor3 = if cd <= 0 then PALETTE.Ink else PALETTE.CreamText
+		btn.Text = "СИРЕНА "
+			.. sectors[i]
+			.. (if cd > 0 then string.format("\n%d с", cd) else "")
 	end
 end
 
@@ -975,8 +925,12 @@ local function buildUi()
 	local rolePanel = Instance.new("Frame")
 	rolePanel.Name = "RolePanel"
 	rolePanel.Visible = false
-	rolePanel.Size = UDim2.fromScale(0.32, 0.25)
-	rolePanel.Position = UDim2.new(0.02, 0, 0.01, 56)
+	rolePanel.Size = UDim2.fromScale(0.311, 0.44)
+	rolePanel.Position = UDim2.fromScale(0.016, 0.215)
+	local roleBounds = Instance.new("UISizeConstraint")
+	roleBounds.MinSize = Vector2.new(161, 120)
+	roleBounds.MaxSize = Vector2.new(385, 210)
+	roleBounds.Parent = rolePanel
 	rolePanel.BackgroundColor3 = PALETTE.Paper
 	rolePanel.BackgroundTransparency = 0.05
 	rolePanel.Parent = gui
@@ -986,7 +940,7 @@ local function buildUi()
 
 	local roleHeader = Instance.new("TextLabel")
 	roleHeader.Name = "Header"
-	roleHeader.Size = UDim2.fromScale(1, 0.24)
+	roleHeader.Size = UDim2.fromScale(1, 0.185)
 	roleHeader.BackgroundColor3 = PALETTE.SovietRed
 	roleHeader.TextColor3 = PALETTE.CreamText
 	roleHeader.Font = Enum.Font.GothamBold
@@ -999,13 +953,13 @@ local function buildUi()
 
 	local roleBody = Instance.new("TextLabel")
 	roleBody.Name = "Body"
-	roleBody.Size = UDim2.fromScale(0.94, 0.44)
-	roleBody.Position = UDim2.fromScale(0.03, 0.26)
+	roleBody.Size = UDim2.fromScale(0.94, 0.335)
+	roleBody.Position = UDim2.fromScale(0.03, 0.205)
 	roleBody.BackgroundTransparency = 1
 	roleBody.TextColor3 = PALETTE.Ink
-	roleBody.Font = Enum.Font.Code
+	roleBody.Font = Enum.Font.GothamMedium
 	roleBody.TextXAlignment = Enum.TextXAlignment.Left
-	roleBody.TextYAlignment = Enum.TextYAlignment.Top
+	roleBody.TextYAlignment = Enum.TextYAlignment.Center
 	roleBody.TextWrapped = true
 	roleBody.TextScaled = true
 	roleBody.Text = ""
@@ -1013,12 +967,47 @@ local function buildUi()
 	addTextConstraint(roleBody, 9, 17)
 	_roleBody = roleBody
 
-	-- Кнопки открытия/сворачивания тактического планшета и камер видеонаблюдения
+	local route = Instance.new("Frame")
+	route.Name = "Route"
+	route.Size = UDim2.fromScale(0.94, 0.295)
+	route.Position = UDim2.fromScale(0.03, 0.655)
+	route.BackgroundColor3 = PALETTE.RadarBg
+	route.Visible = false
+	route.Parent = rolePanel
+	addCorner(route, 7)
+	_routeBar = route
+	local arrow = Instance.new("TextLabel")
+	arrow.Name = "Direction"
+	arrow.BackgroundTransparency = 1
+	arrow.AnchorPoint = Vector2.new(0.5, 0.5)
+	arrow.Position = UDim2.fromScale(0.105, 0.5)
+	arrow.Size = UDim2.fromScale(0.165, 0.88)
+	arrow.Font = Enum.Font.GothamBlack
+	arrow.TextScaled = true
+	arrow.Text = "↑"
+	arrow.TextColor3 = PALETTE.RunnerCyan
+	arrow.Parent = route
+	addTextConstraint(arrow, 12, 30)
+	_routeArrow = arrow
+	local routeLabel = Instance.new("TextLabel")
+	routeLabel.Name = "Distance"
+	routeLabel.BackgroundTransparency = 1
+	routeLabel.Size = UDim2.fromScale(0.77, 0.79)
+	routeLabel.Position = UDim2.fromScale(0.2, 0.105)
+	routeLabel.Font = Enum.Font.GothamBold
+	routeLabel.TextColor3 = PALETTE.CreamText
+	routeLabel.TextScaled = true
+	routeLabel.Text = ""
+	routeLabel.Parent = route
+	addTextConstraint(routeLabel, 10, 18)
+	_routeLabel = routeLabel
+
+	-- Кнопки планшета и камер
 	local toggleTablet = Instance.new("TextButton")
 	toggleTablet.Name = "ToggleTabletBtn"
 	toggleTablet.Visible = false
-	toggleTablet.Size = UDim2.fromScale(0.45, 0.24)
-	toggleTablet.Position = UDim2.fromScale(0.03, 0.72)
+	toggleTablet.Size = UDim2.fromScale(0.45, 0.405)
+	toggleTablet.Position = UDim2.fromScale(0.03, 0.55)
 	toggleTablet.BackgroundColor3 = PALETTE.PineGreen
 	toggleTablet.TextColor3 = PALETTE.CreamText
 	toggleTablet.Font = Enum.Font.GothamBold
@@ -1049,8 +1038,8 @@ local function buildUi()
 	local openCctvBtn = Instance.new("TextButton")
 	openCctvBtn.Name = "OpenCctvBtn"
 	openCctvBtn.Visible = false
-	openCctvBtn.Size = UDim2.fromScale(0.45, 0.24)
-	openCctvBtn.Position = UDim2.fromScale(0.52, 0.72)
+	openCctvBtn.Size = UDim2.fromScale(0.45, 0.405)
+	openCctvBtn.Position = UDim2.fromScale(0.52, 0.55)
 	openCctvBtn.BackgroundColor3 = PALETTE.Amber
 	openCctvBtn.TextColor3 = PALETTE.Ink
 	openCctvBtn.Font = Enum.Font.GothamBold
@@ -1074,8 +1063,8 @@ local function buildUi()
 	local openDecryptBtn = Instance.new("TextButton")
 	openDecryptBtn.Name = "OpenDecryptBtn"
 	openDecryptBtn.Visible = false
-	openDecryptBtn.Size = UDim2.fromScale(0.45, 0.24)
-	openDecryptBtn.Position = UDim2.fromScale(0.52, 0.72)
+	openDecryptBtn.Size = UDim2.fromScale(0.45, 0.405)
+	openDecryptBtn.Position = UDim2.fromScale(0.52, 0.55)
 	openDecryptBtn.BackgroundColor3 = PALETTE.Amber
 	openDecryptBtn.TextColor3 = PALETTE.Ink
 	openDecryptBtn.Font = Enum.Font.GothamBold
@@ -1096,8 +1085,8 @@ local function buildUi()
 	local debugRow = Instance.new("Frame")
 	debugRow.Name = "DebugRolesRow"
 	debugRow.Visible = false
-	debugRow.Size = UDim2.fromScale(1, 0.20)
-	debugRow.Position = UDim2.fromScale(0, 1.04)
+	debugRow.Size = UDim2.fromScale(1, 0.165)
+	debugRow.Position = UDim2.fromScale(0, 1.045)
 	debugRow.BackgroundTransparency = 1
 	debugRow.Parent = rolePanel
 	_debugRolesRow = debugRow
@@ -1131,8 +1120,15 @@ local function buildUi()
 	local notice = Instance.new("TextLabel")
 	notice.Name = "NoticeBanner"
 	notice.Visible = false
-	notice.Size = UDim2.fromScale(0.56, 0.08)
-	notice.Position = UDim2.fromScale(0.22, 0.89)
+	notice.Size = UDim2.fromScale(0.50, 0.142)
+	notice.AnchorPoint = Vector2.new(0.5, 0)
+	notice.Position = UDim2.fromScale(0.522, 0.022)
+	notice.ZIndex = 6
+	notice.TextWrapped = true
+	local noticePad = Instance.new("UIPadding")
+	noticePad.PaddingLeft = UDim.new(0.02, 0)
+	noticePad.PaddingRight = UDim.new(0.02, 0)
+	noticePad.Parent = notice
 	notice.BackgroundColor3 = PALETTE.DarkWood
 	notice.BackgroundTransparency = 0.1
 	notice.TextColor3 = PALETTE.CreamText
@@ -1141,7 +1137,11 @@ local function buildUi()
 	notice.Parent = gui
 	addCorner(notice, 8)
 	addStroke(notice, PALETTE.Amber, 2)
-	addTextConstraint(notice, 13, 22)
+	addTextConstraint(notice, 10, 20)
+	_trove:Connect(playerGui:GetAttributeChangedSignal("CornerQuipVisible"), function()
+		notice.Visible = playerGui:GetAttribute("CornerQuipVisible") ~= true
+			and notice:GetAttribute("Current") == true
+	end)
 	_noticeLabel = notice
 
 	-- 2б. Полноэкранная чёрная шторка смены ролей после доставки коробки
@@ -1230,6 +1230,7 @@ local function buildUi()
 	cctv.BackgroundTransparency = 1
 	cctv.Parent = gui
 	_cctvOverlay = cctv
+	_trove:Add(InputController.BindModal(cctv))
 
 	local cctvBorder = Instance.new("Frame")
 	cctvBorder.Name = "MonitorBorder"
@@ -1279,8 +1280,12 @@ local function buildUi()
 	-- Панель переключения ворот прямо с камер (справа)
 	local cctvGates = Instance.new("Frame")
 	cctvGates.Name = "CctvGates"
-	cctvGates.Position = UDim2.fromScale(0.84, 0.33)
-	cctvGates.Size = UDim2.fromScale(0.14, 0.40)
+	cctvGates.Position = UDim2.fromScale(0.755, 0.205)
+	cctvGates.Size = UDim2.fromScale(0.225, 0.395)
+	local gateBounds = Instance.new("UISizeConstraint")
+	gateBounds.MinSize = Vector2.new(122, 104)
+	gateBounds.MaxSize = Vector2.new(310, 198)
+	gateBounds.Parent = cctvGates
 	cctvGates.BackgroundTransparency = 1
 	cctvGates.Parent = cctv
 
@@ -1288,8 +1293,8 @@ local function buildUi()
 	for i = 1, 4 do
 		local gBtn = Instance.new("TextButton")
 		gBtn.Name = "CctvGate_" .. i
-		gBtn.Size = UDim2.fromScale(1, 0.21)
-		gBtn.Position = UDim2.fromScale(0, (i - 1) * 0.25)
+		gBtn.Size = UDim2.fromScale(0.472, 0.465)
+		gBtn.Position = UDim2.fromScale((i - 1) % 2 * 0.528, math.floor((i - 1) / 2) * 0.535)
 		gBtn.BackgroundColor3 = PALETTE.PineGreen
 		gBtn.TextColor3 = PALETTE.CreamText
 		gBtn.Font = Enum.Font.GothamBold
@@ -1306,44 +1311,28 @@ local function buildUi()
 		_cctvGateButtons[i] = gBtn
 	end
 
-	-- Нижняя панель выбора камер (К1..К6, Предыдущая/Следующая, Выход)
+	-- Прямой выбор любой камеры и возврат к планшету
 	local cctvBar = Instance.new("Frame")
 	cctvBar.Name = "CameraBar"
 	cctvBar.AnchorPoint = Vector2.new(0.5, 1)
-	cctvBar.Position = UDim2.fromScale(0.5, 0.97)
-	cctvBar.Size = UDim2.fromScale(0.84, 0.105)
+	cctvBar.Position = UDim2.fromScale(0.5, 0.975)
+	cctvBar.Size = UDim2.fromScale(0.685, 0.207)
+	local barBounds = Instance.new("UISizeConstraint")
+	barBounds.MinSize = Vector2.new(403, 56)
+	barBounds.MaxSize = Vector2.new(835, 86)
+	barBounds.Parent = cctvBar
 	cctvBar.BackgroundColor3 = Color3.fromRGB(16, 24, 20)
 	cctvBar.BackgroundTransparency = 0.1
 	cctvBar.Parent = cctv
 	addCorner(cctvBar, 10)
 	addStroke(cctvBar, Color3.fromRGB(90, 210, 125), 2)
 
-	local prevBtn = Instance.new("TextButton")
-	prevBtn.Name = "PrevCamBtn"
-	prevBtn.Size = UDim2.fromScale(0.08, 0.80)
-	prevBtn.Position = UDim2.fromScale(0.015, 0.10)
-	prevBtn.BackgroundColor3 = PALETTE.DarkWood
-	prevBtn.TextColor3 = PALETTE.CreamText
-	prevBtn.Font = Enum.Font.GothamBold
-	prevBtn.TextScaled = true
-	prevBtn.Modal = true
-	prevBtn.Text = "<"
-	prevBtn.Parent = cctvBar
-	addCorner(prevBtn, 6)
-	addStroke(prevBtn, PALETTE.Paper, 1)
-	addTextConstraint(prevBtn, 14, 24)
-	prevBtn.Activated:Connect(function()
-		local cur = if _activeCameraIdx > 0 then _activeCameraIdx else 1
-		local prevIdx = if cur <= 1 then #CAMERA_SPECS else cur - 1
-		selectCctvCamera(prevIdx)
-	end)
-
 	table.clear(_cctvCamButtons)
 	for i, spec in ipairs(CAMERA_SPECS) do
 		local cBtn = Instance.new("TextButton")
 		cBtn.Name = "Cam_" .. i
-		cBtn.Size = UDim2.fromScale(0.092, 0.80)
-		cBtn.Position = UDim2.fromScale(0.105 + (i - 1) * 0.102, 0.10)
+		cBtn.Size = UDim2.fromScale(0.12, 0.87)
+		cBtn.Position = UDim2.fromScale(0.009 + (i - 1) * 0.135, 0.065)
 		cBtn.BackgroundColor3 = PALETTE.DarkWood
 		cBtn.TextColor3 = PALETTE.CreamText
 		cBtn.Font = Enum.Font.Code
@@ -1360,30 +1349,10 @@ local function buildUi()
 		_cctvCamButtons[i] = cBtn
 	end
 
-	local nextBtn = Instance.new("TextButton")
-	nextBtn.Name = "NextCamBtn"
-	nextBtn.Size = UDim2.fromScale(0.08, 0.80)
-	nextBtn.Position = UDim2.fromScale(0.72, 0.10)
-	nextBtn.BackgroundColor3 = PALETTE.DarkWood
-	nextBtn.TextColor3 = PALETTE.CreamText
-	nextBtn.Font = Enum.Font.GothamBold
-	nextBtn.TextScaled = true
-	nextBtn.Modal = true
-	nextBtn.Text = ">"
-	nextBtn.Parent = cctvBar
-	addCorner(nextBtn, 6)
-	addStroke(nextBtn, PALETTE.Paper, 1)
-	addTextConstraint(nextBtn, 14, 24)
-	nextBtn.Activated:Connect(function()
-		local cur = if _activeCameraIdx > 0 then _activeCameraIdx else 1
-		local nextIdx = if cur >= #CAMERA_SPECS then 1 else cur + 1
-		selectCctvCamera(nextIdx)
-	end)
-
 	local exitCctv = Instance.new("TextButton")
 	exitCctv.Name = "ExitCamBtn"
-	exitCctv.Size = UDim2.fromScale(0.175, 0.80)
-	exitCctv.Position = UDim2.fromScale(0.81, 0.10)
+	exitCctv.Size = UDim2.fromScale(0.17, 0.87)
+	exitCctv.Position = UDim2.fromScale(0.819, 0.065)
 	exitCctv.BackgroundColor3 = PALETTE.SovietRed
 	exitCctv.TextColor3 = PALETTE.CreamText
 	exitCctv.Font = Enum.Font.GothamBold
@@ -1405,18 +1374,25 @@ local function buildUi()
 	local overlay = Instance.new("Frame")
 	overlay.Name = "LockpickPanel"
 	overlay.Visible = false
-	overlay.Size = UDim2.fromScale(0.46, 0.68)
-	overlay.Position = UDim2.fromScale(0.27, 0.16)
+	overlay.AnchorPoint = Vector2.new(0.5, 0.5)
+	overlay.Size = UDim2.fromScale(0.59, 0.79)
+	overlay.Position = UDim2.fromScale(0.5, 0.59)
+	overlay.Active = true
+	local sealBounds = Instance.new("UISizeConstraint")
+	sealBounds.MinSize = Vector2.new(320, 220)
+	sealBounds.MaxSize = Vector2.new(680, 395)
+	sealBounds.Parent = overlay
 	overlay.BackgroundColor3 = PALETTE.PanelBg
 	overlay.BackgroundTransparency = 0.04
 	overlay.Parent = gui
 	addCorner(overlay, 12)
 	addStroke(overlay, PALETTE.Amber, 3)
 	_lockpickOverlay = overlay
+	_trove:Add(InputController.BindModal(overlay))
 
 	local lpTitle = Instance.new("TextLabel")
 	lpTitle.Name = "Title"
-	lpTitle.Size = UDim2.fromScale(1, 0.13)
+	lpTitle.Size = UDim2.fromScale(1, 0.15)
 	lpTitle.BackgroundColor3 = PALETTE.SovietRed
 	lpTitle.TextColor3 = PALETTE.CreamText
 	lpTitle.Font = Enum.Font.GothamBold
@@ -1430,15 +1406,16 @@ local function buildUi()
 	-- Фаза 1: Ввод 3-значного кода
 	local codeSection = Instance.new("Frame")
 	codeSection.Name = "CodeSection"
-	codeSection.Size = UDim2.fromScale(0.92, 0.68)
-	codeSection.Position = UDim2.fromScale(0.04, 0.15)
+	codeSection.Size = UDim2.fromScale(0.94, 0.75)
+	codeSection.Position = UDim2.fromScale(0.03, 0.20)
 	codeSection.BackgroundTransparency = 1
 	codeSection.Parent = overlay
 	_codeSection = codeSection
 
 	local codeDisp = Instance.new("TextLabel")
 	codeDisp.Name = "CodeDisplay"
-	codeDisp.Size = UDim2.fromScale(1, 0.18)
+	codeDisp.Size = UDim2.fromScale(0.34, 0.30)
+	codeDisp.Position = UDim2.fromScale(0.66, 0)
 	codeDisp.BackgroundColor3 = Color3.fromRGB(18, 34, 22)
 	codeDisp.TextColor3 = Color3.fromRGB(130, 255, 160)
 	codeDisp.Font = Enum.Font.Code
@@ -1450,10 +1427,26 @@ local function buildUi()
 	addTextConstraint(codeDisp, 18, 34)
 	_codeDisplay = codeDisp
 
+	local undo = Instance.new("TextButton")
+	undo.Name = "Backspace"
+	undo.Position = UDim2.fromScale(0.66, 0.345)
+	undo.Size = UDim2.fromScale(0.34, 0.30)
+	undo.BackgroundColor3 = PALETTE.Amber
+	undo.TextColor3 = PALETTE.Ink
+	undo.Font = Enum.Font.GothamBold
+	undo.Text = "СТЕРЕТЬ"
+	undo.TextScaled = true
+	undo.Parent = codeSection
+	addCorner(undo, 8)
+	addTextConstraint(undo, 12, 20)
+	_trove:Connect(undo.Activated, function()
+		_enteredDigits = string.sub(_enteredDigits, 1, -2)
+		refreshCodeDisplay()
+	end)
+
 	local keypad = Instance.new("Frame")
 	keypad.Name = "Keypad"
-	keypad.Size = UDim2.fromScale(1, 0.78)
-	keypad.Position = UDim2.fromScale(0, 0.22)
+	keypad.Size = UDim2.fromScale(0.62, 1)
 	keypad.BackgroundTransparency = 1
 	keypad.Parent = codeSection
 
@@ -1475,13 +1468,13 @@ local function buildUi()
 		addStroke(btn, PALETTE.DarkWood, 2)
 		addTextConstraint(btn, 18, 32)
 
-		btn.Activated:Connect(function()
-			if #_enteredDigits >= 3 then
+		_trove:Connect(btn.Activated, function()
+			if #_enteredDigits >= WH_CFG.CodeLength or Workspace:GetAttribute("Paused") then
 				return
 			end
 			_enteredDigits ..= tostring(digit)
 			refreshCodeDisplay()
-			if #_enteredDigits == 3 then
+			if #_enteredDigits == WH_CFG.CodeLength then
 				local submitted = _enteredDigits
 				sendAction({ Action = "SubmitCode", Code = submitted })
 				_enteredDigits = ""
@@ -1494,8 +1487,8 @@ local function buildUi()
 	local clampSection = Instance.new("Frame")
 	clampSection.Name = "ClampSection"
 	clampSection.Visible = false
-	clampSection.Size = UDim2.fromScale(0.92, 0.68)
-	clampSection.Position = UDim2.fromScale(0.04, 0.15)
+	clampSection.Size = UDim2.fromScale(0.94, 0.75)
+	clampSection.Position = UDim2.fromScale(0.03, 0.20)
 	clampSection.BackgroundTransparency = 1
 	clampSection.Parent = overlay
 	_clampSection = clampSection
@@ -1514,8 +1507,8 @@ local function buildUi()
 
 	local barTrack = Instance.new("Frame")
 	barTrack.Name = "BarTrack"
-	barTrack.Size = UDim2.fromScale(1, 0.22)
-	barTrack.Position = UDim2.fromScale(0, 0.24)
+	barTrack.Size = UDim2.fromScale(1, 0.26)
+	barTrack.Position = UDim2.fromScale(0, 0.27)
 	barTrack.BackgroundColor3 = Color3.fromRGB(20, 18, 16)
 	barTrack.ClipsDescendants = true
 	barTrack.Parent = clampSection
@@ -1524,16 +1517,16 @@ local function buildUi()
 
 	local zone = Instance.new("Frame")
 	zone.Name = "GreenZone"
-	zone.Size = UDim2.fromScale(_zoneWidth, 1)
-	zone.Position = UDim2.fromScale(_zoneStart, 0)
-	zone.BackgroundColor3 = PALETTE.PineGreen
+	zone.Size = UDim2.fromScale(WH_CFG.ClampZoneWidth, 1)
+	zone.BackgroundColor3 = Color3.fromRGB(47, 176, 101)
 	zone.BorderSizePixel = 0
 	zone.Parent = barTrack
 	_clampZone = zone
 
 	local cursor = Instance.new("Frame")
 	cursor.Name = "Cursor"
-	cursor.Size = UDim2.fromScale(0.035, 1)
+	cursor.AnchorPoint = Vector2.new(0.5, 0)
+	cursor.Size = UDim2.fromScale(WH_CFG.ClampCursorWidth, 1)
 	cursor.Position = UDim2.fromScale(0.5, 0)
 	cursor.BackgroundColor3 = PALETTE.Paper
 	cursor.BorderSizePixel = 0
@@ -1542,8 +1535,8 @@ local function buildUi()
 
 	local clampBtn = Instance.new("TextButton")
 	clampBtn.Name = "ClampActionBtn"
-	clampBtn.Size = UDim2.fromScale(1, 0.36)
-	clampBtn.Position = UDim2.fromScale(0, 0.56)
+	clampBtn.Size = UDim2.fromScale(0.62, 0.30)
+	clampBtn.Position = UDim2.fromScale(0, 0.69)
 	clampBtn.BackgroundColor3 = PALETTE.Amber
 	clampBtn.TextColor3 = PALETTE.Ink
 	clampBtn.Font = Enum.Font.GothamBold
@@ -1553,32 +1546,39 @@ local function buildUi()
 	clampBtn.Parent = clampSection
 	addCorner(clampBtn, 10)
 	addStroke(clampBtn, PALETTE.Paper, 2)
-	addTextConstraint(clampBtn, 18, 30)
+	addTextConstraint(clampBtn, 12, 26)
 	_clampBtn = clampBtn
 
-	clampBtn.Activated:Connect(function()
-		local center = _cursorPos + 0.0175
-		local hit = center >= _zoneStart and center <= (_zoneStart + _zoneWidth)
-		sendAction({ Action = "ClampAttempt", Hit = hit })
-		randomizeClampZone()
+	_trove:Connect(clampBtn.InputBegan, function(input: InputObject)
+		if
+			input.UserInputType == Enum.UserInputType.Touch
+			or input.UserInputType == Enum.UserInputType.MouseButton1
+		then
+			attemptClamp()
+		end
+	end)
+	_trove:Connect(clampBtn.Activated, function(input: InputObject)
+		if input.KeyCode == Enum.KeyCode.ButtonA then
+			attemptClamp()
+		end
 	end)
 
 	-- Кнопка экстренного закрытия (убежать от монстра!)
 	local cancelBtn = Instance.new("TextButton")
 	cancelBtn.Name = "CancelBtn"
-	cancelBtn.Size = UDim2.fromScale(0.92, 0.12)
-	cancelBtn.Position = UDim2.fromScale(0.04, 0.85)
+	cancelBtn.Size = UDim2.fromScale(0.3196, 0.225)
+	cancelBtn.Position = UDim2.fromScale(0.6504, 0.7175)
 	cancelBtn.BackgroundColor3 = PALETTE.SovietRed
 	cancelBtn.TextColor3 = PALETTE.CreamText
 	cancelBtn.Font = Enum.Font.GothamBold
 	cancelBtn.TextScaled = true
 	cancelBtn.Modal = true
-	cancelBtn.Text = "ОТМЕНА / БЕЖАТЬ"
+	cancelBtn.Text = "ОТОЙТИ"
 	cancelBtn.Parent = overlay
 	addCorner(cancelBtn, 8)
 	addTextConstraint(cancelBtn, 13, 22)
 
-	cancelBtn.Activated:Connect(function()
+	_trove:Connect(cancelBtn.Activated, function()
 		if _lockpickOverlay ~= nil then
 			_lockpickOverlay.Visible = false
 		end
@@ -1590,45 +1590,48 @@ local function buildUi()
 	local decrypt = Instance.new("Frame")
 	decrypt.Name = "DecryptPanel"
 	decrypt.Visible = false
-	decrypt.Size = UDim2.fromScale(0.42, 0.68)
-	decrypt.Position = UDim2.fromScale(0.29, 0.16)
+	decrypt.AnchorPoint = overlay.AnchorPoint
+	decrypt.Size = overlay.Size
+	decrypt.Position = overlay.Position
+	decrypt.Active = true
+	sealBounds:Clone().Parent = decrypt
 	decrypt.BackgroundColor3 = PALETTE.PanelBg
 	decrypt.BackgroundTransparency = 0.04
 	decrypt.Parent = gui
 	addCorner(decrypt, 12)
 	addStroke(decrypt, PALETTE.Amber, 3)
 	_decryptOverlay = decrypt
+	_trove:Add(InputController.BindModal(decrypt))
 
 	local decTitle = Instance.new("TextLabel")
 	decTitle.Name = "Title"
-	decTitle.Size = UDim2.fromScale(1, 0.12)
+	decTitle.Size = UDim2.fromScale(1, 0.15)
 	decTitle.BackgroundColor3 = PALETTE.SovietRed
 	decTitle.TextColor3 = PALETTE.CreamText
 	decTitle.Font = Enum.Font.GothamBold
 	decTitle.TextScaled = true
-	decTitle.Text = "ПЕРЕХВАТ КОДА (10с)"
+	decTitle.Text = "ПЕРЕХВАТ КОДА"
 	decTitle.Parent = decrypt
 	addCorner(decTitle, 10)
 	addTextConstraint(decTitle, 13, 22)
 
 	local decHint = Instance.new("TextLabel")
 	decHint.Name = "HintLabel"
-	decHint.Size = UDim2.fromScale(0.92, 0.09)
-	decHint.Position = UDim2.fromScale(0.04, 0.13)
+	decHint.Size = UDim2.fromScale(0.32, 0.21)
+	decHint.Position = UDim2.fromScale(0.65, 0.20)
 	decHint.BackgroundTransparency = 1
 	decHint.TextColor3 = PALETTE.CreamText
 	decHint.Font = Enum.Font.GothamBold
 	decHint.TextWrapped = true
 	decHint.TextScaled = true
-	decHint.Text =
-		"Жми только на ЗЕЛЁНУЮ, пока горит! Красная сбрасывает."
+	decHint.Text = "Жми плюс. Крестик сбросит счёт."
 	decHint.Parent = decrypt
 	addTextConstraint(decHint, 10, 17)
 
 	local decProg = Instance.new("TextLabel")
 	decProg.Name = "ProgressLabel"
-	decProg.Size = UDim2.fromScale(0.92, 0.08)
-	decProg.Position = UDim2.fromScale(0.04, 0.22)
+	decProg.Size = UDim2.fromScale(0.32, 0.16)
+	decProg.Position = UDim2.fromScale(0.65, 0.455)
 	decProg.BackgroundTransparency = 1
 	decProg.TextColor3 = PALETTE.Amber
 	decProg.Font = Enum.Font.Code
@@ -1640,8 +1643,8 @@ local function buildUi()
 
 	local channelsBox = Instance.new("Frame")
 	channelsBox.Name = "ChannelsBox"
-	channelsBox.Size = UDim2.fromScale(0.92, 0.54)
-	channelsBox.Position = UDim2.fromScale(0.04, 0.31)
+	channelsBox.Size = UDim2.fromScale(0.583, 0.75)
+	channelsBox.Position = UDim2.fromScale(0.03, 0.20)
 	channelsBox.BackgroundTransparency = 1
 	channelsBox.Parent = decrypt
 
@@ -1656,11 +1659,15 @@ local function buildUi()
 		chBtn.BackgroundColor3 = Color3.fromRGB(246, 246, 246)
 		chBtn.AutoButtonColor = false
 		chBtn.Text = ""
+		chBtn.TextScaled = true
+		chBtn.Font = Enum.Font.GothamBlack
+		chBtn.TextColor3 = PALETTE.Ink
+		addTextConstraint(chBtn, 18, 38)
 		chBtn.Modal = true
 		chBtn.Parent = channelsBox
 		addCorner(chBtn, 10)
 		addStroke(chBtn, PALETTE.DarkWood, 2)
-		chBtn.Activated:Connect(function()
+		_trove:Connect(chBtn.Activated, function()
 			sendAction({ Action = "DecryptTap", Channel = ch })
 		end)
 		_decryptChannelButtons[ch] = chBtn
@@ -1668,8 +1675,8 @@ local function buildUi()
 
 	local closeDecBtn = Instance.new("TextButton")
 	closeDecBtn.Name = "CloseDecryptBtn"
-	closeDecBtn.Size = UDim2.fromScale(0.92, 0.10)
-	closeDecBtn.Position = UDim2.fromScale(0.04, 0.87)
+	closeDecBtn.Size = cancelBtn.Size
+	closeDecBtn.Position = cancelBtn.Position
 	closeDecBtn.BackgroundColor3 = PALETTE.SovietRed
 	closeDecBtn.TextColor3 = PALETTE.CreamText
 	closeDecBtn.Font = Enum.Font.GothamBold
@@ -1679,7 +1686,7 @@ local function buildUi()
 	closeDecBtn.Parent = decrypt
 	addCorner(closeDecBtn, 8)
 	addTextConstraint(closeDecBtn, 13, 20)
-	closeDecBtn.Activated:Connect(function()
+	_trove:Connect(closeDecBtn.Activated, function()
 		if _decryptOverlay ~= nil then
 			_decryptOverlay.Visible = false
 		end
@@ -1687,10 +1694,57 @@ local function buildUi()
 	end)
 end
 
+local function updateRoute()
+	local data = _lastState
+	local arrow, label, bar = _routeArrow, _routeLabel, _routeBar
+	if
+		not (data and bar and bar.Visible and arrow and label)
+		or typeof(data.RouteTarget) ~= "Vector3"
+	then
+		return
+	end
+	local cam = Workspace.CurrentCamera
+	local char = Players.LocalPlayer.Character
+	local root = if char then char:FindFirstChild("HumanoidRootPart") else nil
+	if not cam or not root or not root:IsA("BasePart") then
+		return
+	end
+	local diff = data.RouteTarget - root.Position
+	local delta = Vector3.new(diff.X, 0, diff.Z)
+	local distance = math.floor(delta.Magnitude + 0.5)
+	local right = cam.CFrame.RightVector
+	local forward = Vector3.new(right.Z, 0, -right.X)
+	local close = distance <= 7 and not data.RouteGate
+	arrow.Visible = not close and not data.RouteBlocked
+	if arrow.Visible then
+		arrow.Rotation = math.deg(math.atan2(delta:Dot(right), delta:Dot(forward)))
+	end
+	local target = if data.RouteGate
+		then "ШЛЮЗ " .. data.RouteGate
+		elseif data.Carrying then "ЛИФТ"
+		else "ЯЩИК №" .. data.CrateIndex
+	local line = if data.RouteBlocked
+		then "ПУТЬ ЗАКРЫТ"
+		elseif close then "ЦЕЛЬ РЯДОМ"
+		else string.format("%s · %d м", target, distance)
+	if label.Text ~= line then
+		label.Text = line
+		label.TextColor3 = if data.RouteBlocked
+			then PALETTE.Amber
+			elseif close then PALETTE.RunnerCyan
+			else PALETTE.CreamText
+		label.AnchorPoint = Vector2.new(0.5, 0)
+		label.Position = UDim2.fromScale(if arrow.Visible then 0.585 else 0.5, 0.105)
+	end
+end
+
 local function applyState(data: { [string]: any })
-	_lastState = data
 	if data.MinigameId ~= "Warehouse" then
 		return
+	end
+	_lastState = data
+	if _routeBar and (not data.Active or _inRoleTransition) then
+		_routeBar.Visible = false
 	end
 
 	local active = data.Active == true
@@ -1755,6 +1809,7 @@ local function applyState(data: { [string]: any })
 			_decryptOverlay.Visible = false
 		end
 		if _noticeLabel ~= nil then
+			_noticeLabel:SetAttribute("Current", false)
 			_noticeLabel.Visible = false
 		end
 		_lockpickVisible = false
@@ -1795,58 +1850,63 @@ local function applyState(data: { [string]: any })
 	local runnerStatus = tostring(data.RunnerStatus or "")
 	local monsterSector = tostring(data.MonsterSector or "?")
 
-	if _roleBody ~= nil then
+	local hasTablet = role == "Coordinator" or role == "Dispatcher"
+	local decryptOpen = data.DecryptOpen == true and role == "Coordinator" and not codeSolved
+	local hasRoute = role == "Runner" and typeof(data.RouteTarget) == "Vector3"
+	if _rolePanel then
+		_rolePanel.Size = UDim2.fromScale(0.311, if hasTablet then 0.44 else 0.36)
+		local limit = _rolePanel:FindFirstChildOfClass("UISizeConstraint")
+		if limit then
+			limit.MinSize = Vector2.new(161, if hasTablet then 120 else 86)
+		end
+	end
+	if _roleBody then
+		_roleBody.Size =
+			UDim2.fromScale(0.94, if hasTablet then 0.325 elseif hasRoute then 0.43 else 0.72)
 		if role == "Runner" then
-			local taskLine = if data.Carrying == true
-				then "НЕСИ ПОСЫЛКУ К ЛИФТУ (Сектор А)!"
+			local taskLine = if data.Carrying
+				then "Отнеси посылку к лифту А"
 				elseif codeSolved then string.format(
-					"Сектор %s • Ящик №%d\nСними зажимы: %d/%d",
+					"Сектор %s · Ящик №%d\nЗажимы %d / %d",
 					crateSector,
 					crateIndex,
 					clampsDone,
 					clampsReq
 				)
 				else string.format(
-					"Цель: Сектор %s • Ящик №%d\nУзнай 3-значный код у Координатора!",
+					"Сектор %s · Ящик №%d\nЗапроси код у координатора",
 					crateSector,
 					crateIndex
 				)
-			_roleBody.Text =
-				string.format("Посылки: %d/%d\n%s", delivered, targetDel, taskLine)
+			_roleBody.Text = taskLine
+			if _roleHeader then
+				_roleHeader.Text = string.format("БЕГУН  ·  %d / %d", delivered, targetDel)
+			end
 		elseif role == "Coordinator" then
-			local codeDisplay = if codeSolved
-				then "СНЯТ"
-				elseif canSeeCode and codeTimeLeft > 0 then string.format(
-					"%s (%dс)",
+			local code = if codeSolved
+				then "Пломба открыта"
+				elseif canSeeCode then string.format(
+					"Код %s · %d с",
 					crateCode,
 					codeTimeLeft
 				)
-				else "СКРЫТ (ДЕШИФРУЙ)"
+				else "Передай код бегуну"
 			_roleBody.Text = string.format(
-				"Посылки: %d/%d | КОД: %s\nЯщик №%d (Сектор %s) • Зажимы %d/%d\nБегун: Сектор %s (%s)",
-				delivered,
-				targetDel,
-				codeDisplay,
-				crateIndex,
+				"Сектор %s · Ящик №%d\n%s",
 				crateSector,
-				clampsDone,
-				clampsReq,
-				runnerSector,
-				runnerStatus
+				crateIndex,
+				code
 			)
 		elseif role == "Dispatcher" then
 			_roleBody.Text = string.format(
-				"Посылки: %d/%d | Груз: Сектор %s\nБегун: Сектор %s (%s)\nМонстр: Сектор %s",
-				delivered,
-				targetDel,
+				"Груз в секторе %s\nБегун %s  ·  Монстр %s",
 				crateSector,
 				runnerSector,
-				runnerStatus,
 				monsterSector
 			)
 		else
 			_roleBody.Text = string.format(
-				"Посылки: %d/%d | Бегун: %s",
+				"Посылки %d / %d · Бегун %s",
 				delivered,
 				targetDel,
 				runnerSector
@@ -1862,7 +1922,12 @@ local function applyState(data: { [string]: any })
 		else 0
 	if camIdx >= 1 and camIdx <= #CAMERA_SPECS then
 		applyCctvView(camIdx)
+		local speaking = Players.LocalPlayer.PlayerGui:GetAttribute("CornerQuipVisible") == true
+		if _cctvHeaderLabel then
+			_cctvHeaderLabel.Visible = not speaking
+		end
 		if _cctvStatusLabel ~= nil then
+			_cctvStatusLabel.Visible = not speaking
 			_cctvStatusLabel.Text = string.format(
 				"Посылки: %d/%d  |  Бегун: Сектор %s  |  Монстр: Сектор %s",
 				delivered,
@@ -1876,7 +1941,7 @@ local function applyState(data: { [string]: any })
 			if gBtn ~= nil then
 				local isOpen = gates == nil or gates[i] ~= false
 				gBtn.BackgroundColor3 = if isOpen then PALETTE.PineGreen else PALETTE.SovietRed
-				gBtn.Text = string.format("В%d: %s", i, if isOpen then "ОТКР" else "ЗАКР")
+				gBtn.Text = string.format("В%d\n%s", i, if isOpen then "ОТКР" else "ЗАКР")
 			end
 		end
 	else
@@ -1884,18 +1949,33 @@ local function applyState(data: { [string]: any })
 	end
 
 	if _rolePanel ~= nil then
-		_rolePanel.Visible = _activeCameraIdx == 0
+		_rolePanel.Visible = _activeCameraIdx == 0 and not isDowned
 	end
-
-	local hasTablet = role == "Coordinator" or role == "Dispatcher"
+	if _routeBar then
+		_routeBar.Visible = hasRoute
+			and not isDowned
+			and not data.LockpickOpen
+			and not Players.LocalPlayer:GetAttribute("IsHiding")
+		updateRoute()
+	end
+	if _noticeLabel then
+		_noticeLabel.Position = if _activeCameraIdx > 0
+			then UDim2.fromScale(0.47, 0.572)
+			else UDim2.fromScale(0.522, 0.022)
+	end
 	if _openCctvBtn ~= nil then
 		_openCctvBtn.Visible = role == "Dispatcher"
 		_openCctvBtn.Text = if _activeCameraIdx > 0 then "ЗАКР. КАМ" else "КАМЕРЫ"
 	end
 	if _openDecryptBtn ~= nil then
 		_openDecryptBtn.Visible = role == "Coordinator"
-		if codeSolved then
-			_openDecryptBtn.Text = "ПЛОМБА СНЯТА"
+		_openDecryptBtn.Interactable = not (data.DecryptBusy or codeSolved or canSeeCode)
+		if data.DecryptBusy then
+			_openDecryptBtn.Text = "ЗАНЯТО"
+			_openDecryptBtn.BackgroundColor3 = PALETTE.DarkWood
+			_openDecryptBtn.TextColor3 = PALETTE.CreamText
+		elseif codeSolved then
+			_openDecryptBtn.Text = "КОД ПРИНЯТ"
 			_openDecryptBtn.BackgroundColor3 = Color3.fromRGB(78, 72, 66)
 			_openDecryptBtn.TextColor3 = PALETTE.CreamText
 		elseif canSeeCode and codeTimeLeft > 0 then
@@ -1903,29 +1983,33 @@ local function applyState(data: { [string]: any })
 			_openDecryptBtn.BackgroundColor3 = PALETTE.PineGreen
 			_openDecryptBtn.TextColor3 = PALETTE.CreamText
 		else
-			_openDecryptBtn.Text = "КОД (10с)"
+			_openDecryptBtn.Text = "ПОЛУЧИТЬ\nКОД"
 			_openDecryptBtn.BackgroundColor3 = PALETTE.Amber
 			_openDecryptBtn.TextColor3 = PALETTE.Ink
 		end
 	end
 	if _toggleTabletBtn ~= nil then
 		_toggleTabletBtn.Visible = hasTablet
-		_toggleTabletBtn.Size = if hasTablet
-			then UDim2.fromScale(0.45, 0.24)
-			else UDim2.fromScale(0.94, 0.24)
+
 		_toggleTabletBtn.Text = if _tacticalExpanded and _activeCameraIdx == 0
 			then "СКРЫТЬ"
 			else "ПЛАНШЕТ"
 	end
 	if _tacticalPanel ~= nil then
-		_tacticalPanel.Visible = hasTablet and _tacticalExpanded and _activeCameraIdx == 0
+		_tacticalPanel.Visible = hasTablet
+			and not decryptOpen
+			and _tacticalExpanded
+			and _activeCameraIdx == 0
+			and not isDowned
 	end
 
 	if hasTablet then
 		if _tacticalTitle ~= nil then
-			_tacticalTitle.Text = if role == "Coordinator"
-				then "РАДАР КООРДИНАТОРА • КАРТА СКЛАДА #66"
-				else "ПУЛЬТ ДИСПЕТЧЕРА • УПРАВЛЕНИЕ ВОРОТАМИ"
+			local title = if role == "Coordinator"
+				then "КАРТА СКЛАДА"
+				else "УПРАВЛЕНИЕ ШЛЮЗАМИ"
+			_tacticalTitle.Text =
+				string.format("%s  ·  ПОСЫЛКИ  %d / %d", title, delivered, targetDel)
 		end
 
 		for i = 1, 4 do
@@ -1957,7 +2041,8 @@ local function applyState(data: { [string]: any })
 			local showRunner = role == "Coordinator" and rx ~= nil and ry ~= nil
 			_runnerMarker.Visible = showRunner
 			if showRunner and rx ~= nil and ry ~= nil then
-				_runnerMarker.Position = UDim2.fromScale(rx, ry)
+				_runnerMarker.Position =
+					UDim2.fromScale(math.clamp(rx, 0.08, 0.92), math.clamp(ry, 0.05, 0.95))
 			end
 		end
 
@@ -1966,14 +2051,14 @@ local function applyState(data: { [string]: any })
 			_tacticalCodeLabel.Visible = showCodeBox
 			if showCodeBox then
 				if codeSolved then
-					_tacticalCodeLabel.Text = "ПЛОМБА ЯЩИКА ВСКРЫТА"
+					_tacticalCodeLabel.Text = "ПЛОМБА ОТКРЫТА"
 					_tacticalCodeLabel.TextColor3 = Color3.fromRGB(130, 255, 165)
 				elseif canSeeCode and codeTimeLeft > 0 then
 					_tacticalCodeLabel.Text =
 						string.format("КОД ПЛОМБЫ: %s (%dс)", crateCode, codeTimeLeft)
 					_tacticalCodeLabel.TextColor3 = Color3.fromRGB(130, 255, 165)
 				else
-					_tacticalCodeLabel.Text = "КОД СКРЫТ — РАСШИФРУЙ НИЖЕ"
+					_tacticalCodeLabel.Text = "КОД СКРЫТ"
 					_tacticalCodeLabel.TextColor3 = PALETTE.Amber
 				end
 			end
@@ -1981,35 +2066,24 @@ local function applyState(data: { [string]: any })
 
 		if _tacticalInfoLabel ~= nil then
 			if role == "Coordinator" then
-				_tacticalInfoLabel.Position = UDim2.fromScale(0, 0.20)
-				_tacticalInfoLabel.Size = UDim2.fromScale(1, 0.24)
-				_tacticalInfoLabel.Text = string.format(
-					"Доставлено: %d / %d\nЦель: Ящик №%d (Сектор %s) • Зажимы: %d/%d\nБегун: Сектор %s — %s",
-					delivered,
-					targetDel,
-					crateIndex,
-					crateSector,
-					clampsDone,
-					clampsReq,
-					runnerSector,
-					runnerStatus
-				)
+				_tacticalInfoLabel.Position = UDim2.fromScale(0, 0.17)
+				_tacticalInfoLabel.Size = UDim2.fromScale(1, 0.15)
+				_tacticalInfoLabel.Text =
+					string.format("Бегун %s · %s", runnerSector, runnerStatus)
 			else
 				_tacticalInfoLabel.Position = UDim2.fromScale(0, 0)
-				_tacticalInfoLabel.Size = UDim2.fromScale(1, 0.44)
+				_tacticalInfoLabel.Size = UDim2.fromScale(1, 0.32)
 				_tacticalInfoLabel.Text = string.format(
-					"Доставлено: %d / %d\nБегун: Сектор %s (%s)\nМонстр: Сектор %s (%s)",
-					delivered,
-					targetDel,
+					"Бегун %s · %s\nМонстр %s · %s",
 					runnerSector,
 					runnerStatus,
 					monsterSector,
-					tostring(data.MonsterState or "Patrol")
+					PATROL_NAMES[data.MonsterState] or "—"
 				)
 			end
 		end
 
-		rebuildTacticalControls(role, data)
+		refreshTacticalControls(role, data)
 	end
 
 	-- Кнопки переключения ролей для соло-теста в Studio
@@ -2029,7 +2103,6 @@ local function applyState(data: { [string]: any })
 	end
 
 	-- Окно миниигры «Поймай крота» для Координатора
-	local decryptOpen = data.DecryptOpen == true and role == "Coordinator" and not codeSolved
 	if _decryptOverlay ~= nil then
 		_decryptOverlay.Visible = decryptOpen
 	end
@@ -2046,16 +2119,19 @@ local function applyState(data: { [string]: any })
 			end
 		end
 		if _decryptProgressLabel ~= nil then
-			_decryptProgressLabel.Text =
-				string.format("ПОЙМАНО: %d / %d", decProgress, decReq)
+			_decryptProgressLabel.Text = string.format("%d / %d", decProgress, decReq)
 		end
 		for ch = 1, #_decryptChannelButtons do
 			local btn = _decryptChannelButtons[ch]
 			if btn ~= nil then
 				btn.Text = ""
 				if greenCell > 0 and ch == greenCell then
+					btn.Text = "+"
+					btn.TextColor3 = PALETTE.Ink
 					btn.BackgroundColor3 = Color3.fromRGB(46, 185, 78)
 				elseif redSet[ch] then
+					btn.Text = "×"
+					btn.TextColor3 = PALETTE.CreamText
 					btn.BackgroundColor3 = Color3.fromRGB(210, 42, 38)
 				else
 					btn.BackgroundColor3 = Color3.fromRGB(246, 246, 246)
@@ -2069,6 +2145,24 @@ local function applyState(data: { [string]: any })
 	local wasOpen = _lockpickVisible
 	_lockpickVisible = shouldOpen
 	_codeSolved = codeSolved
+	_clampId = if shouldOpen and codeSolved then data.ClampId else nil
+	if _clampId and typeof(data.ClampOrigin) == "number" and typeof(data.ZoneStart) == "number" then
+		_clampOrigin = data.ClampOrigin
+		if _clampZone then
+			_clampZone.Position = UDim2.fromScale(data.ZoneStart, 0)
+		end
+	end
+	if shouldOpen or decryptOpen then
+		if _tacticalPanel then
+			_tacticalPanel.Visible = false
+		end
+		if _rolePanel then
+			_rolePanel.Visible = false
+		end
+		if _debugRolesRow then
+			_debugRolesRow.Visible = false
+		end
+	end
 
 	if _lockpickOverlay ~= nil then
 		_lockpickOverlay.Visible = shouldOpen
@@ -2077,7 +2171,6 @@ local function applyState(data: { [string]: any })
 		if not wasOpen then
 			_enteredDigits = ""
 			refreshCodeDisplay()
-			randomizeClampZone()
 		end
 		if _lockpickTitle ~= nil then
 			_lockpickTitle.Text = string.format(
@@ -2097,7 +2190,7 @@ local function applyState(data: { [string]: any })
 				string.format("ПОЙМАЙ ЗЕЛЁНУЮ ЗОНУ (%d/%d)", clampsDone, clampsReq)
 		end
 		if _clampBtn ~= nil then
-			_clampBtn.Text = string.format("СНЯТЬ ЗАЖИМ (%d/%d)", clampsDone, clampsReq)
+			_clampBtn.Text = "СНЯТЬ ЗАЖИМ"
 		end
 	end
 end
@@ -2123,6 +2216,7 @@ function WarehouseMinigameController.Start()
 
 	-- Движение бегунка калибровки зажимов и фиксация камеры Диспетчера
 	_trove:Connect(RunService.RenderStepped, function(dt: number)
+		updateRoute()
 		if _activeCameraIdx > 0 then
 			if Players.LocalPlayer:GetAttribute("IsDowned") == true then
 				disableCctvView()
@@ -2146,19 +2240,17 @@ function WarehouseMinigameController.Start()
 			end
 		end
 
-		if not _lockpickVisible or not _codeSolved or _clampCursor == nil then
+		if
+			not _lockpickVisible
+			or not _codeSolved
+			or not _clampId
+			or _clampCursor == nil
+			or Workspace:GetAttribute("Paused")
+		then
 			return
 		end
-		local speed = 0.85
-		_cursorPos += _cursorDir * speed * dt
-		if _cursorPos >= 0.965 then
-			_cursorPos = 0.965
-			_cursorDir = -1
-		elseif _cursorPos <= 0 then
-			_cursorPos = 0
-			_cursorDir = 1
-		end
-		_clampCursor.Position = UDim2.fromScale(_cursorPos, 0)
+		_clampCursor.Position =
+			UDim2.fromScale(ClampTiming.Center(Workspace:GetServerTimeNow() - _clampOrigin), 0)
 	end)
 end
 
