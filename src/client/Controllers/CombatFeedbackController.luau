@@ -10,6 +10,8 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local AudioController = require(script.Parent.AudioController)
+local ListenerBlackout = require(script.Parent.Parent.Util.ListenerBlackout)
+local ListenerGrab = require(script.Parent.Parent.Util.ListenerGrab)
 
 local CombatFeedbackController = {}
 
@@ -17,6 +19,7 @@ local _trove = Trove.new()
 local _initialized = false
 local _flashFrame: Frame? = nil
 local _finisherCamActive = false
+local _finisherCamCancel: (() -> ())? = nil
 
 local function ensureFeedbackGui(): Frame
 	if _flashFrame ~= nil and _flashFrame.Parent ~= nil then
@@ -98,14 +101,14 @@ local function applyLocalKnockback(knockbackVelocity: Vector3)
 	end
 end
 
-local function recoverLocalFromRagdoll(force: boolean?)
+local function recoverLocalFromRagdoll(force: boolean?): boolean
 	local localPlayer = Players.LocalPlayer
 	if force ~= true and localPlayer:GetAttribute("IsDowned") == true then
-		return
+		return false
 	end
 	local char = localPlayer.Character
 	if char == nil then
-		return
+		return false
 	end
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	local root = char:FindFirstChild("HumanoidRootPart")
@@ -131,6 +134,14 @@ local function recoverLocalFromRagdoll(force: boolean?)
 			end
 		end)
 	end
+	return true
+end
+
+local function stopFinisherCamera()
+	local cancel = _finisherCamCancel
+	if cancel ~= nil then
+		cancel()
+	end
 end
 
 local function playFinisherCamera(monsterRoot: BasePart, impactDelay: number)
@@ -138,25 +149,53 @@ local function playFinisherCamera(monsterRoot: BasePart, impactDelay: number)
 	if cam == nil then
 		return
 	end
+	stopFinisherCamera()
+
+	local duration = math.max(0.1, impactDelay)
 	_finisherCamActive = true
 	local prevType = cam.CameraType
 	cam.CameraType = Enum.CameraType.Scriptable
 
-	triggerFlash(Color3.fromRGB(160, 18, 18), 0.65, impactDelay)
+	triggerFlash(Color3.fromRGB(160, 18, 18), 0.65, duration)
 
-	local startTime = os.clock()
+	local elapsed = 0
+	local finished = false
 	local conn: RBXScriptConnection? = nil
-	conn = RunService.RenderStepped:Connect(function()
-		local elapsed = os.clock() - startTime
-		if elapsed >= impactDelay or monsterRoot.Parent == nil then
-			if conn ~= nil then
-				conn:Disconnect()
-			end
-			_finisherCamActive = false
-			cam.CameraType = prevType
+	local function finish()
+		if finished then
 			return
 		end
-		local progress = math.clamp(elapsed / math.max(0.1, impactDelay), 0, 1)
+		finished = true
+		if conn ~= nil then
+			conn:Disconnect()
+			conn = nil
+		end
+		if _finisherCamCancel == finish then
+			_finisherCamCancel = nil
+		end
+		_finisherCamActive = false
+		if cam.Parent ~= nil and cam.CameraType == Enum.CameraType.Scriptable then
+			cam.CameraType = prevType
+		end
+	end
+	_finisherCamCancel = finish
+	conn = RunService.RenderStepped:Connect(function(deltaTime: number)
+		if finished then
+			return
+		end
+		if monsterRoot.Parent == nil then
+			finish()
+			return
+		end
+		if Workspace:GetAttribute("Paused") == true then
+			return
+		end
+		elapsed += deltaTime
+		if elapsed >= duration then
+			finish()
+			return
+		end
+		local progress = math.clamp(elapsed / duration, 0, 1)
 		local shakeMag = 0.08 + progress * 0.32
 		local jitter =
 			Vector3.new((math.random() - 0.5) * shakeMag, (math.random() - 0.5) * shakeMag, 0)
@@ -185,11 +224,46 @@ function CombatFeedbackController.Start()
 
 	local localPlayer = Players.LocalPlayer
 	local localUserId = localPlayer.UserId
+	local grab = _trove:Extend()
+	local grabTarget: number? = nil
+	local confirm: (() -> ())? = nil
+	local ragdolledChar: Model? = if localPlayer:GetAttribute("IsRagdolled") == true
+		then localPlayer.Character
+		else nil
+	local recoveredRagdollChar: Model? = nil
+	local function recoverRagdollOnce(force: boolean?)
+		local char = localPlayer.Character
+		if char == nil or ragdolledChar ~= char or recoveredRagdollChar == char then
+			return
+		end
+		if recoverLocalFromRagdoll(force) then
+			recoveredRagdollChar = char
+		end
+	end
+	local function resetCharacterFeedback()
+		ragdolledChar = nil
+		recoveredRagdollChar = nil
+		ListenerBlackout.Clear()
+	end
 
 	-- Гарантированный выход из Physics-состояния при снятии рэгдолла сервером
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("IsRagdolled"), function()
-		if localPlayer:GetAttribute("IsRagdolled") == false then
-			recoverLocalFromRagdoll()
+		local ragdolled = localPlayer:GetAttribute("IsRagdolled")
+		if ragdolled == true then
+			ragdolledChar = localPlayer.Character
+			recoveredRagdollChar = nil
+		elseif ragdolled == false then
+			recoverRagdollOnce(false)
+		end
+	end)
+	_trove:Connect(localPlayer.CharacterRemoving, resetCharacterFeedback)
+	_trove:Connect(localPlayer.CharacterAdded, resetCharacterFeedback)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), function()
+		ListenerBlackout.Clear()
+	end)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("FinaleActive"), function()
+		if Workspace:GetAttribute("FinaleActive") == true then
+			ListenerBlackout.Clear()
 		end
 	end)
 
@@ -203,8 +277,43 @@ function CombatFeedbackController.Start()
 			return
 		end
 		local kind = payload.Kind
+		-- The echo belongs to the world, but sounds, camera and knockback
+		-- still belong exclusively to the victim.
+		local listener = false
+		if kind == "FinisherStart" then
+			grab:Clean()
+			listener = typeof(payload.ListenerFrame) == "CFrame" or payload.Listener == true
+			if
+				listener
+				and typeof(payload.MonsterRoot) == "Instance"
+				and payload.MonsterRoot:IsA("BasePart")
+			then
+				local target = Players:GetPlayerByUserId(payload.TargetUserId)
+				if target then
+					grabTarget = target.UserId
+					grab:Add(function()
+						grabTarget, confirm = nil, nil
+					end)
+					confirm = ListenerGrab.Play(grab, payload, target)
+				end
+			end
+		elseif payload.TargetUserId == grabTarget then
+			if kind == "FinisherCancel" then
+				grab:Clean()
+			elseif kind == "FinisherImpact" then
+				listener = true
+				if confirm then
+					confirm()
+				end
+			end
+		elseif kind == "FinisherImpact" and payload.Listener == true then
+			listener = true
+		end
 		if payload.TargetUserId ~= localUserId then
 			return
+		end
+		if kind == "FinisherCancel" then
+			stopFinisherCamera()
 		end
 
 		if kind == "Hit" then
@@ -217,13 +326,13 @@ function CombatFeedbackController.Start()
 			AudioController.PlaySfx("MonsterHit")
 			AudioController.TriggerChaseMusic(8)
 		elseif kind == "RagdollEnd" then
-			recoverLocalFromRagdoll(true)
+			recoverRagdollOnce(true)
 		elseif kind == "FinisherStart" then
 			local mRoot = payload.MonsterRoot
 			local impactDelay = if type(payload.ImpactDelay) == "number"
 				then payload.ImpactDelay
 				else 1.15
-			if typeof(mRoot) == "Instance" and mRoot:IsA("BasePart") then
+			if not listener and typeof(mRoot) == "Instance" and mRoot:IsA("BasePart") then
 				playFinisherCamera(mRoot, impactDelay)
 			end
 			local screamerMode = Workspace:GetAttribute("ScreamerMode")
@@ -234,26 +343,42 @@ function CombatFeedbackController.Start()
 			end
 			AudioController.TriggerChaseMusic(10)
 		elseif kind == "FinisherImpact" then
+			if
+				listener
+				and payload.Lethal ~= false
+				and Workspace:GetAttribute("ActiveRound") == "Warehouse"
+				and localPlayer:GetAttribute("WarehouseRole") == "Runner"
+			then
+				ListenerBlackout.Show()
+			end
 			if payload.Instakill ~= true then
 				local vel = payload.KnockbackVelocity
 				if typeof(vel) == "Vector3" then
 					applyLocalKnockback(vel)
 				end
 			end
-			triggerFlash(
-				if payload.Instakill == true
-					then Color3.fromRGB(185, 22, 22)
-					else Color3.fromRGB(145, 220, 255),
-				0.25,
-				1.2
-			)
-			shakeCamera(0.65, 1.2)
+			if listener then
+				if Workspace:GetAttribute("ScreamerMode") ~= "Off" then
+					triggerFlash(Color3.fromRGB(114, 156, 165), 0.83, 0.45)
+				end
+			else
+				triggerFlash(
+					if payload.Instakill == true
+						then Color3.fromRGB(185, 22, 22)
+						else Color3.fromRGB(145, 220, 255),
+					0.25,
+					1.2
+				)
+				shakeCamera(0.65, 1.2)
+			end
 			AudioController.PlaySfx("MonsterImpact")
 		end
 	end)
 end
 
 function CombatFeedbackController.Destroy()
+	ListenerBlackout.Clear()
+	stopFinisherCamera()
 	_finisherCamActive = false
 	_trove:Clean()
 end

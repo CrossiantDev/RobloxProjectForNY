@@ -30,6 +30,7 @@ type AntennaInfo = {
 
 local RadioTowerMinigameController = {}
 
+local Field = require(script.Parent.Parent.Util.DangerHud).Palette
 local PALETTE = {
 	Paper = Color3.fromRGB(237, 228, 205),
 	DarkWood = Color3.fromRGB(46, 34, 26),
@@ -43,6 +44,10 @@ local PALETTE = {
 	Ink = Color3.fromRGB(28, 22, 18),
 	CreamText = Color3.fromRGB(244, 236, 214),
 	Slate = Color3.fromRGB(54, 62, 72),
+	Glass = Field.Glass,
+	GlassRaised = Field.GlassRaised,
+	Etch = Field.Etch,
+	PaleText = Field.Pale,
 }
 
 local EMP_ACTION = "RadioTowerTriggerEmp"
@@ -83,6 +88,8 @@ local _lastEmpTap = 0
 local _coilPhase = 0
 local _fadedCart: Instance? = nil
 local _fadedParts: { [BasePart]: number } = {}
+local _nearLever: BasePart? = nil
+local _previousLeverFade = 0
 
 -- Настройка частоты антенны
 local _tuningAntennaName: string? = nil
@@ -721,24 +728,25 @@ local function buildGui(playerGui: PlayerGui)
 	panel.Visible = false
 	panel.Position = UDim2.fromScale(0.015, 0.21)
 	panel.Size = UDim2.fromScale(0.31, 0.34)
-	panel.BackgroundColor3 = PALETTE.Paper
+	panel.BackgroundColor3 = PALETTE.Glass
+	panel.BackgroundTransparency = 0.12
 	panel.BorderSizePixel = 0
 	panel.Parent = gui
-	addCorner(panel, 10)
-	addStroke(panel, PALETTE.DarkWood, 2.5)
+	addCorner(panel, 3)
+	addStroke(panel, PALETTE.Etch, 1)
 	_panel = panel
 
 	local phaseLbl = Instance.new("TextLabel")
 	phaseLbl.Name = "PhaseLabel"
 	phaseLbl.Position = UDim2.fromScale(0.035, 0.04)
 	phaseLbl.Size = UDim2.fromScale(0.93, 0.18)
-	phaseLbl.BackgroundColor3 = PALETTE.DarkWood
+	phaseLbl.BackgroundColor3 = PALETTE.GlassRaised
 	phaseLbl.Font = Enum.Font.Code
 	phaseLbl.TextScaled = true
-	phaseLbl.TextColor3 = PALETTE.CreamText
+	phaseLbl.TextColor3 = PALETTE.Amber
 	phaseLbl.Text = "ДЕПО • КАЧАЙТЕ ДРЕЗИНУ"
 	phaseLbl.Parent = panel
-	addCorner(phaseLbl, 6)
+	addCorner(phaseLbl, 3)
 	addTextConstraint(phaseLbl, 9, 15)
 	_phaseLabel = phaseLbl
 
@@ -749,6 +757,7 @@ local function buildGui(playerGui: PlayerGui)
 	helpBtn.BackgroundColor3 = PALETTE.SovietRed
 	helpBtn.Font = Enum.Font.GothamBlack
 	helpBtn.TextScaled = true
+	helpBtn.Modal = true
 	helpBtn.TextColor3 = PALETTE.CreamText
 	helpBtn.Text = "?"
 	helpBtn.Parent = panel
@@ -766,7 +775,7 @@ local function buildGui(playerGui: PlayerGui)
 	routeTrack.Name = "RouteTrack"
 	routeTrack.Position = UDim2.fromScale(0.035, 0.25)
 	routeTrack.Size = UDim2.fromScale(0.93, 0.16)
-	routeTrack.BackgroundColor3 = Color3.fromRGB(64, 54, 46)
+	routeTrack.BackgroundColor3 = PALETTE.GlassRaised
 	routeTrack.BorderSizePixel = 0
 	routeTrack.Parent = panel
 	addCorner(routeTrack, 6)
@@ -874,13 +883,13 @@ local function buildGui(playerGui: PlayerGui)
 	statusBadge.Name = "StatusBadge"
 	statusBadge.Position = UDim2.fromScale(0.40, 0.06)
 	statusBadge.Size = UDim2.fromScale(0.60, 0.88)
-	statusBadge.BackgroundColor3 = Color3.fromRGB(218, 206, 180)
+	statusBadge.BackgroundColor3 = PALETTE.GlassRaised
 	statusBadge.Font = Enum.Font.GothamBold
 	statusBadge.TextScaled = true
-	statusBadge.TextColor3 = PALETTE.Ink
+	statusBadge.TextColor3 = PALETTE.PaleText
 	statusBadge.Text = "ПРЕДОХРАНИТЕЛИ: 2/3"
 	statusBadge.Parent = fuseRow
-	addCorner(statusBadge, 5)
+	addCorner(statusBadge, 3)
 	addTextConstraint(statusBadge, 8, 13)
 	_statusBadge = statusBadge
 
@@ -1152,6 +1161,7 @@ local function buildGui(playerGui: PlayerGui)
 	antClose.BackgroundColor3 = PALETTE.DarkWood
 	antClose.Font = Enum.Font.GothamBold
 	antClose.TextScaled = true
+	antClose.Modal = true
 	antClose.TextColor3 = PALETTE.CreamText
 	antClose.Text = "ОТОЙТИ"
 	antClose.Parent = antModal
@@ -1252,6 +1262,7 @@ local function buildGui(playerGui: PlayerGui)
 	leftBtn.BackgroundColor3 = PALETTE.DarkWood
 	leftBtn.Font = Enum.Font.GothamBlack
 	leftBtn.TextScaled = true
+	leftBtn.Modal = true
 	leftBtn.TextColor3 = PALETTE.CreamText
 	leftBtn.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Touch
 		then "◀ НИЖЕ"
@@ -1268,6 +1279,7 @@ local function buildGui(playerGui: PlayerGui)
 	rightBtn.BackgroundColor3 = PALETTE.DarkWood
 	rightBtn.Font = Enum.Font.GothamBlack
 	rightBtn.TextScaled = true
+	rightBtn.Modal = true
 	rightBtn.TextColor3 = PALETTE.CreamText
 	rightBtn.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Touch
 		then "ВЫШЕ ▶"
@@ -1403,6 +1415,7 @@ local function buildGui(playerGui: PlayerGui)
 	prevBtn.BackgroundColor3 = PALETTE.DarkWood
 	prevBtn.Font = Enum.Font.GothamBold
 	prevBtn.TextScaled = true
+	prevBtn.Modal = true
 	prevBtn.TextColor3 = PALETTE.CreamText
 	prevBtn.Text = "◀ НАЗАД"
 	prevBtn.Parent = bModal
@@ -1420,6 +1433,7 @@ local function buildGui(playerGui: PlayerGui)
 	closeBtn.BackgroundColor3 = PALETTE.PineGreen
 	closeBtn.Font = Enum.Font.GothamBlack
 	closeBtn.TextScaled = true
+	closeBtn.Modal = true
 	closeBtn.TextColor3 = PALETTE.CreamText
 	closeBtn.Text = "ПОНЯТНО, В ДЕЛО!"
 	closeBtn.Parent = bModal
@@ -1437,6 +1451,7 @@ local function buildGui(playerGui: PlayerGui)
 	nextBtn.BackgroundColor3 = PALETTE.DarkWood
 	nextBtn.Font = Enum.Font.GothamBold
 	nextBtn.TextScaled = true
+	nextBtn.Modal = true
 	nextBtn.TextColor3 = PALETTE.CreamText
 	nextBtn.Text = "ДАЛЕЕ ▶"
 	nextBtn.Parent = bModal
@@ -1467,11 +1482,15 @@ local function updatePhaseBanner(
 			_phaseLabel.BackgroundColor3 = PALETTE.SovietRed
 			_phaseLabel.TextColor3 = PALETTE.CreamText
 		else
-			_phaseLabel.Text = if zone == "Depot"
-				then "ДЕПО • ЗАЙМИТЕ РЫЧАГ"
-				else "НАСЫПЬ • КАЧАЙТЕ В ТАКТ"
-			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood
-			_phaseLabel.TextColor3 = PALETTE.CreamText
+			local area = if zone == "Depot" then "ДЕПО" else "НАСЫПЬ"
+			_phaseLabel.Text = area
+				.. (
+					if _onPump
+						then " • КАЧАЙТЕ В ТАКТ"
+						else " • ЗАЙМИТЕ РЫЧАГ"
+				)
+			_phaseLabel.BackgroundColor3 = PALETTE.GlassRaised
+			_phaseLabel.TextColor3 = PALETTE.Amber
 		end
 	elseif phase == "WaitTunnelBreaker" then
 		_phaseLabel.Text = "ТОННЕЛЬ • ПРЕДОХРАНИТЕЛЬ В ЩИТОК!"
@@ -1496,8 +1515,8 @@ local function updatePhaseBanner(
 			_phaseLabel.TextColor3 = PALETTE.CreamText
 		else
 			_phaseLabel.Text = "ДАЧИ • ПОПОЛНИ ПРЕДОХРАНИТЕЛИ"
-			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood
-			_phaseLabel.TextColor3 = PALETTE.CreamText
+			_phaseLabel.BackgroundColor3 = PALETTE.GlassRaised
+			_phaseLabel.TextColor3 = PALETTE.Amber
 		end
 	elseif phase == "WaitRubble" then
 		_phaseLabel.Text = string.format(
@@ -1513,8 +1532,8 @@ local function updatePhaseBanner(
 			_phaseLabel.TextColor3 = PALETTE.CreamText
 		else
 			_phaseLabel.Text = "ПОДЪЁМ К ПЛАТО РАДИОВЫШКИ"
-			_phaseLabel.BackgroundColor3 = PALETTE.DarkWood
-			_phaseLabel.TextColor3 = PALETTE.CreamText
+			_phaseLabel.BackgroundColor3 = PALETTE.GlassRaised
+			_phaseLabel.TextColor3 = PALETTE.Amber
 		end
 	else
 		_phaseLabel.Text = string.format(
@@ -1525,6 +1544,39 @@ local function updatePhaseBanner(
 			then PALETTE.PineGreen
 			else PALETTE.SovietRed
 		_phaseLabel.TextColor3 = PALETTE.CreamText
+	end
+end
+
+-- The opposite handle fills the viewport at low camera angles. Keep the
+-- working handle visible, and use a small dead band while the bars swing.
+local function updateLeverFade(cart: Instance?)
+	local camera = Workspace.CurrentCamera
+	local selected: BasePart? = nil
+	if _onPump and camera and cart then
+		for _, name in { "PumpHandle_Front", "PumpHandle_Back" } do
+			local mesh = cart:FindFirstChild(name .. "_Mesh")
+			local part = if mesh
+				then mesh:FindFirstChildWhichIsA("BasePart", true)
+				else cart:FindFirstChild(name)
+			if part and part:IsA("BasePart") then
+				local limit = if part == _nearLever then 4.5 else 4
+				if (camera.CFrame.Position - part.Position).Magnitude < limit then
+					selected = part
+					break
+				end
+			end
+		end
+	end
+	if selected == _nearLever then
+		return
+	end
+	if _nearLever and _nearLever.Parent then
+		_nearLever.LocalTransparencyModifier = _previousLeverFade
+	end
+	_nearLever = selected
+	if selected then
+		_previousLeverFade = selected.LocalTransparencyModifier
+		selected.LocalTransparencyModifier = 1
 	end
 end
 
@@ -1649,6 +1701,7 @@ local function applyState(data: { [string]: any })
 
 	if not active then
 		fadeCoil(nil)
+		updateLeverFade(nil)
 		_empPct = 0
 		_empOverheat = 0
 		_wireCut = false
@@ -1833,8 +1886,8 @@ local function applyState(data: { [string]: any })
 		else
 			_statusBadge.Text =
 				string.format("ПРЕДОХРАНИТЕЛИ: %d/%d", fuses, maxFuses)
-			_statusBadge.BackgroundColor3 = Color3.fromRGB(218, 206, 180)
-			_statusBadge.TextColor3 = PALETTE.Ink
+			_statusBadge.BackgroundColor3 = PALETTE.GlassRaised
+			_statusBadge.TextColor3 = PALETTE.PaleText
 		end
 	end
 
@@ -2045,6 +2098,7 @@ local function onRenderStep(dt: number)
 	local stage = Workspace:FindFirstChild("RadioTowerStage")
 	local cart = if stage ~= nil then stage:FindFirstChild("RailCart") else nil
 	local emp = if cart ~= nil then cart:FindFirstChild("EmpEmitter") else nil
+	updateLeverFade(cart)
 	if emp ~= nil and emp:IsA("BasePart") then
 		local blocked = coilBlocksView(emp)
 		fadeCoil(if blocked then cart else nil)
@@ -2143,6 +2197,7 @@ function RadioTowerMinigameController.Start()
 	_trove:Add(function()
 		endRepair()
 		fadeCoil(nil)
+		updateLeverFade(nil)
 		bindKeys(false)
 		setTunnelFlashlight(false)
 		setWinterAtmosphere(false)

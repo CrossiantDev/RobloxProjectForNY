@@ -17,6 +17,7 @@ local Tuning = require(ReplicatedStorage.Shared.Config.RadioTowerTuning)
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
+local ElevatorService = require(script.Parent.ElevatorService)
 local GameStateService = require(script.Parent.GameStateService)
 local RadioTowerGreybox = require(script.Parent.Parent.Util.RadioTowerGreybox)
 local RadioTowerHordeService = require(script.Parent.RadioTowerHordeService)
@@ -169,6 +170,20 @@ local function isParticipant(player: Player): boolean
 	return false
 end
 
+local function isSolo(): boolean
+	return #_participants == 1
+end
+
+local function recoverSolo(player: Player, amount: number)
+	if not isSolo() or ReviveService.IsDowned(player) then
+		return
+	end
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health > 0 then
+		hum.Health = math.min(hum.MaxHealth, hum.Health + amount)
+	end
+end
+
 local function countAliveParticipants(): number
 	local alive = 0
 	for _, p in ipairs(_participants) do
@@ -287,11 +302,12 @@ local function setCartAtDistance(dist: number, dtForAnim: number?)
 		end
 	end
 
-	-- Переносим только игроков на платформе.
+	-- Обморожение освобождает рычаг, но пассажир остаётся на платформе
+	-- вместе с подсказкой для спасения. Людей на путях отсекает isOnDeck.
 	if math.abs(movedDist) > 0.001 then
 		local deltaCF = newCF * oldCF:Inverse()
 		for _, p in ipairs(_participants) do
-			if p.Parent ~= nil and not ReviveService.IsDowned(p) then
+			if p.Parent ~= nil then
 				local char = p.Character
 				local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
 				if root ~= nil and root:IsA("BasePart") then
@@ -972,6 +988,7 @@ local function handlePumpBeat(player: Player)
 	else
 		_missStreak[player] = 0
 		_idleCartSec = 0
+		recoverSolo(player, Tuning.Solo.HealthPerBeat * score)
 		_pumpBeatImpulse = 1.0
 		_pumpSwingPhase = (_pumpSwingPhase + math.pi * 0.85) % (math.pi * 20)
 		local slot = if _pumpOccupants.Front == player then "Front" else "Back"
@@ -1166,20 +1183,6 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 			"Дождитесь начала смены или окончания текущего этапа"
 	end
 
-	local playersList: { Player } = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if
-			p:GetAttribute("IsSpectatorHost") ~= true
-			and not ReviveService.IsDowned(p)
-			and p.Character ~= nil
-		then
-			table.insert(playersList, p)
-		end
-	end
-	if #playersList == 0 then
-		return false, "Нет активных игроков"
-	end
-
 	Tuning.ApplyOverrides(Workspace)
 	local stage = RadioTowerGreybox.EnsureBuilt()
 	_stage = stage
@@ -1196,9 +1199,23 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 	_cartModel = cart
 	_cartDeck = cart.PrimaryPart
 
-	if not RoundLifecycle.TryBegin("RadioTower") then
-		return false, "Завершите текущую миниигру"
+	local playerSpawns = stage:FindFirstChild("PlayerSpawns")
+	local spawnParts: { BasePart } = {}
+	if playerSpawns then
+		for _, point in playerSpawns:GetChildren() do
+			if point:IsA("BasePart") then
+				table.insert(spawnParts, point)
+			end
+		end
 	end
+	if #spawnParts == 0 then
+		return false, "В депо отсутствуют точки входа"
+	end
+	local playersList = ElevatorService.Descend("RadioTower", spawnParts, initiator)
+	if #playersList == 0 then
+		return false, "Спуск отменён"
+	end
+
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 	end
@@ -1753,16 +1770,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 		end
 	end
 
-	-- Телепортируем игроков в депо
-	local playerSpawns = stage:FindFirstChild("PlayerSpawns")
-	local spawnParts: { BasePart } = {}
-	if playerSpawns ~= nil then
-		for _, s in ipairs(playerSpawns:GetChildren()) do
-			if s:IsA("BasePart") then
-				table.insert(spawnParts, s)
-			end
-		end
-	end
+	-- Выход из лифта в депо
 	for idx, p in ipairs(playersList) do
 		p:SetAttribute("InRadioTowerMinigame", true)
 		if p.Character ~= nil then
@@ -1775,6 +1783,7 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 
 	-- Запускаем орду с 3 уникальными архетипами
 	RadioTowerHordeService.Activate({
+		IsSolo = isSolo,
 		TargetFilter = function(plr: Player): boolean
 			return isParticipant(plr)
 		end,
@@ -2254,6 +2263,9 @@ function RadioTowerMinigameService.StartRound(initiator: Player?): (boolean, str
 									ant.TuneProgress + tickStep / Tuning.Final.TuneFillTime
 								)
 								if ant.TuneProgress >= 1 then
+									if now >= ant.TunedUntil then
+										recoverSolo(p, Tuning.Solo.HealthPerTune)
+									end
 									ant.TunedUntil = now + holdDur
 									leaveAntenna(p)
 									broadcastState({

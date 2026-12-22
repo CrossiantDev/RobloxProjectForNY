@@ -14,11 +14,16 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Lucide = require(ReplicatedStorage.Packages.Lucide)
 local TopbarPlus = require(ReplicatedStorage.Packages.TopbarPlus)
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local DangerHud = require(script.Parent.Parent.Util.DangerHud)
+local WarehouseBriefing = require(script.Parent.Parent.Util.WarehouseBriefing)
 
 local HudController = {}
 
 local _trove = Trove.new()
 local _initialized = false
+local _warehouseMode = false
+local _warehouseInfo: WarehouseBriefing.BriefingInfo = {}
+local _refreshTopbar: (() -> ())? = nil
 
 local _objectiveCard: Frame? = nil
 local _actLabel: TextLabel? = nil
@@ -77,8 +82,12 @@ local ZONE_LABELS: { [string]: string } = {
 	Zone_RadioTower = "РАДИОВЫШКА",
 }
 
-local function updateZoneBadge(zoneName: unknown, inHub: unknown)
+local function updateZoneBadge(zoneName: unknown, inHub: unknown, arena: string?)
 	if _zoneLabel == nil then
+		return
+	end
+	if arena then
+		_zoneLabel.Text = ZONE_LABELS[arena]
 		return
 	end
 	if typeof(zoneName) == "string" and ZONE_LABELS[zoneName] ~= nil then
@@ -95,6 +104,64 @@ local function updateZoneBadge(zoneName: unknown, inHub: unknown)
 		_zoneLabel.Text = "ВЕСТИБЮЛЬ"
 		_zoneLabel.TextColor3 = Color3.fromRGB(27, 58, 107)
 	end
+end
+
+-- A zone volume can overlap the lobby. Switch only for actual participants,
+-- when the lift releases its modal, and keep the theme through a rescue.
+local function activeArena(player: Player): string?
+	if Workspace:GetAttribute("FinaleActive") then
+		return nil
+	end
+	local role = player:GetAttribute("WarehouseRole")
+	if typeof(role) == "string" and role ~= "" then
+		return "Zone_Warehouse"
+	elseif player:GetAttribute("InCabinMinigame") then
+		return "Zone_Cabin"
+	elseif player:GetAttribute("InArchiveMinigame") then
+		return "Zone_ArchiveArena"
+	elseif player:GetAttribute("InRadioTowerMinigame") then
+		return "Zone_RadioTower"
+	end
+	return nil
+end
+
+local function bindArenaHud(player: Player, gui: PlayerGui)
+	local theme = _trove:Extend()
+	local themed = false
+	local items: Instance? = nil
+	local function refresh()
+		local arena = activeArena(player)
+		local nextItems = gui:FindFirstChild("ItemsHudUI")
+		if themed ~= (arena ~= nil) or (themed and nextItems ~= items) then
+			theme:Clean()
+			themed = arena ~= nil
+			items = nextItems
+			if themed then
+				DangerHud.Apply(gui, theme)
+			end
+		end
+		updateZoneBadge(player:GetAttribute("CurrentZone"), player:GetAttribute("InHub"), arena)
+	end
+	for _, key in
+		{
+			"CurrentZone",
+			"InHub",
+			"WarehouseRole",
+			"InCabinMinigame",
+			"InArchiveMinigame",
+			"InRadioTowerMinigame",
+		}
+	do
+		_trove:Connect(player:GetAttributeChangedSignal(key), refresh)
+	end
+	_trove:Connect(Workspace:GetAttributeChangedSignal("FinaleActive"), refresh)
+	-- ItemController builds its widgets after HudController.Start.
+	_trove:Connect(gui.ChildAdded, function(child: Instance)
+		if child.Name == "ItemsHudUI" then
+			task.defer(refresh)
+		end
+	end)
+	refresh()
 end
 
 local function setupTopbar(playerGui: PlayerGui)
@@ -115,11 +182,13 @@ local function setupTopbar(playerGui: PlayerGui)
 	local pin = false
 	local function render(active: boolean)
 		if _objectiveCard then
-			_objectiveCard.Visible = active and not Workspace:GetAttribute("ActiveRound")
+			_objectiveCard.Visible = active
+				and not _warehouseMode
+				and not Workspace:GetAttribute("ActiveRound")
 		end
 	end
 	local function showBriefly()
-		local inRound = Workspace:GetAttribute("ActiveRound") ~= nil
+		local inRound = Workspace:GetAttribute("ActiveRound") ~= nil or _warehouseMode
 		objectiveIcon:setEnabled(not inRound)
 		preview:Clean()
 		if inRound or playerGui:FindFirstChild("IntroCreditsUI") then
@@ -166,7 +235,105 @@ local function setupTopbar(playerGui: PlayerGui)
 		end)
 	end
 	showBriefly()
+	_refreshTopbar = showBriefly
 	_trove:Add(objectiveIcon, "destroy")
+end
+
+-- Склад: брифинг до высадки, затем у бегуна остаётся только HP и заряд фонарика,
+-- у операторов обычный HUD скрыт целиком. Вне склада всё восстанавливается.
+local WAREHOUSE_HUD_GUIS = { "HUD_Mobile", "ItemsHudUI" }
+
+local function bindWarehouseHud(player: Player, gui: PlayerGui)
+	local saved: { [ScreenGui]: boolean } = {}
+	local suppressed = false
+
+	local function suppress()
+		if suppressed then
+			return
+		end
+		suppressed = true
+		for _, name in WAREHOUSE_HUD_GUIS do
+			local hud = gui:FindFirstChild(name)
+			if hud ~= nil and hud:IsA("ScreenGui") then
+				saved[hud] = hud.Enabled
+				hud.Enabled = false
+			end
+		end
+	end
+
+	local function restore()
+		if not suppressed then
+			return
+		end
+		suppressed = false
+		for hud, wasEnabled in saved do
+			if hud.Parent ~= nil then
+				hud.Enabled = wasEnabled
+			end
+		end
+		table.clear(saved)
+	end
+
+	local function refresh()
+		local roleAttr = player:GetAttribute("WarehouseRole")
+		local role = if typeof(roleAttr) == "string" then roleAttr else ""
+		local untilAttr = Workspace:GetAttribute("WarehouseBriefingUntil")
+		local briefingUntil = if typeof(untilAttr) == "number" then untilAttr else nil
+		local inWarehouse = role ~= "" or briefingUntil ~= nil
+
+		if inWarehouse then
+			suppress()
+		else
+			restore()
+			_warehouseInfo = {}
+		end
+		_warehouseMode = inWarehouse
+
+		if briefingUntil ~= nil and role ~= "" then
+			WarehouseBriefing.Show(role, briefingUntil, _warehouseInfo)
+		else
+			WarehouseBriefing.Hide()
+		end
+		WarehouseBriefing.SetRunnerHud(role == "Runner" and briefingUntil == nil)
+
+		if _refreshTopbar ~= nil then
+			_refreshTopbar()
+		end
+	end
+
+	_trove:Connect(player:GetAttributeChangedSignal("WarehouseRole"), refresh)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("WarehouseBriefingUntil"), refresh)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), refresh)
+	_trove:Connect(gui.ChildAdded, function(child: Instance)
+		if suppressed and child:IsA("ScreenGui") and table.find(WAREHOUSE_HUD_GUIS, child.Name) then
+			saved[child] = child.Enabled
+			child.Enabled = false
+		end
+	end)
+
+	local stateEvent = RemoteNames.GetEvent(RemoteNames.Events.MinigameStateChanged)
+	if stateEvent ~= nil then
+		_trove:Connect(stateEvent.OnClientEvent, function(payload: unknown)
+			if typeof(payload) ~= "table" then
+				return
+			end
+			local data = payload :: { [string]: any }
+			if data.MinigameId ~= "Warehouse" or data.Active ~= true then
+				return
+			end
+			local sector = data.CrateSector
+			local index = data.CrateIndex
+			local taps = data.DecryptRequired
+			_warehouseInfo = {
+				Sector = if typeof(sector) == "string" and sector ~= "" then sector else nil,
+				Index = if typeof(index) == "number" and index > 0 then index else nil,
+				Taps = if typeof(taps) == "number" and taps > 0 then taps else nil,
+			}
+			WarehouseBriefing.SetInfo(_warehouseInfo)
+		end)
+	end
+
+	refresh()
 end
 
 local function setupFrostCard(playerGui: PlayerGui)
@@ -339,6 +506,7 @@ function HudController.Start()
 
 	setupTopbar(playerGui :: PlayerGui)
 	setupFrostCard(playerGui :: PlayerGui)
+	WarehouseBriefing.Attach(playerGui :: PlayerGui, _trove)
 
 	local currencyEvent = RemoteNames.GetEvent(RemoteNames.Events.CurrencyChanged)
 	if currencyEvent ~= nil then
@@ -361,18 +529,13 @@ function HudController.Start()
 		end)
 	end
 
-	_trove:Connect(localPlayer:GetAttributeChangedSignal("CurrentZone"), function()
-		updateZoneBadge(localPlayer:GetAttribute("CurrentZone"), localPlayer:GetAttribute("InHub"))
-	end)
-	_trove:Connect(localPlayer:GetAttributeChangedSignal("InHub"), function()
-		updateZoneBadge(localPlayer:GetAttribute("CurrentZone"), localPlayer:GetAttribute("InHub"))
-	end)
+	bindArenaHud(localPlayer, playerGui :: PlayerGui)
+	bindWarehouseHud(localPlayer, playerGui :: PlayerGui)
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("UnlimitedTokens"), function()
 		if localPlayer:GetAttribute("UnlimitedTokens") == true then
 			setTokens(0)
 		end
 	end)
-	updateZoneBadge(localPlayer:GetAttribute("CurrentZone"), localPlayer:GetAttribute("InHub"))
 
 	task.spawn(function()
 		local initFn = RemoteNames.GetFunction(RemoteNames.Functions.GetInitialState)
@@ -395,6 +558,9 @@ function HudController.Start()
 end
 
 function HudController.Destroy()
+	WarehouseBriefing.Destroy()
+	_warehouseMode = false
+	_refreshTopbar = nil
 	_trove:Clean()
 end
 

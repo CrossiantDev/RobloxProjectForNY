@@ -13,9 +13,11 @@ local Trove = require(ReplicatedStorage.Packages.Trove)
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
+local ElevatorService = require(script.Parent.ElevatorService)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
 local CabinMonsterService = require(script.Parent.CabinMonsterService)
+local CabinCatHazard = require(script.Parent.Parent.Util.CabinCatHazard)
 local ReviveService = require(script.Parent.ReviveService)
 
 type WindowState = {
@@ -181,6 +183,9 @@ local function sendPlayerNotice(player: Player, notice: string)
 	local perPlayer = buildStatePayload({ Notice = notice })
 	perPlayer.CarryingWood = _carryingWood[player] == true
 	perPlayer.CarryingDryWood = _carryingDryWood[player] == true
+	for k, v in pairs(CabinCatHazard.GetStateForPlayer(player)) do
+		perPlayer[k] = v
+	end
 	evt:FireClient(player, perPlayer)
 end
 
@@ -197,6 +202,9 @@ local function broadcastState(extra: { [string]: any }?)
 			local perPlayer = table.clone(payload)
 			perPlayer.CarryingWood = _carryingWood[player] == true
 			perPlayer.CarryingDryWood = _carryingDryWood[player] == true
+			for k, v in pairs(CabinCatHazard.GetStateForPlayer(player)) do
+				perPlayer[k] = v
+			end
 			evt:FireClient(player, perPlayer)
 		end
 	end
@@ -783,23 +791,11 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 		return false, errMsg
 	end
 
-	local playersList: { Player } = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if
-			p:GetAttribute("IsSpectatorHost") ~= true
-			and not ReviveService.IsDowned(p)
-			and p.Character ~= nil
-		then
-			table.insert(playersList, p)
-		end
-	end
+	local playersList = ElevatorService.Descend("Cabin", spawns, initiator)
 	if #playersList == 0 then
-		return false, "Нет активных игроков"
+		return false, "Спуск отменён"
 	end
 
-	if not RoundLifecycle.TryBegin("Cabin") then
-		return false, "Завершите текущую миниигру"
-	end
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 	end
@@ -942,6 +938,26 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	end
 
 	-- Подключаем печь, домашнюю поленницу и уличные источники дров
+	CabinCatHazard.Start(
+		_roundTrove,
+		propsFolder,
+		_participants,
+		sendPlayerNotice,
+		function(msg: string)
+			broadcastState({ Notice = msg })
+		end,
+		function(victim: Player)
+			local evt = RemoteNames.GetEvent(RemoteNames.Events.CabinStateChanged)
+			if evt ~= nil and victim.Parent ~= nil then
+				evt:FireClient(victim, {
+					Active = _active,
+					FriendScare = true,
+					Notice = "IMAGE_FRIEND добрался до тебя!",
+				})
+			end
+			ReviveService.DownPlayer(victim)
+		end
+	)
 	local interactables = arena:FindFirstChild("Interactables") :: Instance
 	local furnace = interactables:FindFirstChild("Furnace")
 	_furnaceRef = furnace
@@ -1431,7 +1447,10 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 								win.OutsidePoint.Position,
 								win.Frame.Position
 							)
-							if distToWindow <= 8.0 and mState == "Patrol" then
+							if
+								distToWindow <= CabinMonsterService.WindowReach(8)
+								and mState == "Patrol"
+							then
 								if _breachAt == 0 then
 									_breachAt = now + CABIN_CFG.BreachDelaySeconds
 								elseif now >= _breachAt then
@@ -1441,15 +1460,21 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 									CabinMonsterService.SetTeleportYardOnUnstun(true)
 									CabinMonsterService.SetScriptedMoveGoal(nil, nil)
 									CabinMonsterService.SetWaypoints(_indoorWaypoints)
-									CabinMonsterService.TeleportTo(
-										win.InsidePoint.CFrame + Vector3.new(0, 4.3, 0)
-									)
-									local prey =
-										getNearestAliveParticipant(win.InsidePoint.Position)
-									if prey ~= nil then
-										CabinMonsterService.ForceChase(prey)
-									end
 									broadcastState(nil)
+									CabinMonsterService.PlayWindowCrawl(
+										win.OutsidePoint.Position,
+										win.InsidePoint.Position,
+										function()
+											if not _active then
+												return
+											end
+											local prey =
+												getNearestAliveParticipant(win.InsidePoint.Position)
+											if prey ~= nil then
+												CabinMonsterService.ForceChase(prey)
+											end
+										end
+									)
 								end
 							else
 								_breachAt = 0
@@ -1462,7 +1487,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							)
 							if
 								mState == "Patrol"
-								and distToWindow > 6.5
+								and distToWindow > CabinMonsterService.WindowReach(6.5)
 								and _strikesDoneOnWindow == 0
 								and (now - _targetAssignedAt)
 									>= CABIN_CFG.WindowApproachTimeoutSeconds
@@ -1473,7 +1498,10 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 								else
 									_targetAssignedAt = now
 								end
-							elseif mState == "Patrol" and distToWindow <= 6.5 then
+							elseif
+								mState == "Patrol"
+								and distToWindow <= CabinMonsterService.WindowReach(6.5)
+							then
 								if now >= _nextStrikeAt then
 									local baseInterval = if _remainingSeconds
 												<= CABIN_CFG.PanicRemainingSeconds
@@ -1491,41 +1519,56 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 									_nextStrikeAt = now + interval
 
 									CabinMonsterService.PlayWindowStrike(win.Frame.Position)
-									local brokenBoard = win.BoardParts[win.BoardsCount]
-									win.BoardsCount = math.max(0, win.BoardsCount - 1)
-									if win.BoardsCount <= 3 then
-										DialogueService.TriggerHint(
-											"Cabin_Window",
-											_participants,
-											38
-										)
-									end
-									_strikesDoneOnWindow += 1
-									_strikesLeftOnWindow -= 1
-									if brokenBoard ~= nil then
-										local outDir = (
-											win.OutsidePoint.Position - win.Frame.Position
-										)
-										outDir = Vector3.new(outDir.X, 0, outDir.Z)
-										if outDir.Magnitude > 0.05 then
-											outDir = outDir.Unit
-										else
-											outDir = Vector3.new(0, 0, 1)
+									local struck = win
+									local scope = _roundTrove
+									scope:Add(RoundClock.Delay(10 / 30, function()
+										if
+											not _active
+											or scope ~= _roundTrove
+											or CabinMonsterService.GetState() ~= "Patrol"
+											or struck.BoardsCount <= 0
+											or _targetWindowIndex ~= struck.Index
+										then
+											return
 										end
-										spawnFallingPlank(brokenBoard, outDir)
-									end
-									refreshWindowBoardVisuals(win)
+										local brokenBoard = struck.BoardParts[struck.BoardsCount]
+										struck.BoardsCount = math.max(0, struck.BoardsCount - 1)
+										if struck.BoardsCount <= 3 then
+											DialogueService.TriggerHint(
+												"Cabin_Window",
+												_participants,
+												38
+											)
+										end
+										_strikesDoneOnWindow += 1
+										_strikesLeftOnWindow -= 1
+										if brokenBoard ~= nil then
+											local outDir = (
+												struck.OutsidePoint.Position
+												- struck.Frame.Position
+											)
+											outDir = Vector3.new(outDir.X, 0, outDir.Z)
+											if outDir.Magnitude > 0.05 then
+												outDir = outDir.Unit
+											else
+												outDir = Vector3.new(0, 0, 1)
+											end
+											spawnFallingPlank(brokenBoard, outDir)
+										end
+										refreshWindowBoardVisuals(struck)
 
-									if
-										win.BoardsCount >= CABIN_CFG.WindowRelocateHoldBoards
-										and _strikesLeftOnWindow <= 0
-									then
-										local alt = pickSmartTargetWindow(win.Index, mPos)
-										if alt ~= nil and alt.Index ~= win.Index then
-											assignTargetWindow(alt, false)
+										if
+											struck.BoardsCount
+												>= CABIN_CFG.WindowRelocateHoldBoards
+											and _strikesLeftOnWindow <= 0
+										then
+											local alt = pickSmartTargetWindow(struck.Index, mPos)
+											if alt ~= nil and alt.Index ~= struck.Index then
+												assignTargetWindow(alt, false)
+											end
 										end
-									end
-									broadcastState(nil)
+										broadcastState(nil)
+									end))
 								end
 							end
 						end
@@ -1570,16 +1613,16 @@ function CabinMinigameService.Start()
 		local prompt = startBoiler:FindFirstChildOfClass("ProximityPrompt")
 		if prompt == nil then
 			local p = Instance.new("ProximityPrompt")
-			p.ActionText = "Оборонять дом (Акт 2)"
-			p.ObjectText = "Котельная / Дом"
+			p.ActionText = "Спуститься"
+			p.ObjectText = "02 · Лифт в дом"
 			p.HoldDuration = 0
 			p.MaxActivationDistance = 10
 			p.ClickablePrompt = true
 			p.Parent = startBoiler
 			prompt = p
 		else
-			prompt.ActionText = "Оборонять дом (Акт 2)"
-			prompt.ObjectText = "Котельная / Дом"
+			prompt.ActionText = "Спуститься"
+			prompt.ObjectText = "02 · Лифт в дом"
 			prompt.ClickablePrompt = true
 		end
 		if prompt ~= nil then

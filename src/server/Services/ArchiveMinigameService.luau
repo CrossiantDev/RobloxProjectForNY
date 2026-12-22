@@ -14,6 +14,7 @@ local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local DialogueService = require(script.Parent.DialogueService)
 local EconomyService = require(script.Parent.EconomyService)
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
+local ElevatorService = require(script.Parent.ElevatorService)
 local GameStateService = require(script.Parent.GameStateService)
 local InventoryService = require(script.Parent.InventoryService)
 local RadioTowerMinigameService = require(script.Parent.RadioTowerMinigameService)
@@ -28,6 +29,11 @@ type LockerState = {
 	ExitPoint: BasePart,
 	Occupant: Player?,
 	Prompt: ProximityPrompt?,
+}
+
+type NoiseTrap = {
+	Part: BasePart,
+	Kind: string,
 }
 
 local ArchiveMinigameService = {}
@@ -50,6 +56,31 @@ local _lockers: { LockerState } = {}
 local _playerLocker: { [Player]: LockerState } = {}
 local _hideEnteredAt: { [Player]: number } = {}
 local _exitPrompt: ProximityPrompt? = nil
+local _noiseTraps: { NoiseTrap } = {}
+local _trapCooldownUntil: { [Player]: number } = {}
+
+local function getMaxHideSeconds(): number
+	local hideAttr = Workspace:GetAttribute("Bal_S3_HideSeconds")
+	if typeof(hideAttr) == "number" and hideAttr >= 4 then
+		return hideAttr
+	end
+	return ARCH_CFG.MaxHideSeconds
+end
+
+local function findTrapPart(instance: Instance): BasePart?
+	if instance:IsA("BasePart") then
+		return instance
+	end
+	if instance:IsA("Model") and instance.PrimaryPart ~= nil then
+		return instance.PrimaryPart
+	end
+	for _, descendant in ipairs(instance:GetDescendants()) do
+		if descendant:IsA("BasePart") then
+			return descendant
+		end
+	end
+	return nil
+end
 
 local function getArena(): Instance?
 	local map = Workspace:FindFirstChild("Map")
@@ -109,6 +140,7 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 		HasAllyBot = hasAllyBot,
 		MonsterAlert = mState == "Investigate" or mState == "Hunt",
 		MonsterState = mState,
+		ListenPulse = Workspace:GetAttribute("ArchiveListenPulse") == true,
 	}
 	if extra ~= nil then
 		for k, v in pairs(extra) do
@@ -244,6 +276,22 @@ local function enterLocker(player: Player, locker: LockerState)
 	root.Anchored = true
 
 	ArchiveMonsterService.ReportSound(locker.ExitPoint.Position, ARCH_CFG.LockerNoiseRange)
+
+	local monsterPos = ArchiveMonsterService.GetPosition()
+	if monsterPos ~= nil and (monsterPos - locker.ExitPoint.Position).Magnitude <= 38 then
+		ArchiveMonsterService.ReportSound(locker.ExitPoint.Position, 65, true)
+		local maxHide = getMaxHideSeconds()
+		local enteredAt = _hideEnteredAt[player] or RoundClock.Now()
+		local remaining = math.max(0, maxHide - (RoundClock.Now() - enteredAt))
+		local newRemaining = math.max(3, remaining - 4)
+		_hideEnteredAt[player] = RoundClock.Now() - (maxHide - newRemaining)
+		sendPlayerState(
+			player,
+			{ Notice = "Архивариус услышал хлопок дверцы шкафа!" }
+		)
+		return
+	end
+
 	sendPlayerState(player, { Notice = "Ты спрятался в шкаф. Тихо..." })
 end
 
@@ -258,15 +306,15 @@ local function updateRadioTowerStartPrompt()
 	local prompt = radioStart:FindFirstChildOfClass("ProximityPrompt")
 	if prompt ~= nil then
 		if unlocked then
-			prompt.ActionText = "Телепорт к Радиовышке"
-			prompt.ObjectText = "Радиовышка (Этап 4 — открыто)"
+			prompt.ActionText = "Спуститься"
+			prompt.ObjectText = "04 · Лифт в депо"
 		elseif code ~= nil then
 			prompt.ActionText = "Ввести код Радиовышки"
 			prompt.ObjectText =
 				string.format("Радиовышка (код из Архива: %s)", code)
 		else
 			prompt.ActionText = "Ввести код Радиовышки"
-			prompt.ObjectText = "Телепорт: Радиовышка (нужен код)"
+			prompt.ObjectText = "04 · Лифт в депо · Нужен код"
 		end
 	end
 end
@@ -385,6 +433,8 @@ local function finishRound(
 	table.clear(_playerLocker)
 	table.clear(_hideEnteredAt)
 	table.clear(_foundDigits)
+	table.clear(_noiseTraps)
+	table.clear(_trapCooldownUntil)
 	_allyBotModel = nil
 	_exitPrompt = nil
 
@@ -395,77 +445,26 @@ local function finishRound(
 end
 
 local function killArchivePlayer(player: Player)
-	if not _active or not isParticipant(player) or _deadPlayers[player] == true then
+	if
+		not _active
+		or not isParticipant(player)
+		or _deadPlayers[player] == true
+		or ReviveService.IsDowned(player)
+	then
 		return
 	end
-	_deadPlayers[player] = true
-	player:SetAttribute("ArchiveDead", true)
-	player:SetAttribute("IsCrouching", false)
+
 	exitLocker(player, true, nil)
+	player:SetAttribute("IsCrouching", false)
 	RagdollService.Unragdoll(player)
+	ReviveService.DownPlayer(player)
 
-	local combatEvt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
-	if combatEvt ~= nil then
-		combatEvt:FireClient(player, {
-			Kind = "RagdollEnd",
-			TargetUserId = player.UserId,
-		})
-	end
-
-	local char = player.Character
-	if char ~= nil then
-		local root = char:FindFirstChild("HumanoidRootPart")
-		local hum = char:FindFirstChildOfClass("Humanoid")
-		if hum ~= nil then
-			hum.PlatformStand = false
-			hum.WalkSpeed = 0
-			hum.JumpPower = 0
-		end
-		if root ~= nil and root:IsA("BasePart") then
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-			char:PivotTo(CFrame.new(21, 9.5, -34))
-			root.Anchored = true
-		end
-	end
-
-	local alive = getAliveParticipants()
-	local hasBot = _allyBotModel ~= nil and _allyBotModel.Parent ~= nil
-	if #alive == 0 and not hasBot then
-		broadcastState({
-			Notice = string.format(
-				"%s погиб! Команда потеряна в Архиве.",
-				player.DisplayName
-			),
-		})
-		RoundLifecycle.Delay(1.1, function()
-			if _active then
-				finishRound(false, "Все игроки погибли в Архиве!")
-			end
-		end)
-	elseif #alive == 0 and hasBot then
-		broadcastState({
-			Notice = string.format(
-				"%s погиб! Наблюдение за ботом-напарником (тест 12с).",
-				player.DisplayName
-			),
-		})
-		RoundLifecycle.Delay(12.0, function()
-			if _active then
-				finishRound(
-					false,
-					"Тест наблюдения завершён — возврат команды в хаб"
-				)
-			end
-		end)
-	else
-		broadcastState({
-			Notice = string.format(
-				"%s погиб в Архиве! Ожидание команды (режим наблюдателя).",
-				player.DisplayName
-			),
-		})
-	end
+	broadcastState({
+		Notice = string.format(
+			"%s схвачен Архивариусом! Поднимите его, но осторожно — это шумит.",
+			player.DisplayName
+		),
+	})
 end
 
 local function spawnClueFolderProp(
@@ -579,7 +578,11 @@ local function handleClientAction(player: Player, payload: unknown)
 
 	-- Ввод 4-значного кода на телепорте к 4-й миниигре (Радиовышка) в Крыле 3
 	if kind == "SubmitRadioCode" then
-		if not RoundLifecycle.CanStart() or ReviveService.IsDowned(player) then
+		if
+			not RoundLifecycle.CanStart()
+			or ReviveService.IsDowned(player)
+			or player:GetAttribute("IsSpectatorHost")
+		then
 			return
 		end
 		local inter = Workspace:FindFirstChild("Interactables")
@@ -618,7 +621,7 @@ local function handleClientAction(player: Player, payload: unknown)
 					Active = _active,
 					CloseKeypad = true,
 					Notice = string.format(
-						"%s ввёл код %s! Телепорт к Радиовышке (Этап 4) разблокирован!",
+						"%s ввёл код %s! Лифт в депо разблокирован!",
 						player.DisplayName,
 						expected
 					),
@@ -771,20 +774,6 @@ function ArchiveMinigameService.StartRound(
 		return false, "В ArchiveArena не хватает обязательных папок"
 	end
 
-	local playersList: { Player } = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if
-			p:GetAttribute("IsSpectatorHost") ~= true
-			and not ReviveService.IsDowned(p)
-			and p.Character ~= nil
-		then
-			table.insert(playersList, p)
-		end
-	end
-	if #playersList == 0 then
-		return false, "Нет активных игроков"
-	end
-
 	local waypoints: { BasePart } = {}
 	for _, c in ipairs(wpFolder:GetChildren()) do
 		if c:IsA("BasePart") then
@@ -812,9 +801,11 @@ function ArchiveMinigameService.StartRound(
 		return false, "В ArchiveArena меньше 4 точек шифров"
 	end
 
-	if not RoundLifecycle.TryBegin("Archive") then
-		return false, "Завершите текущую миниигру"
+	local playersList = ElevatorService.Descend("Archive", spawns, initiator)
+	if #playersList == 0 then
+		return false, "Спуск отменён"
 	end
+
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 	end
@@ -828,6 +819,8 @@ function ArchiveMinigameService.StartRound(
 	table.clear(_lockers)
 	table.clear(_playerLocker)
 	table.clear(_hideEnteredAt)
+	table.clear(_noiseTraps)
+	table.clear(_trapCooldownUntil)
 	_foundCount = 0
 
 	-- Генерируем 4-значный код для телепорта к 4-й игре (Радиовышка)
@@ -942,6 +935,15 @@ function ArchiveMinigameService.StartRound(
 		end
 	end
 	if exitAnchor ~= nil then
+		local promptHost: Instance = exitAnchor
+		if exitAnchor.Size.Y > 7 then
+			local att = Instance.new("Attachment")
+			att.Name = "ExitDoorPromptAttachment"
+			att.Position = Vector3.new(0, -(exitAnchor.Size.Y * 0.5) + 3.4, 0)
+			att.Parent = exitAnchor
+			_roundTrove:Add(att)
+			promptHost = att
+		end
 		local ePrompt = Instance.new("ProximityPrompt")
 		ePrompt.Name = "ArchiveExitDoorPrompt"
 		ePrompt.ActionText = "Выйти из Архива (0/4)"
@@ -950,7 +952,7 @@ function ArchiveMinigameService.StartRound(
 		ePrompt.MaxActivationDistance = 12
 		ePrompt.ClickablePrompt = true
 		ePrompt.RequiresLineOfSight = false
-		ePrompt.Parent = exitAnchor
+		ePrompt.Parent = promptHost
 		_roundTrove:Add(ePrompt)
 		_exitPrompt = ePrompt
 		refreshExitPromptText()
@@ -988,6 +990,81 @@ function ArchiveMinigameService.StartRound(
 				)
 			end
 		end)
+	end
+
+	-- Телефоны-приманки: громкий звонок уводит Архивариуса
+	local decoyFolder = arena:FindFirstChild("DecoyPhones")
+	if decoyFolder ~= nil then
+		for _, child in ipairs(decoyFolder:GetChildren()) do
+			if child:IsA("Model") or child:IsA("BasePart") then
+				local phonePart = findTrapPart(child)
+				if phonePart ~= nil then
+					local dPrompt = Instance.new("ProximityPrompt")
+					dPrompt.Name = "ArchiveDecoyPhonePrompt"
+					dPrompt.ActionText = "Позвонить (приманка)"
+					dPrompt.ObjectText = "Архивный телефон"
+					dPrompt.HoldDuration = 0.35
+					dPrompt.MaxActivationDistance = 9
+					dPrompt.RequiresLineOfSight = false
+					dPrompt.ClickablePrompt = true
+					dPrompt.Parent = phonePart
+					_roundTrove:Add(dPrompt)
+
+					local ringSound = Instance.new("Sound")
+					ringSound.Name = "DecoyRing"
+					ringSound.SoundId = "rbxassetid://94964245942654"
+					ringSound.Volume = 0.75
+					ringSound.PlaybackSpeed = 1.65
+					ringSound.RollOffMaxDistance = 120
+					ringSound.Parent = phonePart
+					_roundTrove:Add(ringSound)
+
+					local lastRingAt = -math.huge
+					_roundTrove:Connect(dPrompt.Triggered, function(player: Player)
+						if RoundClock.IsPaused() or not _active then
+							return
+						end
+						if
+							not isParticipant(player)
+							or _deadPlayers[player] == true
+							or ReviveService.IsDowned(player)
+						then
+							return
+						end
+						local now = RoundClock.Now()
+						if now - lastRingAt < 16 then
+							return
+						end
+						lastRingAt = now
+						ringSound:Play()
+						ArchiveMonsterService.ReportSound(phonePart.Position, 160, true)
+						broadcastState({
+							Notice = "Звонок телефона! Архивариус идёт на звук.",
+						})
+					end)
+				end
+			end
+		end
+	end
+
+	-- Шумовые ловушки на полу: стекло и бумаги
+	local trapsFolder = arena:FindFirstChild("NoiseTraps")
+	if trapsFolder ~= nil then
+		for _, child in ipairs(trapsFolder:GetChildren()) do
+			if child:IsA("Model") or child:IsA("BasePart") then
+				local trapPart = findTrapPart(child)
+				if trapPart ~= nil then
+					local kindAttr = trapPart:GetAttribute("Kind")
+					if kindAttr == nil then
+						kindAttr = child:GetAttribute("Kind")
+					end
+					table.insert(_noiseTraps, {
+						Part = trapPart,
+						Kind = if typeof(kindAttr) == "string" then kindAttr else "Papers",
+					})
+				end
+			end
+		end
 	end
 
 	-- Переносим игроков ко входу в Архив
@@ -1070,6 +1147,30 @@ function ArchiveMinigameService.StartRound(
 							else
 								standingWalkSec[player] = 0
 							end
+							if flatSpeed >= 4.5 and #_noiseTraps > 0 then
+								local lastTrapAt = _trapCooldownUntil[player] or 0
+								if now - lastTrapAt >= 2.8 then
+									local pos = root.Position
+									for _, trap in ipairs(_noiseTraps) do
+										local tp = trap.Part.Position
+										local sz = trap.Part.Size
+										if
+											math.abs(pos.X - tp.X) <= sz.X * 0.5 + 0.8
+											and math.abs(pos.Z - tp.Z) <= sz.Z * 0.5 + 0.8
+											and math.abs(pos.Y - tp.Y) <= 5
+										then
+											_trapCooldownUntil[player] = now
+											ArchiveMonsterService.ReportSound(pos, 95, true)
+											sendPlayerState(player, {
+												Notice = if trap.Kind == "Glass"
+													then "Хруст стекла под ногами! Присядь, чтобы не шуметь!"
+													else "Шорох бумаг! Присядь, чтобы не шуметь!",
+											})
+											break
+										end
+									end
+								end
+							end
 						else
 							standingWalkSec[player] = 0
 						end
@@ -1132,8 +1233,6 @@ function ArchiveMinigameService.Start()
 		local prompt = startArchive:FindFirstChildOfClass("ProximityPrompt")
 		if prompt == nil then
 			local p = Instance.new("ProximityPrompt")
-			p.ActionText = "Войти в Архив (Акт 3)"
-			p.ObjectText = "Архив (Код Радиовышки)"
 			p.HoldDuration = 0
 			p.MaxActivationDistance = 10
 			p.ClickablePrompt = true
@@ -1141,6 +1240,10 @@ function ArchiveMinigameService.Start()
 			prompt = p
 		end
 		if prompt ~= nil then
+			prompt.ActionText = "Спуститься"
+			prompt.ObjectText = "03 · Архивный лифт"
+			prompt.RequiresLineOfSight = false
+			prompt.ClickablePrompt = true
 			_serviceTrove:Connect(prompt.Triggered, function(player: Player)
 				if RoundClock.IsPaused() then
 					return
@@ -1169,7 +1272,7 @@ function ArchiveMinigameService.Start()
 		if rPrompt == nil then
 			local p = Instance.new("ProximityPrompt")
 			p.ActionText = "Ввести код Радиовышки"
-			p.ObjectText = "Телепорт: Радиовышка (нужен код)"
+			p.ObjectText = "04 · Лифт в депо · Нужен код"
 			p.HoldDuration = 0
 			p.MaxActivationDistance = 10
 			p.ClickablePrompt = true
@@ -1177,6 +1280,10 @@ function ArchiveMinigameService.Start()
 			rPrompt = p
 		end
 		updateRadioTowerStartPrompt()
+		_serviceTrove:Connect(
+			Workspace:GetAttributeChangedSignal("RadioTowerUnlocked"),
+			updateRadioTowerStartPrompt
+		)
 		if rPrompt ~= nil then
 			_serviceTrove:Connect(rPrompt.Triggered, function(player: Player)
 				if RoundClock.IsPaused() then

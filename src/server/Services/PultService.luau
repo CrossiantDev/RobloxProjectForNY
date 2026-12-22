@@ -20,6 +20,7 @@ local ArchiveMinigameService = require(script.Parent.ArchiveMinigameService)
 local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
 local CabinMinigameService = require(script.Parent.CabinMinigameService)
 local EconomyService = require(script.Parent.EconomyService)
+local ElevatorService = require(script.Parent.ElevatorService)
 local GameStateService = require(script.Parent.GameStateService)
 local MonsterService = require(script.Parent.MonsterService)
 local NoiseService = require(script.Parent.NoiseService)
@@ -56,6 +57,9 @@ local _previousPhase: GameTypes.MatchPhase = "Lobby"
 local _garageWasOpen = false
 local _finaleStarted = false
 local _activeStage = 1
+local observerId: number? = nil
+local focus: BasePart? = nil
+local lastSwitch = 0
 
 local _lastDownedAt = 0
 local _lastAutoDirCheckAt = 0
@@ -67,6 +71,51 @@ local function isHost(player: Player): boolean
 		return true
 	end
 	return PultConfig.IsAdminPlayer(player)
+end
+
+-- Only the person running the shift can opt out of the crew. Studio grants
+-- everyone panel access, so IsPultAdmin alone cannot identify that person.
+local function followCrew(cycle: boolean)
+	local observer = observerId and Players:GetPlayerByUserId(observerId)
+	if not observer then
+		return
+	end
+	local stage = Workspace:GetAttribute("ActiveRound")
+	local options: { Player } = {}
+	if typeof(stage) == "string" then
+		for _, p in Players:GetPlayers() do
+			local riding = stage == "Elevator" and p:GetAttribute("InElevator") ~= nil
+			local working = stage == "Warehouse" and (p:GetAttribute("WarehouseRole") or "") ~= ""
+			if
+				p ~= observer and (riding or working or p:GetAttribute("In" .. stage .. "Minigame"))
+			then
+				table.insert(options, p)
+			end
+		end
+	end
+	table.sort(options, function(a, b)
+		return a.UserId < b.UserId
+	end)
+	local id = observer:GetAttribute("ObservingUserId")
+	local target = options[1]
+	for i, p in options do
+		if p.UserId == id then
+			target = if cycle then options[i % #options + 1] else p
+			break
+		end
+	end
+	local root = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+	if root ~= focus then
+		if focus then
+			observer:RemoveReplicationFocus(focus)
+			focus = nil
+		end
+		if root and root:IsA("BasePart") then
+			observer:AddReplicationFocus(root)
+			focus = root
+		end
+	end
+	observer:SetAttribute("ObservingUserId", if target then target.UserId else nil)
 end
 
 local function addLog(text: string)
@@ -363,6 +412,7 @@ local function startFinale(rehearsal: boolean)
 		_rehearsalUntil = 0
 	end
 	RoundLifecycle.Close()
+	ElevatorService.Abort()
 	for _, service in ipairs({
 		WarehouseMinigameService,
 		CabinMinigameService,
@@ -419,7 +469,7 @@ local function restartStage(host: Player, abort: () -> (), start: (Player) -> bo
 end
 
 local function handleStageAction(host: Player, actionId: string, args: { [string]: any })
-	if _finaleStarted or _rehearsalUntil > 0 then
+	if _finaleStarted or _rehearsalUntil > 0 or Workspace:GetAttribute("ElevatorDestination") then
 		return
 	end
 	local meta = PultConfig.GetActionMeta(actionId)
@@ -607,7 +657,13 @@ local function handleCommand(player: Player, payload: unknown)
 		return
 	end
 
-	if actionId == "SYS_ROLE" then
+	if actionId == "SYS_NEXT_CAMERA" then
+		if player.UserId == observerId and os.clock() - lastSwitch > 0.35 then
+			lastSwitch = os.clock()
+			followCrew(true)
+		end
+		return
+	elseif actionId == "SYS_ROLE" then
 		local uid = tonumber(args.UserId)
 		local target = if uid ~= nil then Players:GetPlayerByUserId(uid) else nil
 		if target == nil then
@@ -647,6 +703,16 @@ local function handleCommand(player: Player, payload: unknown)
 		if startStage == 5 then
 			startFinale(false)
 			return
+		end
+		if Workspace:GetAttribute("ShiftStarted") ~= true then
+			local spectate = if typeof(args.Observe) == "boolean"
+				then args.Observe
+				else #Players:GetPlayers() >= 4
+			if spectate then
+				observerId = player.UserId
+				player:SetAttribute("IsSpectatorHost", true)
+				assignRole(player, "Host")
+			end
 		end
 		autoAssignRoles()
 		Workspace:SetAttribute("ShiftStarted", true)
@@ -723,6 +789,9 @@ local function handleCommand(player: Player, payload: unknown)
 			addLog("Воскрешён: " .. getRoleDisplay(target))
 		end
 	elseif actionId == "G_TP_TO_HOST" then
+		if Workspace:GetAttribute("ElevatorDestination") then
+			return
+		end
 		local uid = tonumber(args.UserId)
 		local target = if uid ~= nil then Players:GetPlayerByUserId(uid) else nil
 		local hChar = player.Character
@@ -952,6 +1021,9 @@ function PultService.Start()
 		end)
 		if isHost(player) then
 			player:SetAttribute("IsPultAdmin", true)
+			if observerId == player.UserId then
+				player:SetAttribute("IsSpectatorHost", true)
+			end
 		end
 		local saved = _savedRoles[player.UserId]
 		if saved ~= nil then
@@ -968,6 +1040,9 @@ function PultService.Start()
 	end
 
 	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		if player.UserId == observerId then
+			focus = nil
+		end
 		if isHost(player) and RoundClock.IsPaused() then
 			setPaused(false)
 		end
@@ -990,6 +1065,7 @@ function PultService.Start()
 		while true do
 			task.wait(0.5)
 			tickFinale(os.time())
+			followCrew(false)
 			local now = os.clock()
 			if now - lastNerveDecay >= 60 then
 				lastNerveDecay = now

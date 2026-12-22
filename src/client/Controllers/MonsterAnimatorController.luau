@@ -44,11 +44,20 @@ local ACTION_FADE_OUT_SECONDS = 0.14
 local ANIM_FOLDERS = {
 	"MonsterAnimations",
 	"CabinMonsterAnimations",
+	"Linekeeper66Animations",
+	"Archivist66Animations",
 	"ArchiveMonsterAnimations",
 }
 
 local MIXAMO_FLIP_FOLDERS: { [string]: boolean } = {
 	MonsterAnimations = true,
+}
+
+-- Переносы костей Root/таза в Linekeeper66Animations и Archivist66Animations разделены
+-- на GetScale() модели под встроенный Animator; при прямой записи в Bone.Transform масштаб нужно вернуть.
+local SCALE_POSITION_FOLDERS: { [string]: boolean } = {
+	Linekeeper66Animations = true,
+	Archivist66Animations = true,
 }
 
 local ROOT_HIP_BONE = "mixamorig:Hips"
@@ -108,11 +117,19 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 	local flipRootHips = MIXAMO_FLIP_FOLDERS[folderName] == true
 	local map: { [string]: ParsedClip } = {}
 	local folder = ReplicatedStorage:FindFirstChild(folderName)
-	if folder ~= nil then
-		for _, child in ipairs(folder:GetChildren()) do
-			if child:IsA("KeyframeSequence") then
-				map[child.Name] = parseKeyframeSequence(child, flipRootHips)
-			end
+	if folder == nil then
+		return map
+	end
+	local expected = folder:GetAttribute("ExpectedInstances")
+	if folderName == "Linekeeper66Animations" and expected == nil then
+		return map
+	end
+	if typeof(expected) == "number" and #folder:GetDescendants() < expected then
+		return map
+	end
+	for _, child in ipairs(folder:GetChildren()) do
+		if child:IsA("KeyframeSequence") then
+			map[child.Name] = parseKeyframeSequence(child, flipRootHips)
 		end
 	end
 	_clipCache[folderName] = map
@@ -165,6 +182,10 @@ local function syncActionFromAttributes(entry: RigEntry)
 	entry.ActionSpeed = spd
 
 	if clipName == "" then
+		if entry.ActionClip == "CrawlWindow" then
+			entry.ActionWeight = 0
+			entry.ActionClip = ""
+		end
 		entry.ActionActive = false
 		return
 	end
@@ -348,8 +369,15 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 		end
 	end
 
+	if
+		entry.FolderName == "Linekeeper66Animations"
+		and Workspace:GetAttribute("Paused") == true
+	then
+		return
+	end
 	local clips = _clipCache[entry.FolderName]
 	if clips == nil then
+		ensureFolderLoaded(entry.FolderName)
 		return
 	end
 
@@ -373,6 +401,9 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 		if entry.ActionLoop then
 			entry.ActionTime = entry.ActionTime % actionClip.Length
 			entry.ActionWeight = math.min(1, entry.ActionWeight + dt / ACTION_FADE_IN_SECONDS)
+		elseif entry.ActionClip == "CrawlWindow" then
+			entry.ActionTime = math.min(entry.ActionTime, actionClip.Length)
+			entry.ActionWeight = 1
 		elseif entry.ActionTime >= actionClip.Length then
 			entry.ActionTime = actionClip.Length
 			entry.ActionActive = false
@@ -386,6 +417,7 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 
 	local blendPrev = prevClip ~= nil and entry.LocoBlend < 1
 	local actW = if actionClip ~= nil then entry.ActionWeight else 0
+	local posScale = if SCALE_POSITION_FOLDERS[entry.FolderName] then entry.Model:GetScale() else 1
 
 	for boneName, bone in pairs(entry.Bones) do
 		local baseCf = CFrame.identity
@@ -410,6 +442,10 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 				local actCf = sampleTrack(actTrack, entry.ActionTime)
 				baseCf = baseCf:Lerp(actCf, actW)
 			end
+		end
+
+		if posScale ~= 1 and baseCf.Position.Magnitude > 1e-5 then
+			baseCf = CFrame.new(baseCf.Position * posScale) * baseCf.Rotation
 		end
 
 		bone.Transform = baseCf

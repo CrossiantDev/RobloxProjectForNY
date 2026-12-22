@@ -41,6 +41,17 @@ function RoundLifecycle.TryBegin(stage: string): boolean
 	return true
 end
 
+-- Handoff in one step. Never advertise an idle lobby between the lift and
+-- the arena, even to attribute listeners such as the entrance prompts.
+function RoundLifecycle.Arrive(stage: string)
+	assert(owner == "Elevator" and not closed, "No lift in transit")
+	advance()
+	owner = stage
+	Workspace:SetAttribute("ElevatorMinigameActive", false)
+	Workspace:SetAttribute("ActiveRound", stage)
+	Workspace:SetAttribute(stage .. "MinigameActive", true)
+end
+
 function RoundLifecycle.Finish(stage: string)
 	if owner ~= stage then
 		return

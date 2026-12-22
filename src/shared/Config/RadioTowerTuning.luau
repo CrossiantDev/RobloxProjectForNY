@@ -4,6 +4,14 @@
 
 local Tuning = {}
 
+-- A lone operator has no second player to cover repairs or revive them.
+Tuning.Solo = {
+	HordeHitInterval = 3,
+	HordeDamageCap = 7,
+	HealthPerBeat = 2,
+	HealthPerTune = 10,
+}
+
 Tuning.Pump = {
 	BeatInterval = 0.8, -- сек (= 2 доли при 150 BPM)
 	PerfectWindow = 0.11, -- чуть дружелюбнее для сенсорного экрана

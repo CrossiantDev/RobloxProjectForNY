@@ -16,6 +16,30 @@ local names = require(storage.Shared.Network.RemoteNames)
 assert(names.WaitForRemotes(15))
 local minigame = assert(names.GetEvent(names.Events.MinigameAction))
 local snapshots = assert(names.GetEvent(names.Events.MinigameStateChanged))
+local drive = false
+local lastBeat = -1
+local beatClock: { [string]: any } = {}
+local radioAction = assert(names.GetEvent(names.Events.RadioTowerAction))
+local radioState = assert(names.GetEvent(names.Events.RadioTowerStateChanged))
+radioState.OnClientEvent:Connect(function(data)
+	if data.Ended then
+		drive = false
+		lastBeat = -1
+		beatClock = {}
+	elseif data.BeatOrigin then
+		beatClock = data
+	end
+end)
+RunService.Heartbeat:Connect(function()
+	if drive and beatClock.OnPump and not workspace:GetAttribute("Paused") then
+		local t = workspace:GetServerTimeNow() - beatClock.BeatOrigin
+		local i = math.floor(t / beatClock.BeatInterval)
+		if i > lastBeat and t - i * beatClock.BeatInterval < beatClock.GoodWindow then
+			lastBeat = i
+			radioAction:FireServer({ Action = "RadioTower_PumpBeat" })
+		end
+	end
+end)
 local current: { [string]: any } = {}
 local notices = {}
 snapshots.OnClientEvent:Connect(function(packet)
@@ -98,6 +122,78 @@ local function act(action: string, data: any): string
 	if action == "Leave" then
 		tests:LeaveTest()
 		return "leave"
+	elseif action == "Drive" then
+		drive = data == true
+		return "set"
+	elseif action == "Panel" then
+		assert(names.GetEvent(names.Events.PultCommand)):FireServer(data)
+		return "sent"
+	elseif action == "Entrance" then
+		local start = assert(names.GetFunction(names.Functions.RequestMinigameStart))
+		task.spawn(function()
+			start:InvokeServer(data)
+		end)
+		return "sent"
+	elseif action == "CabinView" then
+		local cam = workspace.CurrentCamera
+		local room = workspace:FindFirstChild("StationElevator_" .. data)
+		local modal = gui:FindFirstChild("ElevatorUI")
+		local prompts = game:GetService("ProximityPromptService")
+		if
+			room
+			and modal
+			and cam
+			and cam.CameraType == Enum.CameraType.Scriptable
+			and not prompts.Enabled
+		then
+			local count = 0
+			for _, p in game:GetService("Players"):GetPlayers() do
+				local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+				if
+					root
+					and root:IsA("BasePart")
+					and (root.Position - cam.CFrame.Position).Magnitude < 30
+				then
+					count += 1
+				end
+			end
+			return "riders " .. count
+		end
+		return if not room
+				and not modal
+				and prompts.Enabled
+				and cam
+				and cam.CameraType == Enum.CameraType.Custom
+			then "released"
+			else "incomplete"
+	elseif action == "Perspective" then
+		local head = player.Character and player.Character:FindFirstChild("Head")
+		local cam = workspace.CurrentCamera
+		if player.CameraMinZoomDistance >= 4 and player.CameraMaxZoomDistance >= 10 then
+			return "classic"
+		end
+		return if cam
+				and head
+				and head:IsA("BasePart")
+				and player.CameraMaxZoomDistance <= 0.5
+				and (cam.CFrame.Position - head.Position).Magnitude < 1.75
+			then "first"
+			else "transition"
+	elseif action == "ArenaGrade" then
+		local grade = game:GetService("Lighting"):FindFirstChild("StationArenaGrade")
+		if not grade or not grade:IsA("ColorCorrectionEffect") or not grade.Enabled then
+			return "missing"
+		end
+		return if grade.Saturation < -0.2
+			then "arena"
+			elseif math.abs(grade.Saturation) < 0.001 then "neutral"
+			else "transition"
+	elseif action == "Subject" then
+		local cam = workspace.CurrentCamera
+		local subject = cam and cam.CameraSubject
+		return if subject and subject.Parent then subject.Parent.Name else "none"
+	elseif action == "GiftView" then
+		return if (gui :: any).FinaleGiftUI.GiftModal.Visible then "open" else "closed"
 	elseif action == "Warehouse" then
 		minigame:FireServer(data)
 		task.wait(0.22)
@@ -132,13 +228,18 @@ local function act(action: string, data: any): string
 		local camera = workspace.CurrentCamera :: Camera
 		local old = camera.CameraType
 		camera.CameraType = Enum.CameraType.Scriptable
-		camera.CFrame = CFrame.lookAt(obj.Position + Vector3.new(2, 5, -9), obj.Position)
+		local function aim()
+			camera.CFrame = CFrame.lookAt(obj.Position + Vector3.new(2, 5, -9), obj.Position)
+		end
+		aim()
+		local tracking = RunService.RenderStepped:Connect(aim)
 		task.wait(0.3)
 		data:InputHoldBegin()
 		task.wait(data.HoldDuration + 0.2)
 		if data.Parent then
 			data:InputHoldEnd()
 		end
+		tracking:Disconnect()
 		camera.CameraType = old
 		return "held"
 	end

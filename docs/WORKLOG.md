@@ -1,0 +1,167 @@
+# Worklog
+
+## 21.12.2026, 00:49 (локальное время)
+
+- **Цель:** зафиксировать регистрацию субагентов `logger` и `reporter`, параметры оркестратора и обновление маршрутизации.
+- **Что изменено:**
+  - зарегистрирован субагент `logger` (DeepSeek V4.1 Flash default, append-only журнал, 8 шагов);
+  - зарегистрирован субагент `reporter` (GPT-6.3 Astra low, отчёт с картинками в `docs/reports`, 12 шагов);
+  - оркестратор закреплён на GPT-6.3 Astra default с лимитом 18 шагов и разрешениями на `logger`/`reporter`;
+  - ранее обновлена маршрутизация `GUI/UI-designer` и `3dModdeler/Animator` (без изменений в этом шаге).
+- **Изменённые файлы:** `docs/WORKLOG.md` (создан, запись добавлена).
+- **Проверки:** агенты видны через `GET /api/agent` — PASS (по данным оркестратора; локально не перепроверялось).
+- **Артефакты:** нет.
+- **Следующий шаг:** при необходимости вызвать `reporter` для подробного отчёта.
+
+## 21.12.2026, 17:14 (локальное время)
+
+- **Цель:** журнал этапа 1 по слушателю (Listener); этап в работе и **не принят**.
+- **Что изменено:**
+  - `src/client/Util/ListenerMotion.luau`, `src/client/Util/Listener.luau`, `src/client/Util/ListenerGrab.luau` — неотслеживаемые, все пять движений;
+  - `src/client/Controllers/CombatFeedbackController.luau` — пауза, отмена камеры, скорость;
+  - `src/server/Services/MonsterService.luau` — пауза, отмена камеры, скорость.
+- **Проверки:** StyLua — PASS; Selene — PASS; Rojo build — PASS; `git diff --check` — PASS; Studio — BLOCKED (все 5 движений старые, Rojo не запущен); Play/визуал — NOT RUN.
+- **Ревью (P2, открыто):** респавн после ragdoll; устаревшая скорость; стык таза Patrol/Investigate.
+- **Артефакты/отчёты:** `docs/reports/2026-12-21-listener-stage1.md`.
+- **Следующий шаг:** закрыть P2, синхронизация и ListenerQA; этапы 2/3 не начинать.
+
+## 21.12.2026, 17:41 (локальное время)
+
+- **Цель:** журнал второго прохода по слушателю (задача 1 **не принята**): перепостановка погони, `Finisher`, «УВОЛЕН» при impact бегуна (`DownPlayer`) без голоса, численно меньше рывков.
+- **Что изменено:**
+  - `src/client/Util/ListenerMotion.luau`, `src/client/Util/ListenerGrab.luau`, `src/client/Util/ListenerBlackout.luau` (отсутствует в Studio) — файлы второго прохода;
+  - `src/client/Util/Listener.luau`;
+  - `src/client/Controllers/CombatFeedbackController.luau`;
+  - `src/server/Services/MonsterService.luau`.
+- **Проверки:** StyLua — PASS; Selene — PASS; Rojo build — PASS; `git diff --check` — PASS.
+- **Studio/визуал:** Studio — BLOCKED/FAIL (5 устаревших файлов, `ListenerBlackout` отсутствует, Play не запускался); визуал — NOT RUN. Локальный Rojo запущен, требуется Connect.
+- **Ревью (P2, открыто):** стык таза; гонка роли; коррекция скорости/прыжка; очистка обычной камеры.
+- **Артефакты/отчёты:** `docs/reports/2026-12-21-listener-chase.md`.
+- **Следующий шаг:** синхронизация и адресная проверка после закрытия P2; этапы 2/3 не начаты.
+
+## 21.12.2026, 18:22 (локальное время)
+
+- **Цель:** журнал этапа 2 (Warehouse): реализован в коде, **не принят**.
+- **Что изменено:**
+  - `src/client/Controllers/HudController.luau`, `src/client/Controllers/WarehouseMinigameController.luau`;
+  - `src/client/Util/WarehouseBriefing.luau`, `src/client/Util/WarehouseMonitors.luau`, `src/client/Util/WarehouseOffice.luau`, `src/client/Util/WarehouseOfficeSet.luau`, `src/client/Util/WarehouseOfficeBreach.luau`;
+  - `src/server/Services/WarehouseMinigameService.luau`, `src/server/Services/MonsterService.luau`, `src/server/Services/ReviveService.luau`;
+  - `src/server/Util/WarehouseLives.luau`.
+- **Реализовано:** брифинг 3 карточки по 9 с (суммарно); HP и батарея; кабинеты по 3 монитора (схема вместо live CCTV); роли/жизни/патруль/вторжение 6 с; без обморожения.
+- **Проверки:** финальные Selene `src/` — PASS (0 ошибок, 0 предупреждений); StyLua `--check` — PASS; Rojo build — PASS; `git diff --check` — PASS; визуал — BLOCKED (старый Play `WarehouseAudit_1`).
+- **Ревью (риски, открыто):** ложный Lethal; ветка breach; разные часы карточек; вспышка HUD.
+- **Артефакты/отчёты:** `reports/2026-12-21-warehouse-stage2.md`.
+- **Следующий шаг:** исправления и синхронизация перед адресной проверкой; этап 3 не начинать.
+
+## 21.12.2026 19:15 — Склад: код на каждый зажим, задержанная карта, живой CCTV
+- **Статус:** правки внесены в рабочую копию, НЕ закоммичены; Play/визуал NOT RUN. Локальный Rojo остановлен пользователем.
+- **Сделано:** сервер требует головоломку/код 10 с перед каждым зажимом (соло — авто); Диспетчер видит монстра live на карте, Координатор — снимок 6 с давности; у Диспетчера монитор №3 открывает живой CCTV: реальная Workspace.CurrentCamera на SecurityCam_1..6, панорама ±26°, переключение К1–К6, Q/Esc/Backspace выход, оверлей-корпус, авто-открытие по серверному prompt, SelectCamera 0 при закрытии/Destroy.
+- **Файлы:** src/server/Services/WarehouseMinigameService.luau; src/client/Util/WarehouseCctv.luau, WarehouseCctvUI.luau, WarehouseOffice.luau, WarehouseMonitors.luau; src/client/Controllers/WarehouseMinigameController.luau.
+- **Проверки:** stylua --check, selene (0/0/0), rojo build в TEMP, git diff --check — PASS.
+- **Открытые P2:** CctvUI не сбрасывает pending при повторном открытии (до 2 с старая камера); смена роли с открытым lockpick-оверлеем может вернуть TouchControlsEnabled=true поверх Office/CCTV; MonsterService Lethal=true игнорирует результат ReportLethal.
+- **Дальше:** исправить P2, перезапустить Rojo/Studio и проверить в Play: камеры/панорама/переключение/выход, код перед каждым зажимом, карта 6 с, соло/кооп, смена роли, мобилки, возврат камеры/HUD.
+- **Handoff:** docs/reports/2026-12-21-warehouse-handoff.md. Бэкапы: %TEMP%\opencode (warehouse-stage3-backup, warehouse-cctv-backup, WarehouseMinigameService.luau.reviewfix-20261221-190926.bak, warehouse-stage2-backup).
+
+## 2026-12-21 19:33 — Склад: закрыты 3 открытых P2
+- **Цель:** закрыть 3 открытых P2 из `docs/reports/2026-12-21-warehouse-handoff.md`.
+- **Изменено:** `WarehouseCctvUI.luau` (`resetPending` при закрытии/повторном открытии); `WarehouseMinigameController.luau` + `InputController.luau` (`SyncModal` до `Office.Start`, guard в `BindModal` для `TouchControlsEnabled`); `MonsterService.luau` (`lethalImpact` из `WarehouseLives.ReportLethal`).
+- **Проверки:** `stylua --check`, `selene src/` (0 ошибок/предупреждений), `rojo sourcemap`, `git diff --check` — PASS.
+- **Studio Playtest (после синхронизации Rojo, 127.0.0.1:34872):** соло-старт; Диспетчер (`MonsterDelaySeconds=0`, `TouchControlsEnabled=false`); CCTV Cam 1 (`fov=78`, быстрый reopen `active=2`); Координатор (`MonsterDelaySeconds=6`); возврат в Бегуна (`TouchControlsEnabled=true`, `Custom`); 0 ошибок игры в консоли.
+- **Визуальная находка (скриншоты, VGA):** свёрнутые кнопки ПНС (`ПНС` + `!!`) в левом верхнем углу перекрывают левую часть плашки HP/батареи Склада у ведущего.
+- **Следующий шаг:** поправить позицию плашки HP/батареи (или ПНС), закоммитить чистое дерево на `codex/station66-playtest`, провести 3–4p прогон.
+
+## 2026-12-21 — Склад: живой вид камер в мониторе №3
+- **Цель:** переделать 3-й монитор Диспетчера («КАМЕРЫ») без вылета камеры на `SecurityCam_N` и полноэкранного `WarehouseCctvUI`.
+- **Изменено:** `src/client/Util/WarehouseCameraFeed.luau` (живой вид камер 1..6 в `ViewportFrame`, бюджет ≤140 статичных партов + 6 прокси-силуэтов актёров 10 Гц, очистка через `Trove`); `WarehouseMonitors.luau` (тап/клик по экрану +1, крупные стрелки `◀`/`▶`, клавиши `Left`/`Right` в кабинете Диспетчера; убраны кнопки К1–К6 и текст «кто на камере»); исправлена утечка дублирования `WarehouseMonitor1/2/3` (`_monitorsBuilding` + `SelectCamera 1` после записи `_monitors`, `M3Count = 1`).
+- **Проверки:** `stylua --check`, `selene src/` (0 ошибок/предупреждений), `rojo sourcemap` — PASS; Studio Playtest: Камера 1 и 2 (`146` партов в VPF, `КАМ 1/6 · LIVE` → `КАМ 2/6 · LIVE`), 0 ошибок игры, подтверждено скриншотами.
+- **Следующий шаг:** не задан.
+
+## 2026-12-21, Часть 1 — Камеры склада: `SecurityCam_4` и текстуры монитора №3
+- **Studio:** проверены все 6 камер `SecurityCam_1..6` — `SecurityCam_4` пересекалась с `Hull`, выдвинута в `(-180, 22.7, -1033.5)`, теперь все 6 камер `ov=0` — PASS.
+- **Изменено:** `src/client/Util/WarehouseCameraFeed.luau` — обновлён `FALLBACK[4]`; в `cloneLightPart` сохранены `SurfaceAppearance`, `Texture`, `Decal`, `SpecialMesh`, `BlockMesh`, `CylinderMesh`, восстановлены текстуры в `ViewportFrame` монитора №3.
+- **Проверки:** Studio — PASS; линтеры/тесты — NOT RUN. **Следующий шаг:** не задан.
+
+## 2026-12-21 — Итог спринта Склада
+- **Камеры и текстуры:** `SecurityCam_4` выведена из `Hull` в `(-180, 22.7, -1033.5)` (все 6 камер `ov=0`); в `WarehouseCameraFeed.luau` сохранены `SurfaceAppearance`/`Texture`/`Decal`/`SpecialMesh` — в Playtest подтверждены 78 реальных текстур на мониторе №3.
+- **Жизни и роли:** в `WarehouseMinigameService.luau` (`handleRunnerLethal`) при смерти Бегуна с оставшимися жизнями в коопе (`>=2` игроков) — та же ротация ролей, что при доставке ящика (`_roleCycle += 1`, `FadeIn` → смена ролей → `ShowText` → `FadeOut`); при 0 жизнях — 6-сек сцена прорыва `WarehouseOfficeBreach`.
+- **Брифинг и арт:** перенесён в `StartRound` строго ПОСЛЕ `ElevatorService.Descend` и спавна (Playtest: во время лифта `brief=false`, после высадки появился на 8.6 с); через `image-generator` созданы и загружены 3 ретро-плаката (`78251200451874`, `115485269016328`, `117458376015669`), подключены в `WarehouseBriefing.luau`.
+- **Миниигры Координатора (код на 10 с):** в `WarehouseMinigameService.luau` и `WarehouseMonitors.luau` — 3 чередующихся режима: `Signal` (импульсы `+`/`×`), `Sequence` (`1→2→3→4`), `Relays` (4 тумблера 0/1 по цели).
+- **3D-тактическая миникарта:** в `WarehouseMonitors.luau` — интерактивный `HoloMap3D` (`ViewportFrame`, 16 примитивов, плавное орбитальное покачивание, кнопка `3D ●` / `2D`) для Диспетчера и Координатора, подтверждён скриншотом.
+- **Ребаланс Склада:** `GameConfig` (`PATROL 15.2`, `INVESTIGATE 17.8`, `CHASE 19.6`, `VISION 88`, `MEMORY 9.5`), `MonsterService` (`HEARING_RANGE 48`, `HEARING_MIN_SPEED 9.2`, `huntBias 0.78`), `MinigameConfig` (`CarryWalkSpeed 13.8`, `ClampSpeed 0.98`, `ClampZoneWidth 0.21`, `ClampHitNoise 24`, `DecoyCooldownSeconds 18`).
+- **Проверки:** `stylua --check`, `selene src/` (0 ошибок/предупреждений), `rojo sourcemap`, `git diff --check` — PASS; Studio Playtest — 0 ошибок игры.
+
+## 2026-12-21 — Склад: шкафы, расстановка и 2D-радар
+- **Цель:** переставить и сбалансировать шкафы, снять конфликты камер и заменить 3D-голограмму на чёткую тактическую 2D-карту.
+- **Изменено:** через `3dModdeler/Animator` (GPT-6.3 Astra) перестроены 12 3D-шкафов `HideLocker_1..12` (по 3 на сектор А/Б/В/Г, clearance 15–109 studs, `ov=0`, 288 треуг./шкаф, `DoorModel` с петлёй 82° и 5 сквозными жалюзи), поправлены `SecurityCam_4` (`-180,22,-785`) и `SecurityCam_6` (`48,22,-750`), обновлён `FALLBACK` в `WarehouseCameraFeed.luau`; в `WarehouseMinigameService.luau` подключены 12/12 `HideLocker_*`, добавлены `pulseLockerDoor`, шкала O₂ (6.8/с, при 30% подсказка Дежурного, при 0% выброс с шумом 90) и обработка `ExitLocker`/`LockerBreathResult`; создан `src/client/Util/WarehouseLockerView.luau` и подключён в `WarehouseMinigameController.luau` (вид через жалюзи с покачиванием дыхания, шкала `ВОЗДУХ В ШКАФУ`, ритм-миниигра «ЗАДЕРЖИ ДЫХАНИЕ» (`ТИХО`) при монстре <=44 studs, кнопка `ВЫЙТИ ИЗ ШКАФА`); в `WarehouseMonitors.luau` 3D-голограмма заменена на 2D-карту (сетка 4×5, `RadarSweep`, пульсирующая заливка сектора угрозы, маркер активной камеры `К1..К6`, ворота, ящик, бегун).
+- **Проверки:** `stylua`, `selene` (0 errors/warnings), `rojo sourcemap` — PASS; Studio Playtest: шкаф `HideLocker_9` (жалюзи, воздух 100→89→6%, подсказка, выход), Диспетчер (2D-радар `К4`, текстурированная `Cam_4` без стен), 0 ошибок игры, плейс сохранён (v289).
+- **Правка асимметрии камер и радаров (22:07):** у Диспетчера на камерах (`WarehouseCameraFeed.luau`) и на 2D-карте (`WarehouseMinigameService.luau`, `WarehouseMonitors.luau`) виден только Бегун (`MonsterSector = nil`, `enemyProxy` удалён); у Координатора на 2D-карте виден только Дежурный с задержкой `6 с`, а Бегун скрыт (`RunnerSector/RunnerNorm = nil`). `stylua` + `selene` — 0 ошибок/предупреждений.
+
+## 2026-12-21 — Камеры Склада: 8 точек, сканирование и ручное PTZ с помехами
+- **Расстановка (`Workspace.Map.Warehouse.SecurityCameras`):** починены и расширены камеры до **8 (`SecurityCam_1..8`)**, все `ov=0`, свободный конус `15.1–35.1` studs (покрыты грузовой лифт, все 4 шлюза В1..В4 и главные проходы секторов А/Б/В/Г; `Cam_5` выведена из стены/ящика). Обновлены `FALLBACK` в `WarehouseCameraFeed.luau` и `CAM_MAP_POINTS` в `WarehouseMonitors.luau`.
+- **Сканирование (`ScanCamera`):** в `WarehouseMinigameService.luau` добавлен серверный скан (радиус 88 studs, КД 1.5 с, TTL 5.5 с) — в `WarehouseMonitors.luau` добавлена кнопка `СКАН` (`Space`/`E`), звуковой сигнал и верхний индикатор на нужной камере (`● БЕГУН В ЗОНЕ` / `⚠ ДЕЖУРНЫЙ В ЗОНЕ!` / `○ ЧИСТО`).
+- **Ручное PTZ и деградация сигнала:** в `WarehouseCameraFeed.luau` и `WarehouseMonitors.luau` добавлена кнопка `РУЧН: ВКЛ/ВЫКЛ` + крест `◀/▲/▼/▶` (`W/A/S/D` или стрелки) с поворотом ±78° по горизонтали и -42°..+24° по вертикали; в ручном режиме качество сигнала падает (`-8.5%/с`) с нарастающими помехами `GlitchOverlay`, и восстанавливается (`+16%/с`), когда уходишь на другую камеру.
+- **Проверки:** `stylua --check`, `selene src/` (0 errors/warnings), `rojo sourcemap` — PASS; Studio Playtest: `Cam 5` (`КАМ 5 / 8 · LIVE`, `143` детали, `СИГНАЛ 100%`, `○ ЧИСТО`), 0 ошибок игры, плейс сохранён.
+
+## 2026-12-21 — Камеры Склада: фикс высоты/стриминга всех 8 камер и глобальный скан
+- **Причины пустых камер найдены и устранены:** (1) старые камеры на `Y=21..22` смотрели выше проёмов ворот (`Y=20`), в бетонные перемычки `NS_G1Top`/`NS_G4Top`; (2) при переключении на дальние камеры `WarehouseCameraFeed` останавливал ребилд кэша до того, как `StreamingEnabled` успевал подгрузить стеллажи `V_Archive`/`G_Dispatch`.
+- **Новые позиции всех 8 камер (`Y=17.2`, проверены глазами через `screen_capture` в Edit):** К1 `(-168,17.2,-375)` на лифт `CargoDropoff`; К2 `(-118,17.2,-476)` в проём В1; К3 `(48,17.2,-345)` аллея Б; К4 `(-180,17.2,-745)` в проём В2; К5 `(-180,17.2,-920)` аллея В; К6 `(48,17.2,-745)` в проём В3; К7 `(-118,17.2,-855)` в проём В4; К8 `(48,17.2,-900)` аллея Г. В `WarehouseMinigameService` добавлен `RequestStreamAroundAsync`, в `WarehouseCameraFeed` — прогрессивный ребилд кэша на 3.2 с + подписка на `DescendantAdded` (`MAX_PARTS=175`, `MAX_DISTANCE=115`).
+- **Скан по всем 8 камерам сразу:** `ScanCamera` проверяет сразу `SecurityCam_1..8` и возвращает `RunnerCams` и `MonsterCams`; на 3-м мониторе (`WarehouseMonitors.luau`) добавлена верхняя полоса `К1..К8` со значками `⚠` (Дежурный) и `●` (Бегун) на каждой найденной камере + быстрый переход по клику.
+- **Проверки:** `stylua`, `selene` (0 errors/warnings), `rojo sourcemap` — PASS; Studio Playtest: все 8 камер (`K1..K8`) живые и текстурированные (`178` партов и `96–147` текстур на каждой камере), глобальный скан подсветил `К2 ⚠` со звуком, 0 ошибок игры, плейс сохранён.
+
+## 2026-12-21 — Два сквозных плейтест-прогона миниигры «Склад»
+- **Прогон 1 (полный цикл ролей и доставки):**
+  - Лифт и инструктаж: `seenElevator=true`, `briefDuringElevator=false` — постер инструктажа открылся строго после спуска лифта и закрылся по `BriefingReady`.
+  - Инвентаризация сцены: 8 камер (`SecurityCam_1..8`), 12 шкафов (`HideLocker_1..12`), 4 шлюза (`WarehouseGate_1..4`), монстр `StationWatcher` активно патрулирует (35.5 studs за 2.5 с).
+  - Шкаф `HideLocker_1`: вход, вид изнутри, расход O₂ (`96% -> 80%`), реплика Дежурного про 14 с, чистый выход через `ExitLocker`.
+  - Диспетчер: мониторы `(1,1,1)` без дублей; все 8 камер живые и текстурированные (`K1=178p/96t` .. `K8=178p/118t`); глобальный скан с `К1` засёк монстра на `К2` (`⚠ ДЕЖУРНЫЙ: К2`); шлюз `В1` переключился (`ЗАКРЫТЫ`); на 2D-радаре виден только Бегун (`ДЕЖУРНЫЙ нет сигнала`); PTZ-панель и `СИГНАЛ 100%` на месте.
+  - Координатор: на 2D-радаре скрыт Бегун (`БЕГУН нет сигнала`) и показан `ДЕЖУРНЫЙ СЛЕД · 6 с` с красной заливкой сектора; сирена `СИРЕНА Б` сработала с КД `18 с`. Замечание соло-теста: при старте в одиночку ящик спавнится с `CodeSolved=true` (защита от софтлока), поэтому переключение через `DebugSwitchRole` на Координатора показывает `ЗАЖИМ ВЗВЕДЁН`; в коопе (2+ игрока) Координатор есть со старта и `CodeSolved=false`.
+  - Бегун: открыта пломба на `CrateBody`, сняты 3 зажима (`Hits=3`, `Carrying=true`, `WalkSpeed=13.8`), посылка сдана в `CargoDropoff` (`Delivered=1/3`, спавн новой посылки №1 в секторе А, `WalkSpeed=16.0`).
+- **Прогон 2 (рестарт, задержка дыхания, потери жизней и Breach):**
+  - Рестарт через `PultCommand` `S1_C2`: лифт, инструктаж после лифта, чистый сброс (`Delivered=0`, `Lives=3/3`, `Dups=[]`, без гонок таймеров).
+  - Шкаф `HideLocker_9` + `StationWatcher` на 18 studs: вид через жалюзи, сработала панель `ДЕЖУРНЫЙ РЯДОМ · ЗАДЕРЖИ ДЫХАНИЕ!` (`ТИХО`), расход O₂ до 0%.
+  - Атаки монстра и Breach: `Lives 3 -> 2 -> 1 -> 0`, на 0 жизнях запустился `WarehouseBreachAt`, через 6 с раунд завершился (`Active=false`, `BreachAt=nil`) и вернул игрока в хаб `(-70, 14, 6)`.
+- **Консоль:** 0 игровых ошибок Luau за оба прогона (Studio возвращена в `Edit`).
+- **3-игроковый кооп-прогон (`StudioTestService:ExecuteMultiplayerTestAsync(3)`, `Player1`/`Player2`/`Player3`, без 4-го игрока / наблюдателя):**
+  - Лифт и инструктаж: `PASS` на всех 3 клиентах (`seen=true`, `duringElev=false`).
+  - Роли: `PASS` — 3 уникальные роли (`Runner=Player1`, `Dispatcher=Player2`, `Coordinator=Player3`).
+  - Диспетчер: `M=(1,1,1)`, живая текстурированная `K1=178p/96t`, `Scan=true`, `RunnerSec=А`, `MonSec=nil` (Дежурный скрыт).
+  - Координатор: `M=(1,1,1)`, `RunnerSec=nil` (Бегун скрыт), `MonDel=true` (задержка 6 с), сирена `Decoy1` сработала.
+  - Кооп-связка Координатор → Бегун: `CodeSolved=false` со старта; Координатор прошёл дешифровку №1 (`OK:Signal:515`), приватность кода подтверждена (`Code=???` у Бегуна и Диспетчера), Бегун ввёл `515` и снял 1-й зажим (`done=1`, после чего сервер штатно запросил новый код для следующего зажима), следующая дешифровка переключилась на 2-й режим (`Sequence`).
+  - Шкаф `HideLocker_9`: расход O₂ `97% -> 83%` и выход через `ExitLocker`.
+  - Смерть Бегуна и Breach: при `Lives 3 -> 2` сработала ротация ролей (`Player1 -> Player2`); при `0` жизнях запустился Breach и все 3 игрока чисто вернулись в хаб (`Active=false`). Временные QA-драйверы удалены из `src/`.
+- **Итог дня (21 дек, 23:26):** метод автоматических мультиплеерных прогонов `StudioTestService:ExecuteMultiplayerTestAsync` и работа с `tools/playtest/` сохранены в `.agents/skills/roblox-mcp-workflow/SKILL.md`. Плейс сохранён на v295 (Edit), локальные изменения на ветке `codex/station66-playtest` оставлены до следующего сеанса (нужен финальный аудит/коммит).
+
+## 2026-12-22 — Редизайн 2-й миниигры «Дом» (Пост 66): референсы, 3D-карта v306, мрачный свет и UI
+- **Референсы и 3D-карта (GPT-6.3 Astra в Codex):** созданы 3 стиль-референса в `docs/references/cabin/` (`01_cabin_exterior.jpg`, `02_cabin_interior_furnace.jpg`, `03_cabin_attic_radio.jpg`). Астра полностью пересобрала `Workspace.Map.CabinArena` (версия плейса 306, отчёт `docs/reports/cabin-v306/README.md`, бэкап в `ServerStorage.BeforeCabinRedesign`): `568` PBR `MeshPart` (`18` уникальных мешей, атлас 1024×1024, `1` тень в печи, `0` незакреплённых деталей), все 6 окон, печь, 4 уличных дровника, чердак с радиорубкой «Р-66 / 4.82 МГц» и все вейпоинты сохранены.
+- **Защита арта и мрачный свет:** в `src/client/Util/ArenaArt.luau` отключён `OutpostArt` для `CabinArena` (чтобы не перекрашивал PBR-карту v306); в `src/client/Controllers/LightingController.luau` профиль `Cabin` переведён на зимнюю хоррор-ночь (`Brightness = 0.28`, `ExposureCompensation = -0.24`, холодный `Atmosphere` с `Haze = 1.65` против тёплой печи и абажуров).
+- **Реворк `CabinDefenseUI` (`src/client/Controllers/CabinMinigameController.luau`):** единая тёмная палитра `DangerHud`, `UIListLayout` + `AutomaticSize = Y` без ручных Y-сдвигов, подключён живой индикатор `ColdBanner` (`CabinColdActive` / `CabinColdRateMultiplier`).
+- **Проверки:** `stylua --check`, `selene src/` — 0 ошибок/предупреждений; Studio Playtest на v306: `0` ошибок Luau в консоли, `CabinMonster` (Вендиго, 22 кости, 5 анимаций) свободно патрулирует/преследует (`13.1` studs за `2` с) и проламывает окна (`О4:0`).
+- **Кот Поста №66 и `IMAGE_FRIEND`:** добавлены [CabinCatHazard.luau](src/server/Util/CabinCatHazard.luau) и [ImageFriendArt.luau](src/shared/Util/ImageFriendArt.luau) (нативный пиксель-арт 16×16 без зависимости от CDN); загружены 4 звука из DELTARUNE (`snd_meow`, `snd_meow_quick`, `snd_meow_angry`, `snd_crowd_laugh`); корм под постером `buy food / feed ur cat` `(64.7, 26.8, 940.5)`, кот на 1-м этаже `(27, 7, 895)`; исправлены невидимость `IMAGE_FRIEND`, полноэкранный скример (`CabinFriendScareUI`, `IgnoreGuiInset = true`, `DisplayOrder = 80`) и баг с зависшим UI в лобби (перевод на `ReviveService.DownPlayer`).
+- **Интеграция Обходчика (`Linekeeper66`, 6 кастомных анимаций от GPT-6.3 Astra, v317):**
+  - В [MonsterAnimatorController.luau](src/client/Controllers/MonsterAnimatorController.luau) добавлена папка `Linekeeper66Animations` и масштабирование переносов костей `Root`/таза на `model:GetScale()` (`~3.57`) при прямой записи в `Bone.Transform`.
+  - В [CabinMonsterService.luau](src/server/Services/CabinMonsterService.luau) `Linekeeper66` поставлен первым в `RIG_CANDIDATES`, добавлена репликация `Linekeeper66Animations` из `ServerStorage.Assets` в `ReplicatedStorage`, подключены все 6 клипов (`Walk`, `Run`, `Stunned`, `BreakWindow`, `CrawlWindow` с удержанием `HRP` снаружи и синхронным переносом внутрь без двойного смещения, `Kill` — инстакилл с переводом жертвы в обморожение через `ReviveService.DownPlayer` на маркере `0.333` с).
+  - В [CabinMinigameService.luau](src/server/Services/CabinMinigameService.luau) прорыв окна переключён с телепорта на `CabinMonsterService.PlayWindowCrawl`.
+  - **Проверки:** `stylua --check`, `selene src/` — 0 ошибок/предупреждений; Studio Playtest: `Linekeeper66` (`31` кость, `6` клипов в `ReplicatedStorage`, `Scale = 3.57`), `0` ошибок Luau, плейс сохранён.
+
+### Дом · Обходчик в игре · Studio v320
+
+- Исправлено положение копыт относительно HumanoidRootPart. Опорная точка импортированной модели читается до смены PrimaryPart. На снегу центр HRP имеет Y 10,9, на полу Y 11,9.
+- Клиент ждёт полный комплект поз. Завершённые одноразовые действия очищаются. При входе через окно Root сбрасывается после двух секунд, навигация возобновляется внутри. Разрушение доски привязано к 10/30 с.
+- Один захват переводит игрока в IsDowned с RevivePrompt без импульса прежнего удара.
+- Studio Play, один игрок. Лифт → подход → шесть BreakWindow → CrawlWindow → Run → Kill. Отдельно проверены Stunned, завершение действий и падение у места захвата. [Окно](../assets/linekeeper/motion/Crawl66.jpg) и [пол](../assets/linekeeper/motion/Grounded66.jpg). StyLua и Selene прошли. Не проверены совместное спасение и мобильное устройство. Консоль сообщала о несоответствии типа ассета 203785492 и недоступности DataStore в Studio. Плейс сохранён без публикации.
+- **3-игроковый кооп-фулл-тест Дома (`StudioTestService:ExecuteMultiplayerTestAsync(3)`, `Player1`/`Player2`/`Player3`, v320, 1 мин 11 с):**
+  - Старт на всех 3 клиентах: `PASS` (`Panel=true`, `ПОСТ 66`, `Bright=0.28`, `Exp=-0.24`, `Bones=31`, `Clips=6`).
+  - `Linekeeper66`: `PASS` — стоит на снегу (`Y=10.9`), `Stunned` (state + клип), `Kill -> IsDowned` на `Player3`, и **совместное спасение**: `Player1` успешно поднял обмороженного `Player3` через `RevivePrompt`!
+  - Мороз во дворе: `PASS` — у `Player3` снаружи сработал `ColdBanner` (`Cold=true`).
+  - Кот и `IMAGE_FRIEND`: `PASS` — заспавнились `CabinCat` и `CatFoodStation`, при 0% сытости кот превратился в `ImageFriendEntity` с нативным `ImageFriendPixelArt`, команда легла, раунд чисто завершился (`CabinMinigameActive=false`) и все 3 клиента вернулись в хаб без зависшего UI (`Panel=false` у `Player1..3`, `Scare=true` у пойманных `Player2` и `Player3`).
+  - Логи всех 4 окон (`Server` + `Player1..3`): **0 ошибок Luau**. `stylua --check`, `selene src/`, `rojo sourcemap` — PASS. Временные QA-драйверы удалены из `src/`.
+
+## 2026-12-22 — Архив (Fonds66 + Archivist66): интеграция завершена
+
+- **Цель:** довести до конца интеграцию миниигры «Архив» с 3D-монстром `Archivist66` и кооп-механиками.
+- **Монстр `Archivist66`:** подключён новый 3D-риг (33 кости, 5 анимаций `Walk/Run/Listen/Stunned/Kill`); масштабирование `Bone.Transform` добавлено в `MonsterAnimatorController.luau`; наземный пивот с `clearance = 4.5` настроен в `ArchiveMonsterService.luau`.
+- **Кооп-механики в `ArchiveMinigameService.luau`:** смерть переведена на обморожение с подъёмом союзником через `ReviveService.DownPlayer`; добавлены телефоны-приманки `DecoyPhones` (16 с КД, звук `94964245942654`), шумовые ловушки `NoiseTraps` (стекло/бумаги при беге стоя), давление хлопка шкафом (-4 с воздуха в радиусе 38 studs), импульс `Listen` раз в 22 с и промпт `ExitDoor` на `Attachment` на уровне груди.
+- **Арт, свет и UI:** старый `OutpostArt` для `ArchiveArena` отключён; настроен тёмный изумрудно-янтарный свет (`Brightness = 0.24`, `ExposureCompensation = -0.32`); переработан `ArchiveMinigameUI` («АРХИВ 66 • ШИФР», верхний `ListenBanner`, сенсорные кнопки >= 124×52).
+- **Проверки:** 3-игроковый кооп-тест `ExecuteMultiplayerTestAsync(3)` — PASS: у всех 3 игроков подтверждены UI, освещение и анимация 30/33 костей `Archivist66`; пройдены `DecoyPhones` -> `Hunt`, `NoiseTraps`, `Stunned`, `Kill` -> обморожение + подъём по `RevivePrompt`, сбор 4/4 улик, выход через `ExitDoor` и чистый возврат в Хаб (`Panel=false`); 0 ошибок Luau и звуков в 4 логах и в сольном Playtest; временные QA-драйверы удалены. `stylua --check`, `selene src/` (0 ошибок, 0 предупреждений) и `rojo sourcemap` — PASS. Визуальный аудит `Gemini Helium (Medium)` подтвердил читаемость обновлённого HUD без перекрытий.
+- **Фиксация:** плейс сохранён в Roblox Studio (`v329`, режим `Edit`), весь накопленный код переделок Склада, Дома (`Linekeeper66` + кот/`IMAGE_FRIEND`) и Архива (`Fonds66` + `Archivist66`) зафиксирован в ветке `codex/station66-playtest`.
+- **Следующий шаг:** живой осмотр освещения Архива в активном окне Studio и переход к этапу Радиовышки (миниигра 4) до контент-фриза 24 декабря.

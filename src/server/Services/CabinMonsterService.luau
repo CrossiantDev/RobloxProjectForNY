@@ -29,12 +29,14 @@ local STUCK_TIME_LIMIT = 1.4
 local DIRECT_BLOCK_AFTER_STUCK = 1.8
 local HEARING_RANGE = 22
 local HEARING_MIN_SPEED = 11.5
-local RIG_CANDIDATES = { "CabinMonster", "FrostStalker", "StationWatcher" }
+local RIG_CANDIDATES = { "Linekeeper66", "CabinMonster", "FrostStalker", "StationWatcher" }
 local CG_MONSTER = "CabinMonster"
 local CG_DOOR_BLOCK = "CabinDoorBlock"
 local CABIN_CENTER = Vector3.new(40, 6.5, 920)
 
 -- Локальные скорости CabinMonster (не затрагивают StationWatcher из MonsterService)
+local ROOT_CLEARANCE = 4.9
+local YARD_OFFSET = ROOT_CLEARANCE - 0.5
 local CABIN_PATROL_SPEED = 9.5
 local CABIN_APPROACH_SPEED = 11.8
 local CABIN_CHASE_SPEED = 13.5
@@ -64,6 +66,7 @@ local _holdMoveUntil = 0
 local _lastAttackTime = 0
 local _directMoveBlockedUntil = 0
 local _animHandle: MonsterAnimHelper.AnimHandle? = nil
+local _isLinekeeper = false
 
 local function ensureCollisionGroups()
 	pcall(function()
@@ -100,14 +103,39 @@ local function syncDoorBlockerParts()
 	end
 end
 
+local function ensureLinekeeperAnimationsReplicated()
+	if ReplicatedStorage:FindFirstChild("Linekeeper66Animations") ~= nil then
+		return
+	end
+	local assets = ServerStorage:FindFirstChild("Assets")
+	local src = if assets ~= nil then assets:FindFirstChild("Linekeeper66Animations") else nil
+	if src ~= nil then
+		local copy = src:Clone()
+		copy:SetAttribute("ExpectedInstances", #copy:GetDescendants())
+		copy.Parent = ReplicatedStorage
+	end
+end
+
 local function loadCabinAnimations(model: Model, hum: Humanoid)
-	_animHandle = MonsterAnimHelper.Create(model, hum, "CabinMonsterAnimations", {
-		{ Name = "Idle", Loop = true, Priority = Enum.AnimationPriority.Idle },
-		{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
-		{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
-		{ Name = "Attack", Loop = false, Priority = Enum.AnimationPriority.Action2 },
-		{ Name = "Stun", Loop = true, Priority = Enum.AnimationPriority.Action3 },
-	})
+	if _isLinekeeper then
+		ensureLinekeeperAnimationsReplicated()
+		_animHandle = MonsterAnimHelper.Create(model, hum, "Linekeeper66Animations", {
+			{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
+			{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
+			{ Name = "Stunned", Loop = true, Priority = Enum.AnimationPriority.Action3 },
+			{ Name = "BreakWindow", Loop = false, Priority = Enum.AnimationPriority.Action2 },
+			{ Name = "CrawlWindow", Loop = false, Priority = Enum.AnimationPriority.Action3 },
+			{ Name = "Kill", Loop = false, Priority = Enum.AnimationPriority.Action4 },
+		})
+	else
+		_animHandle = MonsterAnimHelper.Create(model, hum, "CabinMonsterAnimations", {
+			{ Name = "Idle", Loop = true, Priority = Enum.AnimationPriority.Idle },
+			{ Name = "Walk", Loop = true, Priority = Enum.AnimationPriority.Movement },
+			{ Name = "Run", Loop = true, Priority = Enum.AnimationPriority.Movement },
+			{ Name = "Attack", Loop = false, Priority = Enum.AnimationPriority.Action2 },
+			{ Name = "Stun", Loop = true, Priority = Enum.AnimationPriority.Action3 },
+		})
+	end
 end
 
 local function setLocomotionTrack(trackName: string?, speed: number?)
@@ -120,7 +148,24 @@ local function playActionTrack(trackName: string, speed: number?): boolean
 	if _animHandle == nil then
 		return false
 	end
-	return _animHandle:PlayAction(trackName, speed)
+	local handle = _animHandle
+	local played = handle:PlayAction(trackName, speed)
+	-- Streamed-in clients must not replay completed one-shots.
+	if played and _isLinekeeper and (trackName == "BreakWindow" or trackName == "Kill") then
+		local model = _monsterModel
+		local seq = if model then model:GetAttribute("KfsActionSeq") else nil
+		RoundClock.Delay(if trackName == "Kill" then 1.8 else 0.8, function()
+			if
+				model
+				and model == _monsterModel
+				and handle == _animHandle
+				and model:GetAttribute("KfsActionSeq") == seq
+			then
+				handle:StopAction(trackName)
+			end
+		end)
+	end
+	return played
 end
 
 local function stopActionTrack(trackName: string)
@@ -483,7 +528,13 @@ local function performFinisher(target: Player)
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
 	setLocomotionTrack(nil)
-	playActionTrack("Attack", 0.85)
+	local finisherDur = if _isLinekeeper then 1.80 else GameConfig.MONSTER_FINISHER_DURATION
+	local impactDelay = if _isLinekeeper then 0.333 else GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+	if _isLinekeeper then
+		playActionTrack("Kill", 1.0)
+	else
+		playActionTrack("Attack", 0.85)
+	end
 
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
@@ -500,11 +551,11 @@ local function performFinisher(target: Player)
 		Kind = "FinisherStart",
 		TargetUserId = target.UserId,
 		MonsterRoot = mRoot,
-		Duration = GameConfig.MONSTER_FINISHER_DURATION,
-		ImpactDelay = GameConfig.MONSTER_FINISHER_IMPACT_DELAY,
+		Duration = finisherDur,
+		ImpactDelay = impactDelay,
 	})
 
-	local impactAt = RoundClock.Now() + GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+	local impactAt = RoundClock.Now() + impactDelay
 	while RoundClock.Now() < impactAt do
 		if
 			not _active
@@ -535,8 +586,14 @@ local function performFinisher(target: Player)
 		and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mModel, char)
 	then
 		tHum.Health = 1
-		local finisherKnockback = dirToVictim * (GameConfig.MONSTER_KNOCKBACK_SPEED * 1.45)
-			+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP * 1.25, 0)
+		-- A grab drops the victim where the team can reach them.
+		local finisherKnockback = if _isLinekeeper
+			then Vector3.zero
+			else dirToVictim * (GameConfig.MONSTER_KNOCKBACK_SPEED * 1.45) + Vector3.new(
+				0,
+				GameConfig.MONSTER_KNOCKBACK_UP * 1.25,
+				0
+			)
 
 		RagdollService.ApplyKnockbackRagdoll(target, finisherKnockback, nil, true)
 		ReviveService.DownPlayer(target)
@@ -548,10 +605,7 @@ local function performFinisher(target: Player)
 			KnockbackVelocity = finisherKnockback,
 		})
 
-		local remainingAnim = math.max(
-			0.1,
-			GameConfig.MONSTER_FINISHER_DURATION - GameConfig.MONSTER_FINISHER_IMPACT_DELAY
-		)
+		local remainingAnim = math.max(0.1, finisherDur - impactDelay)
 		RoundClock.Wait(remainingAnim)
 	elseif tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
 		local speedMult = target:GetAttribute("SpeedMultiplier")
@@ -822,7 +876,16 @@ local function moveAlongPath(
 		return false
 	end
 
+	local goalBeforePath = _moveGoal
 	local points = computeResilientWaypoints(mRoot.Position, destination)
+	if
+		_combatLock
+		or _monsterRoot ~= mRoot
+		or goalBeforePath ~= _moveGoal
+		or (expectedState and _state ~= expectedState)
+	then
+		return false
+	end
 	if #points == 0 then
 		if
 			distXZ(mRoot.Position, destination) <= 3.5
@@ -844,6 +907,8 @@ local function moveAlongPath(
 			or _combatLock
 			or RoundClock.Now() - startTime > maxStepSeconds
 			or (expectedGoal ~= nil and _moveGoal ~= expectedGoal)
+			or _moveGoal ~= goalBeforePath
+			or RoundClock.Now() < _holdMoveUntil
 			or (expectedState ~= nil and _state ~= expectedState)
 		then
 			return false
@@ -860,6 +925,8 @@ local function moveAlongPath(
 				or _combatLock
 				or RoundClock.Now() - startTime > maxStepSeconds
 				or (expectedGoal ~= nil and _moveGoal ~= expectedGoal)
+				or _moveGoal ~= goalBeforePath
+				or RoundClock.Now() < _holdMoveUntil
 				or (expectedState ~= nil and _state ~= expectedState)
 			then
 				return false
@@ -919,6 +986,9 @@ local function prepareRigFromTemplate(template: Model): (Model, Humanoid, BasePa
 	end
 
 	local _, bboxSize = clone:GetBoundingBox()
+	-- The imported pivot is between the hooves. Capture it before replacing PrimaryPart.
+	local feet = clone:GetPivot()
+	local clearance = ROOT_CLEARANCE
 	local rootPart = Instance.new("Part")
 	rootPart.Name = "HumanoidRootPart"
 	rootPart.Size = Vector3.new(2.4, 5.6, 2.4)
@@ -928,7 +998,7 @@ local function prepareRigFromTemplate(template: Model): (Model, Humanoid, BasePa
 	rootPart.Parent = clone
 	clone.PrimaryPart = rootPart
 
-	local centerCf = clone:GetPivot()
+	local centerCf = if _isLinekeeper then feet + Vector3.yAxis * clearance else clone:GetPivot()
 	rootPart.CFrame = centerCf
 
 	for _, desc in ipairs(clone:GetDescendants()) do
@@ -946,6 +1016,12 @@ local function prepareRigFromTemplate(template: Model): (Model, Humanoid, BasePa
 	local newHum = hum or Instance.new("Humanoid")
 	newHum.RigType = Enum.HumanoidRigType.R6
 	newHum.HipHeight = math.max(1.5, bboxSize.Y * 0.25)
+	if _isLinekeeper then
+		clone.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+		newHum.RequiresNeck = false
+		newHum.RigType = Enum.HumanoidRigType.R15
+		newHum.HipHeight = clearance - rootPart.Size.Y / 2
+	end
 	newHum.MaxHealth = 1000
 	newHum.Health = 1000
 	newHum.Parent = clone
@@ -986,6 +1062,10 @@ function CabinMonsterService.SetScriptedMoveGoal(goalPos: Vector3?, lookTargetPo
 	_moveLookTarget = lookTargetPos
 end
 
+function CabinMonsterService.WindowReach(default: number): number
+	return if _isLinekeeper then 1.6 else default
+end
+
 function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 	if
 		_active
@@ -994,17 +1074,27 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 		and _state ~= "Stunned"
 		and not _combatLock
 	then
-		_holdMoveUntil = RoundClock.Now() + 0.65
+		_holdMoveUntil = RoundClock.Now() + (if _isLinekeeper then 0.82 else 0.65)
 		if _monsterHumanoid ~= nil then
 			_monsterHumanoid.WalkSpeed = 0
 			_monsterHumanoid:MoveTo(_monsterRoot.Position)
 		end
+		local strikeClip = if _isLinekeeper then "BreakWindow" else "Attack"
+		local strikeSpeed = if _isLinekeeper then 1.0 else 1.2
 		local mPos = _monsterRoot.Position
+		if _isLinekeeper and _moveGoal then
+			mPos = Vector3.new(_moveGoal.X, _moveGoal.Y + YARD_OFFSET, _moveGoal.Z)
+			_monsterRoot.AssemblyLinearVelocity = Vector3.zero
+			setLocomotionTrack(nil)
+		end
 		local flatTarget = Vector3.new(lookTargetPos.X, mPos.Y, lookTargetPos.Z)
 		if (flatTarget - mPos).Magnitude > 0.2 then
 			local lookCf = CFrame.lookAt(mPos, flatTarget)
 			_monsterModel:PivotTo(lookCf)
-			if not playActionTrack("Attack", 1.2) then
+			if _isLinekeeper and _monsterHumanoid then
+				_monsterHumanoid:MoveTo(mPos)
+			end
+			if not playActionTrack(strikeClip, strikeSpeed) then
 				_monsterModel:PivotTo(lookCf * CFrame.Angles(math.rad(-14), 0, 0))
 				RoundClock.Delay(0.18, function()
 					if
@@ -1027,9 +1117,69 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 				end)
 			end
 		else
-			playActionTrack("Attack", 1.2)
+			playActionTrack(strikeClip, strikeSpeed)
 		end
 	end
+end
+
+function CabinMonsterService.PlayWindowCrawl(
+	outsidePos: Vector3,
+	insidePos: Vector3,
+	onComplete: (() -> ())?
+)
+	if not _active or _monsterModel == nil or _monsterRoot == nil then
+		return
+	end
+	local mModel = _monsterModel
+	local mRoot = _monsterRoot
+	local hum = _monsterHumanoid
+	local flatDir = Vector3.new(insidePos.X - outsidePos.X, 0, insidePos.Z - outsidePos.Z)
+	local dir = if flatDir.Magnitude > 0.05 then flatDir.Unit else Vector3.new(0, 0, -1)
+	local insideTargetCf =
+		CFrame.lookAt(insidePos + Vector3.new(0, 4.3, 0), insidePos + Vector3.new(0, 4.3, 0) + dir)
+
+	if not _isLinekeeper then
+		CabinMonsterService.TeleportTo(insideTargetCf)
+		if onComplete ~= nil then
+			onComplete()
+		end
+		return
+	end
+
+	_combatLock = true
+	_holdMoveUntil = RoundClock.Now() + 2.1
+	if hum ~= nil then
+		hum.WalkSpeed = 0
+		hum:MoveTo(mRoot.Position)
+	end
+	setLocomotionTrack(nil)
+
+	-- OutsidePoint is 0.5 above snow. The clip ends one stud higher.
+	local startPos = outsidePos + Vector3.yAxis * YARD_OFFSET
+	local landing = Vector3.new(insidePos.X, startPos.Y + 1, insidePos.Z)
+	insideTargetCf = CFrame.lookAt(landing, landing + dir)
+	mRoot.Anchored = true
+	mModel:PivotTo(CFrame.lookAt(startPos, startPos + dir))
+	playActionTrack("CrawlWindow", 1.0)
+
+	task.spawn(function()
+		RoundClock.Wait(2.0)
+		if _monsterRoot ~= mRoot then
+			return
+		end
+		stopActionTrack("CrawlWindow")
+		if _active and mModel.Parent ~= nil then
+			mModel:PivotTo(insideTargetCf)
+		end
+		if mRoot.Parent ~= nil then
+			mRoot.Anchored = false
+			mRoot:SetNetworkOwner(nil)
+		end
+		_combatLock = false
+		if _active and _state ~= "Stunned" and onComplete ~= nil then
+			onComplete()
+		end
+	end)
 end
 
 function CabinMonsterService.TeleportTo(targetCFrame: CFrame)
@@ -1068,7 +1218,7 @@ function CabinMonsterService.Stun(durationSeconds: number?)
 		_monsterHumanoid.WalkSpeed = 0
 	end
 	setLocomotionTrack(nil)
-	playActionTrack("Stun", 1.0)
+	playActionTrack(if _isLinekeeper then "Stunned" else "Stun", 1.0)
 	CabinMonsterService.Stunned:Fire()
 end
 
@@ -1090,7 +1240,9 @@ function CabinMonsterService.ResetToFarWaypoint()
 	end)
 	local poolSize = math.max(1, math.ceil(#sorted * 0.6))
 	local chosen = sorted[math.random(1, poolSize)]
-	mModel:PivotTo(CFrame.new(chosen.Position + Vector3.new(0, 4.3, 0)))
+	mModel:PivotTo(
+		CFrame.new(chosen.Position + Vector3.yAxis * (if _isLinekeeper then YARD_OFFSET else 4.3))
+	)
 end
 
 function CabinMonsterService.Activate(
@@ -1120,6 +1272,7 @@ function CabinMonsterService.Activate(
 		return false
 	end
 
+	_isLinekeeper = template.Name == "Linekeeper66"
 	local clone, hum, root = prepareRigFromTemplate(template)
 	clone.Name = "CabinMonsterActive"
 	ensureCollisionGroups()
@@ -1164,7 +1317,7 @@ function CabinMonsterService.Activate(
 		hum.HipHeight = defaultHip
 	end
 	loadCabinAnimations(clone, hum)
-	setLocomotionTrack("Idle", 1.0)
+	setLocomotionTrack(if _isLinekeeper then nil else "Idle", 1.0)
 
 	CabinMonsterService.ResetToFarWaypoint()
 
@@ -1182,12 +1335,18 @@ function CabinMonsterService.Activate(
 
 			if _state == "Stunned" then
 				if RoundClock.Now() >= _stunUntil then
-					stopActionTrack("Stun")
+					stopActionTrack(if _isLinekeeper then "Stunned" else "Stun")
 					if _teleportYardOnUnstun then
 						_teleportYardOnUnstun = false
 						local farPos = getFarthestWaypointPos(mRoot.Position)
 						if farPos ~= nil and _monsterModel ~= nil then
-							_monsterModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
+							_monsterModel:PivotTo(
+								CFrame.new(
+									farPos
+										+ Vector3.yAxis
+											* (if _isLinekeeper then YARD_OFFSET else 3.5)
+								)
+							)
 						end
 					end
 					setState("Patrol")
@@ -1242,7 +1401,10 @@ function CabinMonsterService.Activate(
 						and isPlayerTargetable(target)
 						and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mRoot.Parent, char)
 					then
-						if tHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD then
+						if
+							_isLinekeeper
+							or tHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD
+						then
 							task.spawn(performFinisher, target)
 						else
 							task.spawn(performRegularAttack, target)
@@ -1279,7 +1441,7 @@ function CabinMonsterService.Activate(
 				RoundClock.Wait(0.15)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
 				humLoop.WalkSpeed = CABIN_CHASE_SPEED
-				setLocomotionTrack("Run", 1.15)
+				setLocomotionTrack("Run", if _isLinekeeper then 1.0 else 1.15)
 				local target = _chaseTarget
 				local char = if target ~= nil then target.Character else nil
 				local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
@@ -1321,7 +1483,7 @@ function CabinMonsterService.Activate(
 					end
 					RoundClock.Wait(0.15)
 				elseif
-					distXZ(mRoot.Position, goalSnap) <= 4.5
+					distXZ(mRoot.Position, goalSnap) <= (if _isLinekeeper then 1.1 else 4.5)
 					and math.abs(mRoot.Position.Y - goalSnap.Y) <= 8.0
 				then
 					humLoop.WalkSpeed = 0
@@ -1333,8 +1495,16 @@ function CabinMonsterService.Activate(
 					RoundClock.Wait(0.25)
 				else
 					humLoop.WalkSpeed = CABIN_APPROACH_SPEED
-					setLocomotionTrack("Walk", 1.15)
-					moveAlongPath(goalSnap, 5.0, true, goalSnap, "Patrol")
+					setLocomotionTrack(
+						"Walk",
+						if _isLinekeeper then CABIN_APPROACH_SPEED / CABIN_PATROL_SPEED else 1.15
+					)
+					if _isLinekeeper and distXZ(mRoot.Position, goalSnap) <= 6.5 then
+						humLoop:MoveTo(goalSnap)
+						RoundClock.Wait(0.08)
+					else
+						moveAlongPath(goalSnap, 5.0, true, goalSnap, "Patrol")
+					end
 				end
 			else
 				humLoop.WalkSpeed = CABIN_PATROL_SPEED

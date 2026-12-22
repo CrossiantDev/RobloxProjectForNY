@@ -903,7 +903,10 @@ local function openQuickQuip(
 	-- Во время раунда по краям находятся игровые панели. В центре
 	-- верхней строки оставляем место для короткой реплики Дежурного.
 	local round = Workspace:GetAttribute("ActiveRound")
-	local centered = round == "RadioTower" or round == "Warehouse"
+	local centered = round == "RadioTower"
+		or round == "Warehouse"
+		or round == "Cabin"
+		or round == "Archive"
 	local shown = if centered then UDim2.fromScale(0.525, 0.005) else _cornerPosShown
 	local hidden = if centered then UDim2.fromScale(0.525, -0.32) else _cornerPosHidden
 	_cornerFrame.AnchorPoint = if centered then Vector2.new(0.5, 0) else Vector2.zero

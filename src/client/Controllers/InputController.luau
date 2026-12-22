@@ -9,6 +9,7 @@ local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local LightingController = require(script.Parent.LightingController)
+local ArenaCamera = require(script.Parent.Parent.Util.ArenaCamera)
 
 local InputController = {}
 
@@ -17,8 +18,18 @@ local FLASHLIGHT_ACTION = "ToggleFlashlight"
 local _trove = Trove.new()
 local _initialized = false
 local _modalPanels: { [GuiObject]: boolean } = {}
+local _modalGuards: { [GuiObject]: () -> boolean } = {}
 local _savedHuds: { [ScreenGui]: boolean } = {}
 local _savedTouch: boolean? = nil
+
+local function modalHoldsTouch(): boolean
+	for _, guard in pairs(_modalGuards) do
+		if guard() then
+			return true
+		end
+	end
+	return false
+end
 
 -- Вложенные панели не должны возвращать прыжок и фонарь друг поверх друга.
 local function setModal(panel: GuiObject, open: boolean)
@@ -38,7 +49,9 @@ local function setModal(panel: GuiObject, open: boolean)
 			end
 		end
 	elseif _savedTouch ~= nil then
-		GuiService.TouchControlsEnabled = _savedTouch
+		-- Office/CCTV могут удерживать touch-управление выключенным; не возвращаем
+		-- его поверх их блокировки.
+		GuiService.TouchControlsEnabled = if modalHoldsTouch() then false else _savedTouch
 		_savedTouch = nil
 		for hud, wasEnabled in _savedHuds do
 			if hud.Parent then
@@ -49,8 +62,17 @@ local function setModal(panel: GuiObject, open: boolean)
 	end
 end
 
+-- Синхронно приводит состояние модала в соответствие с Visible: сигнал
+-- Visible может прийти отложенно уже после Office.Start.
+function InputController.SyncModal(panel: GuiObject, open: boolean)
+	setModal(panel, open)
+end
+
 -- Для самостоятельных панелей в ScreenGui. Очистку добавляет владелец в свой Trove.
-function InputController.BindModal(panel: GuiObject): () -> ()
+function InputController.BindModal(panel: GuiObject, shouldHoldTouch: (() -> boolean)?): () -> ()
+	if shouldHoldTouch ~= nil then
+		_modalGuards[panel] = shouldHoldTouch
+	end
 	local connection = panel:GetPropertyChangedSignal("Visible"):Connect(function()
 		setModal(panel, panel.Visible)
 	end)
@@ -58,6 +80,7 @@ function InputController.BindModal(panel: GuiObject): () -> ()
 	return function()
 		connection:Disconnect()
 		setModal(panel, false)
+		_modalGuards[panel] = nil
 	end
 end
 
@@ -88,6 +111,7 @@ function InputController.Init()
 		return
 	end
 	_initialized = true
+	ArenaCamera.Init()
 end
 
 function InputController.Start()
@@ -95,6 +119,7 @@ function InputController.Start()
 	localPlayer.CameraMode = Enum.CameraMode.Classic
 	localPlayer.CameraMinZoomDistance = GameConfig.CAMERA_MIN_ZOOM
 	localPlayer.CameraMaxZoomDistance = GameConfig.CAMERA_MAX_ZOOM
+	ArenaCamera.Start()
 
 	ContextActionService:BindAction(FLASHLIGHT_ACTION, onFlashlightAction, true, Enum.KeyCode.F)
 	pcall(function()
@@ -126,6 +151,7 @@ end
 
 function InputController.Destroy()
 	_trove:Clean()
+	ArenaCamera.Destroy()
 end
 
 return InputController

@@ -17,6 +17,14 @@ type FriendKey = GameTypes.FriendKey
 local FinaleService = {}
 
 local ROLE_KEYS: { FriendKey } = { "Host", "Friend1", "Friend2", "Friend3" }
+-- The panel assigns named story roles, but the four boxes keep their stable
+-- profile keys. Use the same mapping for name plates and access checks.
+local ROLE_BY_PROFILE: { [FriendKey]: PultConfig.StoryRoleId } = {
+	Host = "Host",
+	Friend1 = PultConfig.RoleOrder[1],
+	Friend2 = PultConfig.RoleOrder[2],
+	Friend3 = PultConfig.RoleOrder[3],
+}
 local BOX_TO_ROLE: { [string]: FriendKey } = {
 	GiftBox_Host = "Host",
 	GiftBox_Friend1 = "Friend1",
@@ -40,7 +48,7 @@ local _giftBillboards: { [FriendKey]: TextLabel } = {}
 
 local function getRoleDisplayName(roleKey: FriendKey): string
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr:GetAttribute("StoryRole") == roleKey then
+		if plr:GetAttribute("StoryRole") == ROLE_BY_PROFILE[roleKey] then
 			return plr.DisplayName
 		end
 	end
@@ -153,14 +161,14 @@ local function fireFinaleEventPlayer(player: Player, payload: { [string]: any })
 end
 
 local function canOpenGift(player: Player, roleKey: FriendKey): boolean
-	if PultConfig.IsAdmin(player) or #Players:GetPlayers() < 4 then
+	if PultConfig.IsAdminPlayer(player) or #Players:GetPlayers() < 4 then
 		return true
 	end
 	local assigned = player:GetAttribute("StoryRole")
 	if typeof(assigned) ~= "string" or assigned == "" then
 		return true
 	end
-	return assigned == roleKey
+	return assigned == ROLE_BY_PROFILE[roleKey]
 end
 
 local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey)

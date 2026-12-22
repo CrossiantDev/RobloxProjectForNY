@@ -188,6 +188,10 @@ function ReviveService.RevivePlayer(player: Player)
 end
 
 function ReviveService.DownPlayer(player: Player)
+	-- The warehouse uses shared team lives instead of frostbite and rescue.
+	if Workspace:GetAttribute("ActiveRound") == "Warehouse" then
+		return
+	end
 	if not inCurrentTeam(player) or _frozenUntil[player] or ReviveService.IsImmune(player) then
 		return
 	end
@@ -218,6 +222,13 @@ function ReviveService.DownPlayer(player: Player)
 	prompt.MaxActivationDistance = RESCUE_REACH
 	prompt.ClickablePrompt = true
 	prompt.RequiresLineOfSight = false
+	if player:GetAttribute("InRadioTowerMinigame") then
+		-- The newly released pump is right next to its former operator.
+		-- Give rescue a separate button so it stays available during the hold.
+		prompt.KeyboardKeyCode = Enum.KeyCode.H
+		prompt.GamepadKeyCode = Enum.KeyCode.ButtonB
+		prompt.UIOffset = Vector2.new(0, -82)
+	end
 	prompt.Parent = root
 	scope:Add(prompt)
 

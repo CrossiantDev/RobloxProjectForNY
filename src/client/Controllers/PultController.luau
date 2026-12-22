@@ -66,6 +66,7 @@ local _viewMode: ViewMode = "Collapsed"
 local _activeTab: TabName = "Shift"
 local _glassMode = false
 local _startStageChoice = 1
+local _observe: boolean? = nil
 local _selectedTargetUserId = 0 -- 0 = ВСЕМ
 local _selectedEmotion: GameTypes.DialoguePortrait = "KioskSmug"
 local _selectedVoiceCategory = "Подкол"
@@ -377,6 +378,25 @@ local function buildTabShift(scroll: ScrollingFrame, snap: { [string]: any })
 		makeSectionHeader(scroll, "НАСТРОЙКИ СТАРТА", order)
 		order += 1
 
+		local watching = if _observe == nil then #playersList >= 4 else _observe
+		local mode = makePixelButton(
+			scroll,
+			if watching
+				then "ВЕДУЩИЙ · НАБЛЮДАЮ"
+				else "ВЕДУЩИЙ · ИГРАЮ",
+			PAL.DarkBtn,
+			PAL.Service,
+			PAL.Service,
+			48
+		)
+		mode.Name = "ObserverMode"
+		mode.LayoutOrder = order
+		order += 1
+		mode.Activated:Connect(function()
+			_observe = not watching
+			rebuildActiveTab()
+		end)
+
 		local stageBtn = makePixelButton(
 			scroll,
 			"С ЭТАПА: ◂ "
@@ -421,7 +441,7 @@ local function buildTabShift(scroll: ScrollingFrame, snap: { [string]: any })
 		startBtn.LayoutOrder = order
 		order += 1
 		bindHoldButton(startBtn, 1.5, function()
-			sendCmd("SYS_START", { StartStage = _startStageChoice })
+			sendCmd("SYS_START", { StartStage = _startStageChoice, Observe = watching })
 		end)
 	else
 		makeSectionHeader(scroll, "СТРАХОВКА И ФИНАЛ", order)
@@ -1183,6 +1203,56 @@ local function buildSharedOverlay(playerGui: PlayerGui)
 	_soundCheckBtn = ackBtn
 end
 
+local function buildObserverCamera(gui: ScreenGui)
+	local button = makePixelButton(gui, "", PAL.DarkBtn, PAL.Service, PAL.Service, 48)
+	button.Name = "NextCamera"
+	button.AnchorPoint = Vector2.new(0.5, 1)
+	button.Size = UDim2.fromScale(0.35, 0.15)
+	button.Position = UDim2.fromScale(0.5, 0.97)
+	button.Visible = false
+	local bounds = Instance.new("UISizeConstraint")
+	bounds.MaxSize = Vector2.new(340, 56)
+	bounds.MinSize = Vector2.new(150, 48)
+	bounds.Parent = button
+	button.Activated:Connect(function()
+		sendCmd("SYS_NEXT_CAMERA", {})
+	end)
+	local player = Players.LocalPlayer
+	local following = false
+	local function refresh()
+		local id = player:GetAttribute("ObservingUserId")
+		local target = if typeof(id) == "number" then Players:GetPlayerByUserId(id) else nil
+		local riding = Workspace:GetAttribute("ElevatorDestination") ~= nil
+		button.Visible = target ~= nil and not riding and _viewMode == "Collapsed"
+		if not target and not following then
+			return
+		end
+		local camera = Workspace.CurrentCamera
+		if riding or not camera or camera.CameraType ~= Enum.CameraType.Custom then
+			return
+		end
+		local char = (target or player).Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if target then
+			button.Text = (if hum then "КАМЕРА  " else "СВЯЗЬ…  ")
+				.. target.DisplayName
+				.. "  ▸"
+		end
+		if hum then
+			following = target ~= nil
+			if camera.CameraSubject ~= hum then
+				camera.CameraSubject = hum
+			end
+		end
+	end
+	_trove:Add(task.spawn(function()
+		while true do
+			refresh()
+			task.wait(0.2)
+		end
+	end))
+end
+
 local function buildAdminGui(playerGui: PlayerGui)
 	local existing = playerGui:FindFirstChild("PultAdminUI")
 	if existing ~= nil then
@@ -1197,6 +1267,7 @@ local function buildAdminGui(playerGui: PlayerGui)
 	gui.Parent = playerGui
 	_trove:Add(gui)
 	_pultGui = gui
+	buildObserverCamera(gui)
 
 	-- 1. Свёрнутый режим: кнопка 48×48 и быстрые команды слева вверху
 	local col = Instance.new("Frame")

@@ -28,6 +28,7 @@ export type SabotageTarget = {
 }
 
 export type HordeHooks = {
+	IsSolo: (() -> boolean)?,
 	TargetFilter: ((Player) -> boolean)?,
 	GetCartCFrame: (() -> CFrame?)?,
 	GetSabotageTarget: ((fromPos: Vector3) -> SabotageTarget?)?,
@@ -114,6 +115,7 @@ local _active = false
 local _agents: { HordeAgent } = {}
 local _nextAgentId = 0
 local _hooks: HordeHooks = {}
+local _nextSoloHit = 0
 
 local function distXZ(a: Vector3, b: Vector3): number
 	local dx = a.X - b.X
@@ -279,6 +281,15 @@ local function damagePlayer(
 	local root = char:FindFirstChild("HumanoidRootPart") :: BasePart
 	if hum == nil then
 		return
+	end
+
+	if _hooks.IsSolo and _hooks.IsSolo() then
+		local now = RoundClock.Now()
+		if now < _nextSoloHit then
+			return
+		end
+		_nextSoloHit = now + Tuning.Solo.HordeHitInterval
+		damage = math.min(damage, Tuning.Solo.HordeDamageCap)
 	end
 
 	if _hooks.OnPlayerDamaged ~= nil then
@@ -1105,6 +1116,7 @@ end
 function RadioTowerHordeService.Deactivate()
 	_active = false
 	_hooks = {}
+	_nextSoloHit = 0
 	RadioTowerHordeService.DespawnAll()
 	if _activeTrove ~= nil then
 		_activeTrove:Clean()

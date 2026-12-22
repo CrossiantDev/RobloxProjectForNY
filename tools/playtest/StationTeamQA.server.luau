@@ -64,7 +64,7 @@ local function check(ok: boolean, label: string)
 	record((if ok then "PASS " else "FAIL ") .. label)
 end
 local function boot(n: number): { Player }
-	assert(eventually("clients " .. n, 34, function()
+	assert(eventually("clients " .. n, args.bootTimeout or 60, function()
 		local count = 0
 		for _, player in Players:GetPlayers() do
 			if
@@ -296,9 +296,315 @@ local function warehouseTest(list: { Player })
 	)
 end
 
+local function cartRescue(crew: { Player })
+	local driver, patient, helper = crew[2], crew[3], crew[4]
+	local revive = require(Server.Services.ReviveService)
+	local cart = World.RadioTowerStage.RailCart
+	local deck = cart.Deck
+	local function root(p: Player): BasePart
+		return (p.Character :: Model):FindFirstChild("HumanoidRootPart") :: BasePart
+	end
+	local function mount(p: Player, x: number, z: number)
+		position(p, deck.CFrame * CFrame.new(x, 3.6, z))
+		root(p).Anchored = false
+	end
+	mount(driver, 1.4, 5.3)
+	mount(patient, -1.3, -3.5)
+	mount(helper, 2, -3.5)
+	task.wait(0.7)
+	rpc(patient, "Hold", cart.PumpHandle_Front.Prompt)
+	rpc(driver, "Hold", cart.PumpHandle_Back.Prompt)
+	assert(eventually("drivers", 2, function()
+		return patient:GetAttribute("OnPumpHandle") == "Front"
+			and driver:GetAttribute("OnPumpHandle") == "Back"
+	end))
+	local offset = deck.CFrame:PointToObjectSpace(root(patient).Position)
+	revive.DownPlayer(patient)
+	local start = deck.Position
+	rpc(driver, "Drive", true)
+	assert(eventually("depart depot", 6, function()
+		return (deck.Position - start).Magnitude > 10
+	end))
+	local drift = (deck.CFrame:PointToObjectSpace(root(patient).Position) - offset).Magnitude
+	check(
+		not patient:GetAttribute("OnPumpHandle") and cart.PumpHandle_Front.Prompt.Enabled,
+		"frost frees handle"
+	)
+	check(drift < 1.5, ("frozen passenger drift %.2f"):format(drift))
+	if drift < 1.5 then
+		local rescueStart = deck.Position
+		record(
+			"moving rescue " .. rpc(helper, "Hold", root(patient):FindFirstChild("RevivePrompt"))
+		)
+		record(
+			("helper %.1f studs, cart moved %.1f, down %s"):format(
+				(root(helper).Position - root(patient).Position).Magnitude,
+				(deck.Position - rescueStart).Magnitude,
+				tostring(revive.IsDowned(patient))
+			)
+		)
+		check(
+			not revive.IsDowned(patient)
+				and revive.IsImmune(patient)
+				and (deck.Position - rescueStart).Magnitude > 5,
+			"rescue in motion"
+		)
+	end
+	rpc(driver, "Drive", false)
+end
+
+local function finaleRoles(list: { Player })
+	local recipients: { [string]: Player } = {}
+	for _, player in list do
+		local role = player:GetAttribute("StoryRole")
+		assert(typeof(role) == "string", "missing story role")
+		recipients[role] = player
+	end
+	assert(recipients.Host == list[1], "observer must be host")
+	local function attempt(player: Player, key: string, allowed: boolean)
+		local box = World.Interactables:FindFirstChild("GiftBox_" .. key) :: BasePart
+		local label = box.GiftNameBillboard:FindFirstChildOfClass("TextLabel") :: TextLabel
+		local prompt = box:FindFirstChildOfClass("ProximityPrompt")
+		assert(prompt, "missing gift prompt")
+		position(player, box.CFrame * CFrame.new(0, 2, 2.5))
+		task.wait(0.65)
+		if allowed then
+			check(label.Text == player.DisplayName, "label " .. key)
+		end
+		check(rpc(player, "Hold", prompt) == "held", "prompt " .. key)
+		task.wait(0.4)
+		local shown = rpc(player, "GiftView") == "open"
+		local marked = string.find(label.Text, "✓", 1, true) ~= nil
+		check(shown == allowed and marked == allowed, player.Name .. " access " .. key)
+	end
+	attempt(recipients.Liza, "Friend1", false)
+	attempt(recipients.Alisa, "Friend1", true)
+	attempt(recipients.Liza, "Friend2", true)
+	attempt(recipients.Max, "Friend3", true)
+	attempt(recipients.Host, "Host", true)
+end
+
+local function elevatorTest(list: { Player })
+	assert(#list == 4, "lifts need a host and three passengers")
+	local host, caller = list[1], list[2]
+	local function panel(id: string)
+		rpc(host, "Panel", { ActionId = id, Args = { StartStage = 4 } })
+	end
+	local function root(p: Player): BasePart
+		return (p.Character :: Model):FindFirstChild("HumanoidRootPart") :: BasePart
+	end
+	local function watching(): boolean
+		local id = host:GetAttribute("ObservingUserId")
+		local p = if typeof(id) == "number" then Players:GetPlayerByUserId(id) else nil
+		return p ~= nil and p ~= host and rpc(host, "Subject") == p.Name
+	end
+	panel("SYS_START")
+	assert(eventually("observer mode", 5, function()
+		return host:GetAttribute("IsSpectatorHost") == true
+	end))
+	local home = root(host).Position
+	local clock = require(Server.Util.RoundClock)
+	if args.mode == "roles" then
+		panel("G_FINALE_NOW")
+		assert(eventually("finale", 4, function()
+			return World:GetAttribute("FinaleActive") == true
+		end))
+		task.wait(1)
+		finaleRoles(list)
+		return
+	end
+	local function call(stage: string, part: string)
+		local point = World.Interactables:FindFirstChild("Start_" .. part) :: BasePart
+		position(caller, point.CFrame * CFrame.new(0, 0, 3))
+		root(caller).Anchored = false
+		task.wait(0.5)
+		rpc(caller, "Entrance", stage)
+		assert(eventually("enter " .. stage, 4, function()
+			return World:GetAttribute("ElevatorDestination") == stage
+		end))
+	end
+	if args.mode == "cart" then
+		local radio = require(Server.Services.RadioTowerMinigameService)
+		call("RadioTower", "RadioTower")
+		assert(eventually("depot", 14, radio.IsActive))
+		task.wait(1)
+		cartRescue(list)
+		radio.Abort()
+		return
+	end
+	for _, spec in
+		{
+			{ "Warehouse", "Sorting" },
+			{ "Cabin", "Boiler" },
+			{ "Archive", "Archive" },
+			{ "RadioTower", "RadioTower" },
+		}
+	do
+		local stage = spec[1]
+		local service =
+			require(Server.Services:FindFirstChild(stage .. "MinigameService") :: ModuleScript)
+		call(stage, spec[2])
+		local start = clock.Now()
+		task.wait(2)
+		check(
+			not service.IsActive() and World:GetAttribute("ActiveRound") == "Elevator",
+			stage .. " clock gated"
+		)
+		check(
+			host:GetAttribute("InElevator") == nil and (root(host).Position - home).Magnitude < 4,
+			"host in hub"
+		)
+		local floor = World:FindFirstChild("StationLiftFloor") :: BasePart
+		assert(floor, "missing elevator floor")
+		local z = root(caller).Position.Z
+		if stage == "Warehouse" then
+			panel("G_PAUSE")
+			assert(eventually("pause", 2, clock.IsPaused))
+			local elapsed = clock.Now()
+			task.wait(1.2)
+			check(clock.Now() == elapsed and not service.IsActive(), "pause suspends transfer")
+			panel("G_PAUSE")
+			assert(eventually("resume", 2, function()
+				return not clock.IsPaused()
+			end))
+		end
+		for _, p in list do
+			local view = rpc(p, "CabinView", stage)
+			check(view == "riders 3", stage .. " " .. p.Name .. " " .. view)
+		end
+		check(
+			eventually("walk", 9, function()
+				return World:GetAttribute("ActiveRound") == "Elevator"
+					and root(caller).Position.Z < z - 10
+			end),
+			stage .. " walked through doors"
+		)
+		assert(eventually(stage, 5, service.IsActive))
+		check(
+			clock.Now() - start >= 8.8 and not floor.Parent,
+			"completed descent and removed floor"
+		)
+		local roles = {}
+		for _, p in list do
+			local role = p:GetAttribute("WarehouseRole")
+			local assigned = if stage == "Warehouse"
+				then typeof(role) == "string" and role ~= ""
+				else p:GetAttribute("In" .. stage .. "Minigame") == true
+			if assigned and stage == "Warehouse" then
+				roles[role] = true
+			end
+			check(
+				assigned == (p ~= host)
+					and not p:GetAttribute("InElevator")
+					and not root(p).Anchored
+					and root(p).Position.Y > 0,
+				stage .. " distribution " .. p.Name
+			)
+		end
+		if stage == "Warehouse" then
+			check(
+				roles.Runner
+					and roles.Coordinator
+					and roles.Dispatcher
+					and caller:GetAttribute("WarehouseRole") == "Runner",
+				"all three roles"
+			)
+		end
+		check(eventually("camera", 5, watching), "watching " .. stage)
+		local before = host:GetAttribute("ObservingUserId")
+		panel("SYS_NEXT_CAMERA")
+		check(
+			eventually("switch", 5, function()
+				return host:GetAttribute("ObservingUserId") ~= before and watching()
+			end),
+			"switched camera"
+		)
+		for _, p in list do
+			check(rpc(p, "CabinView", stage) == "released", "released " .. p.Name)
+			check(
+				eventually("arena grade", 3, function()
+					return rpc(p, "ArenaGrade") == "arena"
+				end),
+				stage .. " lighting " .. p.Name
+			)
+			check(
+				eventually("perspective", 3, function()
+					return rpc(p, "Perspective") == (if p == host then "classic" else "first")
+				end),
+				stage .. " perspective " .. p.Name
+			)
+		end
+		service.Abort()
+		task.wait(if stage == "RadioTower" then 2.4 else 0.8)
+		check(rpc(caller, "Perspective") == "classic", stage .. " zoom restored")
+		check(
+			eventually("lobby lighting", 4, function()
+				return rpc(host, "ArenaGrade") == "neutral"
+					and rpc(caller, "ArenaGrade") == "neutral"
+			end),
+			stage .. " lobby restored"
+		)
+	end
+	call("Warehouse", "Sorting")
+	task.wait(1.4)
+	leave(list[4])
+	check(World:GetAttribute("ElevatorDestination") == "Warehouse", "departure leaves ride active")
+	local warehouse = require(Server.Services.WarehouseMinigameService)
+	assert(eventually("arrival for two", 12, warehouse.IsActive))
+	task.wait(0.45)
+	local coordinator = list[3]
+	local remoteRoom = World.Spawns.Warehouse_Spawn_Coordinator
+	check(
+		caller:GetAttribute("WarehouseRole") == "Runner"
+			and coordinator:GetAttribute("WarehouseRole") == "Coordinator"
+			and (root(coordinator).Position - remoteRoom.Position).Magnitude < 9
+			and host:GetAttribute("WarehouseRole") == nil,
+		"two riders reach runner and coordinator spawns"
+	)
+	check(
+		eventually("observer after departure", 5, function()
+			local id = host:GetAttribute("ObservingUserId")
+			return (id == caller.UserId or id == coordinator.UserId) and watching()
+		end),
+		"host follows a remaining rider"
+	)
+	local previous = host:GetAttribute("ObservingUserId")
+	panel("SYS_NEXT_CAMERA")
+	check(
+		eventually("switch after departure", 5, function()
+			local other = if previous == caller.UserId then coordinator else caller
+			return host:GetAttribute("ObservingUserId") == other.UserId and watching()
+		end),
+		"host switches to the other remaining rider"
+	)
+	warehouse.Abort()
+	task.wait(0.9)
+	call("Warehouse", "Sorting")
+	task.wait(1.4)
+	panel("G_PAUSE")
+	assert(eventually("pause before midnight", 2, clock.IsPaused))
+	panel("G_FINALE_NOW")
+	assert(eventually("finale", 4, function()
+		return World:GetAttribute("FinaleActive") == true
+	end))
+	task.wait(0.8)
+	check(
+		not World:GetAttribute("ActiveRound")
+			and not World:FindFirstChild("StationLiftFloor")
+			and not root(caller).Anchored
+			and root(caller).Position.Magnitude < 120
+			and rpc(caller, "CabinView", "Warehouse") == "released",
+		"midnight cancels paused lift"
+	)
+end
+
 local function main()
 	local pair = boot(args.players or 2)
 	task.wait(0.7)
+	if args.mode == "lifts" or args.mode == "cart" or args.mode == "roles" then
+		elevatorTest(pair)
+		return
+	end
 	local state = require(Server.Services.GameStateService)
 	local radio = require(Server.Services.RadioTowerMinigameService)
 	local revive = require(Server.Services.ReviveService)

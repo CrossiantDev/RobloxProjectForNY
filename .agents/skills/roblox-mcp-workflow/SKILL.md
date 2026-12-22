@@ -46,3 +46,19 @@ description: >-
 ## 6. Генерация ассетов и ForgeMCP
 - Встроенные генераторы MCP (`generate_procedural_model`, `generate_material`, `generate_texture`, `generate_mesh`) используй для стен, труб, полок, снега, бетона и быстрого блокинга.
 - Промпты для 3 аккаунтов ForgeMCP распределяй так: Аккаунт 1 — геометрия крыльев и освещение, Аккаунт 2 — UI магазина и миниигр, Аккаунт 3 — резерв под Новогоднюю комнату и полировку.
+
+## 7. Мультиплеерные прогоны (`StudioTestService`) и `tools/playtest/`
+Для кооп-тестов на 2–4 игроков не требуется вручную нажимать `Test -> Local Server` — запускай их программно из режима `Edit` через `execute_luau`:
+```lua
+local test = game:GetService("StudioTestService")
+return test:ExecuteMultiplayerTestAsync(3, { game = "Station66-QA", mode = "warehouse", players = 3, timeout = 150 })
+```
+- **Таймаут:** ставь `args.timeout <= 155` с (и `execute_luau` `timeout: 175`), чтобы уложиться в 3-минутный лимит MCP-вызова.
+- **Серверный и клиентский драйверы:** читают `StudioTestService:GetTestArgs()`, общаются через временный `RemoteEvent`, и завершают тест вызовом `StudioTestService:EndTest(report)`. На клиенте всегда используй `ReplicatedStorage:WaitForChild("Shared", 20)` перед `require`.
+- **Готовые сценарии в `tools/playtest/`:**
+  - `StationTeamQA.server.luau` / `StationTeamQA.client.luau` — кооп-сценарии `lifts`, `cart`, `roles`, `frost`, `warehouse` (см. `tools/playtest/README.md`).
+  - `ShiftClock.luau` — хронометраж обычной смены без вмешательства в геймплей.
+  - `WarehouseRouteCheck.luau` — проверка 256 комбинаций ворот и маршрутов Склада.
+- **Обязательная очистка:** временные QA-скрипты в `src/server/` и `src/client/` всегда удаляй сразу после прогона и до `save_place`.
+- **Логи Local Server:** вывод и ошибки всех дочерних окон (Server + Player1..N) пишутся в `%LOCALAPPDATA%\Roblox\logs\*_Studio_*_last.log` (искать по `[FLog::CreatorOutput]` и `[FLog::CreatorError]`). Если тест завис по таймауту, закрывай только дочерние процессы `RobloxStudioBeta.exe` с флагом `studiotestservicemode|StartClient|StartServer`, не трогая основное окно Edit.
+- **Server-only режим:** для замера памяти сервера без клиента используй `game:GetService("StudioTestService"):ExecuteRunModeAsync("Server")`.

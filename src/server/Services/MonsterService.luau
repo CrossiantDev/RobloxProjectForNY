@@ -20,6 +20,7 @@ local MonsterAnimHelper = require(script.Parent.Parent.Util.MonsterAnimHelper)
 local NoiseService = require(script.Parent.NoiseService)
 local RagdollService = require(script.Parent.RagdollService)
 local ReviveService = require(script.Parent.ReviveService)
+local WarehouseLives = require(script.Parent.Parent.Util.WarehouseLives)
 local ZoneService = require(script.Parent.ZoneService)
 
 export type MonsterState = "Patrol" | "Investigate" | "Chase" | "Attacking" | "Finisher" | "Stunned"
@@ -31,9 +32,9 @@ local STUCK_TIME_LIMIT = 1.25
 local DIRECT_CHASE_MAX_DIST = 26
 local DIRECT_BLOCK_AFTER_STUCK = 2.4
 local GATE_BREACH_RANGE = 15
-local GATE_BREACH_SECONDS = 2.0
-local HEARING_RANGE = 34
-local HEARING_MIN_SPEED = 10.5
+local GATE_BREACH_SECONDS = GameConfig.LISTENER_BREACH_DURATION
+local HEARING_RANGE = 48
+local HEARING_MIN_SPEED = 9.2
 
 local _trove = Trove.new()
 local _initialized = false
@@ -56,7 +57,15 @@ local _lastSeenTime = 0
 local _directMoveBlockedUntil = 0
 local _stunUntil = 0
 local _lastAttackTime = 0
+local _preRagdollWalkSpeed: { [Player]: number } = {}
 local _animHandle: MonsterAnimHelper.AnimHandle? = nil
+local _warehouseBreachUntil = 0
+local _warehouseBreachTargetPos: Vector3? = nil
+local _patrolVisit = 0
+
+local function isWarehouseBreachActive(): boolean
+	return _warehouseBreachUntil > 0 and RoundClock.Now() < _warehouseBreachUntil
+end
 
 local function broadcastCombat(payload: { [string]: any })
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
@@ -65,11 +74,34 @@ local function broadcastCombat(payload: { [string]: any })
 	end
 end
 
+-- Replicate event times, not poses. Rebase the timestamps after a technical pause.
+local stateTime = 0
+local breachTime: number? = nil
+local function syncMotion()
+	local model = _monsterModel
+	if not model then
+		return
+	end
+	model:SetAttribute("MotionStart", RoundClock.ToServerTime(stateTime))
+	model:SetAttribute(
+		"BreachStart",
+		if breachTime then RoundClock.ToServerTime(breachTime) else nil
+	)
+end
+
 local function setState(nextState: MonsterState)
+	if _monsterModel then
+		_monsterModel:SetAttribute(
+			"HeardPoint",
+			if nextState == "Investigate" then _investigateTarget else nil
+		)
+	end
 	if _state == nextState then
 		return
 	end
 	_state = nextState
+	stateTime = RoundClock.Now()
+	syncMotion()
 	if _monsterModel ~= nil then
 		_monsterModel:SetAttribute("State", nextState)
 	end
@@ -194,8 +226,17 @@ local function isPlayerTargetable(player: Player): boolean
 	if root == nil or not root:IsA("BasePart") or hum == nil or hum.Health <= 0 then
 		return false
 	end
-	if _warehouseMode and root.Position.Z > -280 then
-		return false
+	if _warehouseMode then
+		if root.Position.Z > -280 then
+			return false
+		end
+		local role = player:GetAttribute("WarehouseRole")
+		if typeof(role) == "string" and role ~= "" and role ~= "Runner" then
+			return false
+		end
+		if WarehouseLives.IsSafe(player) then
+			return false
+		end
 	end
 	return true
 end
@@ -227,8 +268,18 @@ local function tryBreachClosedWarehouseGate()
 				hum:MoveTo(mRoot.Position)
 				setLocomotionTrack(nil)
 				playActionTrack("Attack", 0.85)
+				breachTime = RoundClock.Now()
+				if _monsterModel then
+					_monsterModel:SetAttribute("BreachPoint", gate.Position)
+				end
+				syncMotion()
 				gate.Color = Color3.fromRGB(220, 45, 45)
 				RoundClock.Wait(GATE_BREACH_SECONDS)
+				breachTime = nil
+				syncMotion()
+				if _monsterModel then
+					_monsterModel:SetAttribute("BreachPoint", nil)
+				end
 				if _state ~= "Stunned" and isOnDuty() then
 					gate:SetAttribute("IsOpen", true)
 					gate.CanCollide = false
@@ -366,6 +417,8 @@ local function findAudibleRunningPos(): Vector3?
 	return bestPos
 end
 
+local waypointNearAnyTarget: (Vector3, number) -> boolean
+
 local function pickSmartPatrolWaypoint(fromPos: Vector3, lastVisited: BasePart?): BasePart?
 	local wps = collectWaypoints()
 	if #wps == 0 then
@@ -375,65 +428,133 @@ local function pickSmartPatrolWaypoint(fromPos: Vector3, lastVisited: BasePart?)
 		return wps[1]
 	end
 
-	-- Иногда смещаем патруль ближе к сектору активного игрока, чтобы на большом складе было напряжение
 	local targetPlayerPos: Vector3? = nil
-	local huntBias = if _warehouseMode then 0.60 else 0.42
-	if math.random() < huntBias then
-		for _, player in ipairs(Players:GetPlayers()) do
-			if isPlayerTargetable(player) and player.Character ~= nil then
-				local pRoot = player.Character:FindFirstChild("HumanoidRootPart")
-				if pRoot ~= nil and pRoot:IsA("BasePart") then
-					targetPlayerPos = pRoot.Position
-					break
-				end
+	for _, player in ipairs(Players:GetPlayers()) do
+		if isPlayerTargetable(player) and player.Character ~= nil then
+			local pRoot = player.Character:FindFirstChild("HumanoidRootPart")
+			if pRoot ~= nil and pRoot:IsA("BasePart") then
+				targetPlayerPos = pRoot.Position
+				break
 			end
 		end
 	end
 
 	local candidates: { BasePart } = {}
+	local safeCandidates: { BasePart } = {}
 	for _, wp in ipairs(wps) do
 		local d = distXZ(wp.Position, fromPos)
 		local dy = math.abs(wp.Position.Y - fromPos.Y)
 		if wp ~= lastVisited and (d > 14 or dy > 6) then
 			table.insert(candidates, wp)
+			if not waypointNearAnyTarget(wp.Position, 22) then
+				table.insert(safeCandidates, wp)
+			end
 		end
 	end
 	if #candidates == 0 then
 		return wps[math.random(1, #wps)]
 	end
+	local pool = if #safeCandidates > 0 then safeCandidates else candidates
 
-	if targetPlayerPos ~= nil then
-		table.sort(candidates, function(a: BasePart, b: BasePart): boolean
+	-- На складе ведём монстра по активному сектору бегуна, периодически
+	-- срезая через соседние точки маршрута, но не вставая игроку в упор.
+	if _warehouseMode and targetPlayerPos ~= nil then
+		_patrolVisit += 1
+		if _patrolVisit % 3 == 0 then
+			local sweep: { BasePart } = {}
+			for _, wp in ipairs(pool) do
+				local dt = distXZ(wp.Position, targetPlayerPos)
+				if dt >= 60 and dt <= 340 then
+					table.insert(sweep, wp)
+				end
+			end
+			if #sweep > 0 then
+				pool = sweep
+			end
+		else
+			local ranked: { { Part: BasePart, Score: number } } = {}
+			for _, wp in ipairs(pool) do
+				local dt = distXZ(wp.Position, targetPlayerPos)
+				local df = distXZ(wp.Position, fromPos)
+				local score = math.abs(dt - 48) + math.max(0, df - 230) * 0.4
+				table.insert(ranked, { Part = wp, Score = score })
+			end
+			table.sort(
+				ranked,
+				function(
+					a: { Part: BasePart, Score: number },
+					b: { Part: BasePart, Score: number }
+				): boolean
+					return a.Score < b.Score
+				end
+			)
+			local topCount = math.min(3, #ranked)
+			if topCount > 0 then
+				return ranked[math.random(1, topCount)].Part
+			end
+		end
+	end
+
+	local huntBias = if _warehouseMode then 0.78 else 0.42
+	if targetPlayerPos ~= nil and math.random() < huntBias then
+		table.sort(pool, function(a: BasePart, b: BasePart): boolean
 			return distXZ(a.Position, targetPlayerPos :: Vector3)
 				< distXZ(b.Position, targetPlayerPos :: Vector3)
 		end)
-		local topCount = math.min(3, #candidates)
-		return candidates[math.random(1, topCount)]
+		local topCount = math.min(3, #pool)
+		return pool[math.random(1, topCount)]
 	end
 
-	-- Предпочитаем соседние/средние точки (60..280 стадов), чтобы патруль шёл связно между секторами
 	local nearby: { BasePart } = {}
-	for _, wp in ipairs(candidates) do
-		local d = distXZ(wp.Position, fromPos)
-		if d <= 280 then
+	for _, wp in ipairs(pool) do
+		if distXZ(wp.Position, fromPos) <= 280 then
 			table.insert(nearby, wp)
 		end
 	end
-	local pool = if #nearby > 0 then nearby else candidates
-	return pool[math.random(1, #pool)]
+	local finalPool = if #nearby > 0 then nearby else pool
+	return finalPool[math.random(1, #finalPool)]
 end
 
-local function getFarthestWaypointPos(fromPos: Vector3): Vector3?
+waypointNearAnyTarget = function(pos: Vector3, minDist: number): boolean
+	for _, player in ipairs(Players:GetPlayers()) do
+		local char = player.Character
+		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") and distXZ(root.Position, pos) < minDist then
+			return true
+		end
+	end
+	return false
+end
+
+-- Repositioning must not drop the monster right next to a player.
+local function getSafeRelocateWaypoint(fromPos: Vector3, minPlayerDist: number): Vector3?
 	local wps = collectWaypoints()
 	if #wps == 0 then
 		return nil
 	end
 	local best: BasePart = wps[1]
-	local bestDist = 0
+	local bestScore = -math.huge
 	for _, wp in ipairs(wps) do
-		local d = (wp.Position - fromPos).Magnitude
-		if d > bestDist then
-			bestDist = d
+		local nearestPlayer = 80
+		local anyPlayer = false
+		for _, player in ipairs(Players:GetPlayers()) do
+			local char = player.Character
+			local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+			if root ~= nil and root:IsA("BasePart") then
+				anyPlayer = true
+				nearestPlayer = math.min(nearestPlayer, distXZ(root.Position, wp.Position))
+			end
+		end
+		if not anyPlayer then
+			nearestPlayer = 80
+		end
+		local fromDist = math.min(distXZ(wp.Position, fromPos), 420)
+		local score = nearestPlayer * 2.5 + fromDist * 0.35
+		if nearestPlayer < minPlayerDist then
+			score -= 300
+		end
+		if score > bestScore then
+			bestScore = score
 			best = wp
 		end
 	end
@@ -471,6 +592,9 @@ local function performRegularAttack(target: Player)
 	_combatLock = true
 	_lastAttackTime = RoundClock.Now()
 	local attackTime = _lastAttackTime
+	if _monsterModel then
+		_monsterModel:SetAttribute("ContactRange", distXZ(mRoot.Position, tRoot.Position))
+	end
 	setState("Attacking")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
@@ -478,7 +602,7 @@ local function performRegularAttack(target: Player)
 	facePositionXZ(mRoot, tRoot.Position)
 
 	playActionTrack("Attack", 1.0)
-	RoundClock.Wait(0.20)
+	RoundClock.Wait(GameConfig.LISTENER_HIT_DELAY)
 
 	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
 		return
@@ -496,6 +620,10 @@ local function performRegularAttack(target: Player)
 			then
 				local newHealth = math.max(1, curHum.Health - GameConfig.MONSTER_ATTACK_DAMAGE)
 				curHum.Health = newHealth
+				local preRagdollWalkSpeed = curHum.WalkSpeed
+				if preRagdollWalkSpeed <= 0 then
+					preRagdollWalkSpeed = _preRagdollWalkSpeed[target] or 0
+				end
 
 				local dir = computeHorizontalDir(mRoot.Position, curRoot.Position)
 				local knockbackVel = dir * GameConfig.MONSTER_KNOCKBACK_SPEED
@@ -507,6 +635,9 @@ local function performRegularAttack(target: Player)
 					GameConfig.MONSTER_RAGDOLL_DURATION,
 					false
 				)
+				if preRagdollWalkSpeed > 0 and RagdollService.IsRagdolled(target) then
+					_preRagdollWalkSpeed[target] = preRagdollWalkSpeed
+				end
 
 				broadcastCombat({
 					Kind = "Hit",
@@ -545,6 +676,19 @@ local function performRegularAttack(target: Player)
 	end
 end
 
+local function resolveRestoreWalkSpeed(player: Player, hum: Humanoid): number
+	local preRagdoll = _preRagdollWalkSpeed[player]
+	if RagdollService.IsRagdolled(player) and preRagdoll ~= nil and preRagdoll > 0 then
+		return preRagdoll
+	end
+	if hum.WalkSpeed > 0 then
+		return hum.WalkSpeed
+	end
+	local speedMult = player:GetAttribute("SpeedMultiplier")
+	local mult = if typeof(speedMult) == "number" then speedMult else 1
+	return if mult > 0 then 16 * mult else 16
+end
+
 local function performFinisher(target: Player)
 	local mRoot = _monsterRoot
 	local hum = _monsterHumanoid
@@ -571,8 +715,11 @@ local function performFinisher(target: Player)
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
 	local victimPos = CombatGeometry.FinisherPosition(mRoot, tRoot, dirToVictim, 4.8)
+	mModel:SetAttribute("ContactRange", distXZ(monsterPos, victimPos))
 	mModel:PivotTo(CFrame.lookAt(monsterPos, monsterPos + dirToVictim))
 
+	local restoreWalkSpeed = resolveRestoreWalkSpeed(target, tHum)
+	_preRagdollWalkSpeed[target] = nil
 	RagdollService.Unragdoll(target)
 	tHum.WalkSpeed = 0
 	tHum.JumpPower = 0
@@ -583,6 +730,13 @@ local function performFinisher(target: Player)
 		Kind = "FinisherStart",
 		TargetUserId = target.UserId,
 		MonsterRoot = mRoot,
+		Listener = _warehouseMode,
+		-- Fixed before the grab: clients may still be receiving the two pivots.
+		ListenerFrame = if _warehouseMode
+			then CFrame.lookAt(monsterPos, monsterPos + dirToVictim)
+			else nil,
+		VictimFrame = tRoot.CFrame,
+		StartedAt = RoundClock.ToServerTime(stateTime),
 		Duration = GameConfig.MONSTER_FINISHER_DURATION,
 		ImpactDelay = GameConfig.MONSTER_FINISHER_IMPACT_DELAY,
 	})
@@ -622,13 +776,24 @@ local function performFinisher(target: Player)
 			+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP * 1.25, 0)
 
 		RagdollService.ApplyKnockbackRagdoll(target, finisherKnockback, nil, true)
-		ReviveService.DownPlayer(target)
+		local lethalImpact: boolean
+		if _warehouseMode then
+			-- Warehouse lives are team-wide; no frostbite/revive state here.
+			-- ReportLethal is the contract: false means the hit was rejected
+			-- (round inactive, input blocked or target is not the Runner).
+			lethalImpact = WarehouseLives.ReportLethal(target, char)
+		else
+			ReviveService.DownPlayer(target)
+			lethalImpact = target:GetAttribute("IsDowned") == true
+		end
 
 		broadcastCombat({
 			Kind = "FinisherImpact",
 			TargetUserId = target.UserId,
 			AttackerPos = mRoot.Position,
 			KnockbackVelocity = finisherKnockback,
+			Listener = _warehouseMode,
+			Lethal = lethalImpact,
 		})
 
 		local remainingAnim = math.max(
@@ -638,10 +803,9 @@ local function performFinisher(target: Player)
 		RoundClock.Wait(remainingAnim)
 	else
 		-- Прервано петардой: жертва спасена из захвата
+		broadcastCombat({ Kind = "FinisherCancel", TargetUserId = target.UserId })
 		if tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
-			local speedMult = target:GetAttribute("SpeedMultiplier")
-			local mult = if typeof(speedMult) == "number" then speedMult else 1
-			tHum.WalkSpeed = 16 * mult
+			tHum.WalkSpeed = restoreWalkSpeed
 			tHum.JumpPower = 50
 		end
 	end
@@ -978,6 +1142,14 @@ end
 
 function MonsterService.Stun(durationSeconds: number?)
 	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
+	if _monsterModel then
+		_monsterModel:SetAttribute("StunDuration", dur)
+	end
+	if _state == "Stunned" then
+		-- A second blast has its own recoil, even though the state name hasn't changed.
+		stateTime = RoundClock.Now()
+		syncMotion()
+	end
 	setState("Stunned")
 	_stunUntil = RoundClock.Now() + dur
 	_chaseTarget = nil
@@ -1003,10 +1175,35 @@ function MonsterService.ResetToFarWaypoint()
 	_chaseTarget = nil
 	_investigateTarget = nil
 	_lastKnownTargetPos = nil
+	_warehouseBreachUntil = 0
+	_warehouseBreachTargetPos = nil
 	mRoot.AssemblyLinearVelocity = Vector3.zero
-	local farPos = getFarthestWaypointPos(Vector3.zero)
+	mModel:SetAttribute("WarehouseBreach", nil)
+	local farPos = getSafeRelocateWaypoint(mRoot.Position, 45)
 	if farPos ~= nil then
 		mModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
+	end
+end
+
+function MonsterService.StartWarehouseBreach(durationSeconds: number?)
+	local duration = durationSeconds or WarehouseLives.BreachDuration
+	_warehouseBreachUntil = RoundClock.Now() + duration
+	_warehouseBreachTargetPos = nil
+	_breachingGate = false
+	_combatLock = false
+	_stunUntil = 0
+	_chaseTarget = nil
+	_investigateTarget = nil
+	_lastKnownTargetPos = nil
+	if _monsterHumanoid ~= nil then
+		_monsterHumanoid.WalkSpeed = 0
+		if _monsterRoot ~= nil then
+			_monsterHumanoid:MoveTo(_monsterRoot.Position)
+		end
+	end
+	setLocomotionTrack(nil)
+	if _monsterModel ~= nil then
+		_monsterModel:SetAttribute("WarehouseBreach", true)
 	end
 end
 
@@ -1043,6 +1240,30 @@ function MonsterService.Start()
 	_monsterHumanoid = clone:FindFirstChildOfClass("Humanoid")
 	_monsterRoot = clone.PrimaryPart
 	clone:SetAttribute("State", _state)
+	stateTime = RoundClock.Now()
+	syncMotion()
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Paused"), function()
+		if not RoundClock.IsPaused() then
+			syncMotion()
+		end
+	end)
+	local function hookPlayer(player: Player)
+		_trove:Connect(player.CharacterAdded, function()
+			_preRagdollWalkSpeed[player] = nil
+		end)
+		_trove:Connect(player:GetAttributeChangedSignal("IsRagdolled"), function()
+			if player:GetAttribute("IsRagdolled") ~= true then
+				_preRagdollWalkSpeed[player] = nil
+			end
+		end)
+	end
+	_trove:Connect(Players.PlayerAdded, hookPlayer)
+	for _, player in ipairs(Players:GetPlayers()) do
+		hookPlayer(player)
+	end
+	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		_preRagdollWalkSpeed[player] = nil
+	end)
 	if _monsterRoot ~= nil then
 		pcall(function()
 			(_monsterRoot :: BasePart):SetNetworkOwner(nil)
@@ -1077,6 +1298,9 @@ function MonsterService.Start()
 			if not isOnDuty() then
 				continue
 			end
+			if isWarehouseBreachActive() then
+				continue
+			end
 			local mRoot = _monsterRoot
 			local hum = _monsterHumanoid
 			if mRoot == nil or hum == nil then
@@ -1085,7 +1309,7 @@ function MonsterService.Start()
 
 			if _state == "Stunned" then
 				if RoundClock.Now() >= _stunUntil then
-					local farPos = getFarthestWaypointPos(mRoot.Position)
+					local farPos = getSafeRelocateWaypoint(mRoot.Position, 40)
 					if farPos ~= nil and _monsterModel ~= nil then
 						_monsterModel:PivotTo(CFrame.new(farPos + Vector3.new(0, 3.5, 0)))
 					end
@@ -1178,6 +1402,15 @@ function MonsterService.Start()
 			end
 			if hum == nil or mRoot == nil then
 				RoundClock.Wait(0.4)
+				continue
+			end
+
+			if isWarehouseBreachActive() then
+				-- The breach visual is local; the server only holds the monster still.
+				hum.WalkSpeed = 0
+				hum:MoveTo(mRoot.Position)
+				setLocomotionTrack(nil)
+				RoundClock.Wait(0.15)
 				continue
 			end
 
@@ -1288,6 +1521,7 @@ function MonsterService.SetWarehouseMode(enabled: boolean)
 end
 
 function MonsterService.Destroy()
+	table.clear(_preRagdollWalkSpeed)
 	_trove:Clean()
 end
 

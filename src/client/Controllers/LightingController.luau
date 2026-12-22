@@ -12,6 +12,8 @@ local Signal = require(ReplicatedStorage.Packages.Signal)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local AudioController = require(script.Parent.AudioController)
+local ArenaArt = require(script.Parent.Parent.Util.ArenaArt)
+local FlashlightView = require(script.Parent.Parent.Util.FlashlightView)
 
 local LightingController = {}
 
@@ -22,13 +24,20 @@ local _trove = Trove.new()
 local _initialized = false
 local _isOn = false
 local _isUpgraded = false
-local _inDarkWarehouse = false
+local _stage: string? = nil
+local _grade: ColorCorrectionEffect? = nil
+local _parkedSky: Atmosphere? = nil
+local _fog = { Color = Lighting.FogColor, Start = Lighting.FogStart, End = Lighting.FogEnd }
 
 local _bodySpotLight: SpotLight? = nil
 local _viewLampPart: Part? = nil
 local _viewSpotLight: SpotLight? = nil
 
 local _baseLighting = {
+	EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+	EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+	ColorShift_Top = Lighting.ColorShift_Top,
+	ExposureCompensation = Lighting.ExposureCompensation,
 	Brightness = Lighting.Brightness,
 	Ambient = Lighting.Ambient,
 	OutdoorAmbient = Lighting.OutdoorAmbient,
@@ -50,21 +59,85 @@ local _baseAtmo: {
 }? =
 	nil
 
-local WAREHOUSE_LIGHTING = {
-	Brightness = 1,
-	Ambient = Color3.fromRGB(62, 76, 98),
-	OutdoorAmbient = Color3.fromRGB(70, 86, 109),
+local rgb = Color3.fromRGB
+local zones = {
+	Zone_Warehouse = "Warehouse",
+	Zone_Cabin = "Cabin",
+	Zone_ArchiveArena = "Archive",
+	Zone_RadioTower = "RadioTower",
 }
 
-local WAREHOUSE_ATMO = {
-	Density = 0.48,
-	Offset = 0.10,
-	Color = Color3.fromRGB(103, 136, 171),
-	Decay = Color3.fromRGB(36, 52, 72),
-	Haze = 2.1,
+local profiles = {
+	Warehouse = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.33,
+			EnvironmentDiffuseScale = 0.12,
+			ExposureCompensation = -0.39,
+			ColorShift_Top = rgb(24, 31, 36),
+			Brightness = 0.21,
+			Ambient = rgb(24, 29, 33),
+			OutdoorAmbient = rgb(36, 43, 48),
+		},
+		Grade = { Saturation = -0.39, Contrast = 0.085, TintColor = rgb(230, 242, 255) },
+	},
+	Cabin = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.34,
+			EnvironmentDiffuseScale = 0.22,
+			ExposureCompensation = -0.24,
+			ColorShift_Top = rgb(28, 38, 52),
+			Brightness = 0.28,
+			Ambient = rgb(24, 26, 32),
+			OutdoorAmbient = rgb(36, 48, 66),
+		},
+		Air = {
+			Density = 0.44,
+			Offset = 0.10,
+			Color = rgb(92, 114, 138),
+			Decay = rgb(34, 46, 64),
+			Haze = 1.65,
+		},
+		Grade = { Saturation = -0.26, Contrast = 0.10, TintColor = rgb(242, 246, 255) },
+	},
+	Archive = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.32,
+			EnvironmentDiffuseScale = 0.18,
+			ExposureCompensation = -0.32,
+			ColorShift_Top = rgb(22, 32, 28),
+			Brightness = 0.24,
+			Ambient = rgb(20, 26, 23),
+			OutdoorAmbient = rgb(28, 36, 33),
+		},
+		Air = {
+			Density = 0.36,
+			Offset = 0.12,
+			Color = rgb(88, 104, 94),
+			Decay = rgb(36, 44, 38),
+			Haze = 1.15,
+		},
+		Grade = { Saturation = -0.24, Contrast = 0.11, TintColor = rgb(238, 250, 240) },
+	},
+	-- The cart's snow effect already adds contrast and a cold tint.
+	RadioTower = {
+		Lighting = {
+			Brightness = 0.78,
+			Ambient = rgb(57, 64, 73),
+			OutdoorAmbient = rgb(76, 85, 97),
+		},
+		Air = {
+			Density = 0.41,
+			Offset = 0.16,
+			Color = rgb(155, 167, 178),
+			Decay = rgb(80, 91, 107),
+			Haze = 1.4,
+		},
+		Grade = { Saturation = -0.43, Contrast = 0, TintColor = rgb(254, 254, 255) },
+	},
 }
 
 local function applyBeamSpecs(light: SpotLight, isLocalViewLight: boolean)
+	light.Shadows = isLocalViewLight and _stage == "Warehouse"
 	if _isUpgraded then
 		light.Range = 64
 		light.Angle = 76
@@ -75,6 +148,11 @@ local function applyBeamSpecs(light: SpotLight, isLocalViewLight: boolean)
 		light.Angle = 62
 		light.Brightness = if isLocalViewLight then 2.8 else 1.0
 		light.Color = Color3.fromRGB(255, 240, 205)
+	end
+	if _stage == "Warehouse" then
+		light.Color = rgb(237, 246, 255)
+		light.Angle = if _isUpgraded then 64 else 53
+		light.Brightness = if isLocalViewLight then (if _isUpgraded then 5.2 else 4.2) else 0.48
 	end
 end
 
@@ -129,45 +207,77 @@ local function attachToCharacter(character: Model)
 	_bodySpotLight = light
 end
 
-local function applyWarehouseDarkness(inWarehouse: boolean)
-	if _inDarkWarehouse == inWarehouse then
+local function applyStage(stage: string?)
+	if _stage == stage then
 		return
 	end
-	_inDarkWarehouse = inWarehouse
+	_stage = stage
+	if _viewSpotLight then
+		applyBeamSpecs(_viewSpotLight, true)
+	end
+	if _bodySpotLight then
+		applyBeamSpecs(_bodySpotLight, false)
+	end
 
 	local tweenInfo = TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	local targetLighting = if inWarehouse then WAREHOUSE_LIGHTING else _baseLighting
-	TweenService:Create(Lighting, tweenInfo, {
-		Brightness = targetLighting.Brightness,
-		Ambient = targetLighting.Ambient,
-		OutdoorAmbient = targetLighting.OutdoorAmbient,
-	}):Play()
+	local profile = if stage then profiles[stage] else nil
+	local values: { [string]: any } = table.clone(_baseLighting) :: any
+	if profile then
+		for k, v in profile.Lighting do
+			values[k] = v
+		end
+	end
+	TweenService:Create(Lighting, tweenInfo, values):Play()
+	if _grade then
+		local neutral = { Saturation = 0, Contrast = 0, TintColor = Color3.new(1, 1, 1) }
+		TweenService:Create(_grade, tweenInfo, if profile then profile.Grade else neutral):Play()
+	end
 
+	-- A short indoor sightline needs distance fog. Atmosphere overrides fog while parented.
+	if stage == "Warehouse" then
+		_fog = { Color = Lighting.FogColor, Start = Lighting.FogStart, End = Lighting.FogEnd }
+		_parkedSky = Lighting:FindFirstChildOfClass("Atmosphere")
+		if _parkedSky then
+			_parkedSky.Parent = nil
+		end
+		Lighting.FogColor = rgb(48, 64, 73)
+		Lighting.FogStart = 14
+		Lighting.FogEnd = 160
+		return
+	end
+	Lighting.FogColor = _fog.Color
+	Lighting.FogStart = _fog.Start
+	Lighting.FogEnd = _fog.End
+	if _parkedSky then
+		_parkedSky.Parent = Lighting
+		_parkedSky = nil
+	end
 	local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
 	if atmo ~= nil and _baseAtmo ~= nil then
-		local targetAtmo = if inWarehouse then WAREHOUSE_ATMO else _baseAtmo
-		TweenService:Create(atmo, tweenInfo, {
-			Density = targetAtmo.Density,
-			Offset = targetAtmo.Offset,
-			Color = targetAtmo.Color,
-			Decay = targetAtmo.Decay,
-			Haze = targetAtmo.Haze,
-		}):Play()
+		TweenService:Create(atmo, tweenInfo, if profile then profile.Air else _baseAtmo):Play()
 	end
 end
 
 local function evaluateZoneDarkness()
-	local localPlayer = Players.LocalPlayer
-	local zoneAttr = localPlayer:GetAttribute("CurrentZone")
-	local inWarehouse = zoneAttr == "Zone_Warehouse"
-	if not inWarehouse then
-		local char = localPlayer.Character
-		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-		if root ~= nil and root:IsA("BasePart") and root.Position.Z < -280 then
-			inWarehouse = true
+	local player = Players.LocalPlayer
+	if player:GetAttribute("InElevator") or Workspace:GetAttribute("FinaleActive") then
+		return applyStage(nil)
+	end
+	local target = player:GetAttribute("ObservingUserId")
+	if player:GetAttribute("IsSpectatorHost") and typeof(target) == "number" then
+		player = Players:GetPlayerByUserId(target) or player
+	end
+	local role = player:GetAttribute("WarehouseRole")
+	if typeof(role) == "string" and role ~= "" then
+		return applyStage("Warehouse")
+	end
+	for _, stage in { "Cabin", "Archive", "RadioTower" } do
+		if player:GetAttribute("In" .. stage .. "Minigame") then
+			return applyStage(stage)
 		end
 	end
-	applyWarehouseDarkness(inWarehouse)
+	local zone = player:GetAttribute("CurrentZone")
+	applyStage(if typeof(zone) == "string" then zones[zone] else nil)
 end
 
 function LightingController.IsFlashlightOn(): boolean
@@ -175,7 +285,7 @@ function LightingController.IsFlashlightOn(): boolean
 end
 
 function LightingController.IsInDarkWarehouse(): boolean
-	return _inDarkWarehouse
+	return _stage == "Warehouse"
 end
 
 function LightingController.SetFlashlightEnabled(enabled: boolean)
@@ -229,6 +339,10 @@ function LightingController.Init()
 	_initialized = true
 
 	_baseLighting = {
+		EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+		EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+		ColorShift_Top = Lighting.ColorShift_Top,
+		ExposureCompensation = Lighting.ExposureCompensation,
 		Brightness = Lighting.Brightness,
 		Ambient = Lighting.Ambient,
 		OutdoorAmbient = Lighting.OutdoorAmbient,
@@ -246,6 +360,13 @@ function LightingController.Init()
 end
 
 function LightingController.Start()
+	local grade = Instance.new("ColorCorrectionEffect")
+	grade.Name = "StationArenaGrade"
+	grade.Parent = Lighting
+	_grade = grade
+	_trove:Add(grade)
+	ArenaArt.Start(_trove)
+	FlashlightView.Start(_trove, LightingController.IsFlashlightOn)
 	_trove:Add(LightingController.FlashlightChanged)
 	_trove:Add(LightingController.BatteryEmpty)
 	ensureViewFlashlight()
@@ -296,7 +417,19 @@ function LightingController.Start()
 		end
 	end)
 
-	_trove:Connect(localPlayer:GetAttributeChangedSignal("CurrentZone"), evaluateZoneDarkness)
+	for _, key in
+		{
+			"CurrentZone",
+			"WarehouseRole",
+			"InCabinMinigame",
+			"InArchiveMinigame",
+			"InRadioTowerMinigame",
+			"InElevator",
+			"ObservingUserId",
+		}
+	do
+		_trove:Connect(localPlayer:GetAttributeChangedSignal(key), evaluateZoneDarkness)
+	end
 	_trove:Add(task.spawn(function()
 		while true do
 			task.wait(0.4)
@@ -317,7 +450,8 @@ function LightingController.Start()
 end
 
 function LightingController.Destroy()
-	applyWarehouseDarkness(false)
+	applyStage(nil)
+	_grade = nil
 	_trove:Clean()
 end
 

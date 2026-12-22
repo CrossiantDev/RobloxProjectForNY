@@ -9,6 +9,7 @@ local REMOTES_FOLDER_NAME = "Remotes"
 local RemoteNames = {}
 
 RemoteNames.Events = {
+	Elevator = "Elevator",
 	MatchStateChanged = "MatchStateChanged",
 	CurrencyChanged = "CurrencyChanged",
 	InventoryChanged = "InventoryChanged",
