@@ -636,7 +636,7 @@ local function spawnZoneMonster(
 		sl.Shadows = false
 		sl.Parent = root
 		table.insert(spotLights, sl)
-	elseif isUnderwater then
+	elseif isUnderwater and model:FindFirstChild("LureGlow", true) == nil then
 		local pl = Instance.new("PointLight")
 		pl.Name = "LureLight"
 		pl.Color = Color3.fromRGB(110, 245, 220)
@@ -903,6 +903,9 @@ local function stepMonsters(dt: number, now: number)
 			m.Model:SetAttribute("KfsLocoClip", locoClip)
 			if m.IsBeacon then
 				local baseSpd = if locoClip == "Run" then 15.0 else 3.6
+				m.Model:SetAttribute("KfsLocoSpeed", math.clamp(speed / baseSpd, 0.7, 1.8))
+			elseif zone == "Zone2_Boiler" then
+				local baseSpd = if locoClip == "Run" then 13.0 else 4.0
 				m.Model:SetAttribute("KfsLocoSpeed", math.clamp(speed / baseSpd, 0.7, 1.8))
 			else
 				m.Model:SetAttribute("KfsLocoSpeed", 1)
