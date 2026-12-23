@@ -47,6 +47,9 @@ local ANIM_FOLDERS = {
 	"Linekeeper66Animations",
 	"Archivist66Animations",
 	"ArchiveMonsterAnimations",
+	"Beacon66Animations",
+	"CoolantEel66Animations",
+	"BoilerStalker66Animations",
 }
 
 local MIXAMO_FLIP_FOLDERS: { [string]: boolean } = {
@@ -58,6 +61,9 @@ local MIXAMO_FLIP_FOLDERS: { [string]: boolean } = {
 local SCALE_POSITION_FOLDERS: { [string]: boolean } = {
 	Linekeeper66Animations = true,
 	Archivist66Animations = true,
+	Beacon66Animations = true,
+	CoolantEel66Animations = true,
+	BoilerStalker66Animations = true,
 }
 
 local ROOT_HIP_BONE = "mixamorig:Hips"

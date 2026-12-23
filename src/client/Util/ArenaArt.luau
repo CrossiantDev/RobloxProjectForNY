@@ -10,9 +10,8 @@ local Listener = require(script.Parent.Listener)
 local ArenaArt = {}
 local stages: { [string]: string } = {
 	Warehouse = "Warehouse",
-	-- CabinArena (v306) и ArchiveArena (v324, Fonds66) оформлены PBR-мешами и авторским светом,
-	-- поэтому OutpostArt их не перекрашивает.
-	RadioTowerArena = "RadioTower",
+	-- CabinArena (v306), ArchiveArena (v324, Fonds66) и RadioTowerArena (v341, Реакторный блок V2)
+	-- оформлены PBR-мешами и авторским светом, поэтому OutpostArt их не перекрашивает.
 }
 
 local function bind(scope: any, map: Instance)

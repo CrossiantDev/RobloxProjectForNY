@@ -54,12 +54,12 @@ ElevatorConfig.Stops = {
 	},
 	RadioTower = {
 		Number = "04",
-		Title = "РАДИОВЫШКА",
-		Sign = "ДЕПО",
-		Accent = Color3.fromRGB(113, 205, 255),
-		Wall = Color3.fromRGB(46, 67, 98),
-		Trim = Color3.fromRGB(26, 36, 61),
-		Lamp = Color3.fromRGB(153, 208, 255),
+		Title = "РЕАКТОРНЫЙ БЛОК",
+		Sign = "БЛОК 66",
+		Accent = Color3.fromRGB(240, 174, 88),
+		Wall = Color3.fromRGB(54, 48, 42),
+		Trim = Color3.fromRGB(32, 28, 24),
+		Lamp = Color3.fromRGB(255, 198, 122),
 	},
 } :: { [string]: Stop }
 

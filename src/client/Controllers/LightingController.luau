@@ -118,21 +118,81 @@ local profiles = {
 		},
 		Grade = { Saturation = -0.24, Contrast = 0.11, TintColor = rgb(238, 250, 240) },
 	},
-	-- The cart's snow effect already adds contrast and a cold tint.
 	RadioTower = {
 		Lighting = {
-			Brightness = 0.78,
-			Ambient = rgb(57, 64, 73),
-			OutdoorAmbient = rgb(76, 85, 97),
+			EnvironmentSpecularScale = 0.34,
+			EnvironmentDiffuseScale = 0.20,
+			ExposureCompensation = -0.22,
+			ColorShift_Top = rgb(30, 26, 22),
+			Brightness = 0.34,
+			Ambient = rgb(28, 25, 22),
+			OutdoorAmbient = rgb(36, 34, 30),
 		},
 		Air = {
-			Density = 0.41,
-			Offset = 0.16,
-			Color = rgb(155, 167, 178),
-			Decay = rgb(80, 91, 107),
-			Haze = 1.4,
+			Density = 0.32,
+			Offset = 0.14,
+			Color = rgb(110, 104, 92),
+			Decay = rgb(44, 40, 34),
+			Haze = 1.1,
 		},
-		Grade = { Saturation = -0.43, Contrast = 0, TintColor = rgb(254, 254, 255) },
+		Grade = { Saturation = -0.22, Contrast = 0.12, TintColor = rgb(252, 240, 224) },
+	},
+	ReactorCooling = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.30,
+			EnvironmentDiffuseScale = 0.18,
+			ExposureCompensation = -0.34,
+			ColorShift_Top = rgb(16, 32, 36),
+			Brightness = 0.24,
+			Ambient = rgb(14, 28, 30),
+			OutdoorAmbient = rgb(18, 38, 42),
+		},
+		Air = {
+			Density = 0.52,
+			Offset = 0.08,
+			Color = rgb(52, 96, 102),
+			Decay = rgb(16, 38, 42),
+			Haze = 2.0,
+		},
+		Grade = { Saturation = -0.18, Contrast = 0.14, TintColor = rgb(206, 242, 246) },
+	},
+	ReactorBoiler = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.30,
+			EnvironmentDiffuseScale = 0.16,
+			ExposureCompensation = -0.36,
+			ColorShift_Top = rgb(32, 20, 14),
+			Brightness = 0.22,
+			Ambient = rgb(26, 18, 14),
+			OutdoorAmbient = rgb(34, 24, 18),
+		},
+		Air = {
+			Density = 0.46,
+			Offset = 0.10,
+			Color = rgb(104, 76, 56),
+			Decay = rgb(42, 26, 18),
+			Haze = 1.7,
+		},
+		Grade = { Saturation = -0.20, Contrast = 0.16, TintColor = rgb(255, 224, 196) },
+	},
+	ReactorSwitchgear = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.28,
+			EnvironmentDiffuseScale = 0.10,
+			ExposureCompensation = -0.52,
+			ColorShift_Top = rgb(18, 14, 10),
+			Brightness = 0.14,
+			Ambient = rgb(12, 10, 8),
+			OutdoorAmbient = rgb(14, 12, 10),
+		},
+		Air = {
+			Density = 0.58,
+			Offset = 0.06,
+			Color = rgb(64, 52, 32),
+			Decay = rgb(14, 10, 6),
+			Haze = 2.4,
+		},
+		Grade = { Saturation = -0.15, Contrast = 0.28, TintColor = rgb(255, 232, 190) },
 	},
 }
 
@@ -273,6 +333,16 @@ local function evaluateZoneDarkness()
 	end
 	for _, stage in { "Cabin", "Archive", "RadioTower" } do
 		if player:GetAttribute("In" .. stage .. "Minigame") then
+			if stage == "RadioTower" then
+				local sub = player:GetAttribute("ReactorSubZone")
+				if sub == "Zone1_Cooling" then
+					return applyStage("ReactorCooling")
+				elseif sub == "Zone2_Boiler" then
+					return applyStage("ReactorBoiler")
+				elseif sub == "Zone3_Switchgear" then
+					return applyStage("ReactorSwitchgear")
+				end
+			end
 			return applyStage(stage)
 		end
 	end
@@ -424,6 +494,7 @@ function LightingController.Start()
 			"InCabinMinigame",
 			"InArchiveMinigame",
 			"InRadioTowerMinigame",
+			"ReactorSubZone",
 			"InElevator",
 			"ObservingUserId",
 		}
