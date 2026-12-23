@@ -76,11 +76,14 @@ type MonsterEntry = {
 	StunUntil: number,
 	KillUntil: number,
 	PeekUntil: number,
+	RunStartUntil: number,
+	HadTarget: boolean,
 	LastPathAt: number,
 	PathPoints: { Vector3 },
 	PathIdx: number,
 	IsUnderwater: boolean,
-	SpotLight: SpotLight?,
+	IsBeacon: boolean,
+	SpotLights: { SpotLight },
 }
 
 local _serviceTrove = Trove.new()
@@ -602,8 +605,18 @@ local function spawnZoneMonster(
 		model:PivotTo(CFrame.new(spawnPos + Vector3.new(0, if isUnderwater then 0 else 4.2, 0)))
 	end
 
-	local spot: SpotLight? = nil
-	if zone == "Zone3_Switchgear" then
+	local spotLights: { SpotLight } = {}
+	local isBeacon = (
+		zone == "Zone3_Switchgear"
+		and template ~= nil
+		and template.Name == "Beacon66"
+	)
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("SpotLight") then
+			table.insert(spotLights, d)
+		end
+	end
+	if zone == "Zone3_Switchgear" and #spotLights == 0 then
 		local sl = Instance.new("SpotLight")
 		sl.Name = "BeaconSpill"
 		sl.Face = Enum.NormalId.Front
@@ -613,7 +626,7 @@ local function spawnZoneMonster(
 		sl.Angle = 42
 		sl.Shadows = false
 		sl.Parent = root
-		spot = sl
+		table.insert(spotLights, sl)
 	elseif isUnderwater then
 		local pl = Instance.new("PointLight")
 		pl.Name = "LureLight"
@@ -637,12 +650,43 @@ local function spawnZoneMonster(
 		StunUntil = 0,
 		KillUntil = 0,
 		PeekUntil = 0,
+		RunStartUntil = 0,
+		HadTarget = false,
 		LastPathAt = 0,
 		PathPoints = {},
 		PathIdx = 1,
 		IsUnderwater = isUnderwater,
-		SpotLight = spot,
+		IsBeacon = isBeacon,
+		SpotLights = spotLights,
 	}
+end
+
+local function setBeaconLights(
+	lights: { SpotLight },
+	brightness: number,
+	color: Color3,
+	range: number?,
+	angle: number?
+)
+	for _, sl in ipairs(lights) do
+		if sl.Parent ~= nil then
+			sl.Brightness = brightness
+			sl.Color = color
+			if range ~= nil then
+				sl.Range = range
+			end
+			if angle ~= nil then
+				sl.Angle = angle
+			end
+		end
+	end
+end
+
+local function triggerAction(model: Model, clip: string, loop: boolean)
+	local seq = (tonumber(model:GetAttribute("KfsActionSeq")) or 0) + 1
+	model:SetAttribute("KfsActionSeq", seq)
+	model:SetAttribute("KfsActionClip", clip)
+	model:SetAttribute("KfsActionLoop", loop)
 end
 
 local function stepMonsters(dt: number, now: number)
@@ -651,9 +695,15 @@ local function stepMonsters(dt: number, now: number)
 			continue
 		end
 		if now < m.StunUntil then
+			m.HadTarget = false
 			m.Model:SetAttribute("KfsLocoClip", if m.IsUnderwater then "Swim" else "Walk")
-			m.Model:SetAttribute("KfsActionClip", "Stunned")
-			m.Model:SetAttribute("KfsActionLoop", true)
+			if m.Model:GetAttribute("KfsActionClip") ~= "Stunned" then
+				triggerAction(m.Model, "Stunned", true)
+			end
+			if #m.SpotLights > 0 then
+				local flick = if math.sin(now * 26) > 0 then 0.25 else 0.0
+				setBeaconLights(m.SpotLights, flick, Color3.fromRGB(255, 208, 139))
+			end
 			if m.Humanoid ~= nil then
 				m.Humanoid.WalkSpeed = 0
 			end
@@ -661,6 +711,9 @@ local function stepMonsters(dt: number, now: number)
 		elseif m.Model:GetAttribute("KfsActionClip") == "Stunned" then
 			m.Model:SetAttribute("KfsActionClip", "")
 			m.Model:SetAttribute("KfsActionLoop", false)
+			if #m.SpotLights > 0 then
+				setBeaconLights(m.SpotLights, 1.65, Color3.fromRGB(255, 208, 139), 32, 38)
+			end
 		end
 
 		if now < m.KillUntil then
@@ -695,24 +748,82 @@ local function stepMonsters(dt: number, now: number)
 			end
 		end
 
+		-- Специальное поведение Beacon66 при первом обнаружении: Peek (1.35 с) -> RunStart (0.5 с) -> Run
+		if m.IsBeacon then
+			if targetPlayer ~= nil and targetPos ~= nil and not m.HadTarget and bestDist > 9 then
+				m.HadTarget = true
+				m.PeekUntil = now + 1.35
+				m.RunStartUntil = m.PeekUntil + 0.5
+				triggerAction(m.Model, "Peek", false)
+				setBeaconLights(m.SpotLights, 2.8, Color3.fromRGB(255, 236, 178), 44, 34)
+				playSoundAt(m.Root, AudioConfig.Sfx.MonsterGrowl.SoundId, 0.85, 0.78)
+			elseif targetPlayer == nil then
+				if m.HadTarget then
+					m.HadTarget = false
+					setBeaconLights(m.SpotLights, 1.65, Color3.fromRGB(255, 208, 139), 32, 38)
+				end
+			end
+
+			if now < m.PeekUntil then
+				if m.Humanoid ~= nil then
+					m.Humanoid.WalkSpeed = 0
+				end
+				if targetPos ~= nil then
+					local look = Vector3.new(targetPos.X, m.Root.Position.Y, targetPos.Z)
+					if (look - m.Root.Position).Magnitude > 0.5 then
+						m.Model:PivotTo(CFrame.lookAt(m.Root.Position, look))
+					end
+				end
+				continue
+			elseif now < m.RunStartUntil then
+				if m.Model:GetAttribute("KfsActionClip") ~= "RunStart" then
+					triggerAction(m.Model, "RunStart", false)
+				end
+				if m.Humanoid ~= nil then
+					m.Humanoid.WalkSpeed = 9.0
+				end
+			end
+		end
+
 		-- Захват при контакте
 		if
 			targetPlayer ~= nil
 			and targetPos ~= nil
-			and bestDist <= (if m.IsUnderwater then 7.2 else 6.4)
+			and bestDist <= (if m.IsUnderwater then 7.2 else 6.6)
 		then
-			m.KillUntil = now + 2.4
-			local seq = (tonumber(m.Model:GetAttribute("KfsActionSeq")) or 0) + 1
-			m.Model:SetAttribute("KfsActionSeq", seq)
-			m.Model:SetAttribute("KfsActionClip", "Kill")
-			m.Model:SetAttribute("KfsActionLoop", false)
-			playSoundAt(m.Root, AudioConfig.Sfx.MonsterHit.SoundId, 0.9, 0.9)
+			local killDur = if m.IsBeacon then 3.0 else 2.4
+			local impactDelay = if m.IsBeacon then 0.90 else 0.35
+			m.KillUntil = now + killDur
+			m.HadTarget = false
+			triggerAction(m.Model, "Kill", false)
+			playSoundAt(
+				m.Root,
+				AudioConfig.Sfx.MonsterHit.SoundId,
+				0.9,
+				if m.IsBeacon then 0.82 else 0.9
+			)
 			local victim = targetPlayer
 			_playerRepairing[victim] = nil
-			RoundLifecycle.Delay(0.35, function()
+
+			if m.IsBeacon and #m.SpotLights > 0 then
+				RoundLifecycle.Delay(0.45, function()
+					setBeaconLights(m.SpotLights, 3.2, Color3.fromRGB(255, 240, 194), 24, 34)
+				end)
+				RoundLifecycle.Delay(0.90, function()
+					setBeaconLights(m.SpotLights, 5.8, Color3.fromRGB(255, 250, 222), 20, 42)
+					playSoundAt(m.Root, AudioConfig.Sfx.EmpBlast.SoundId, 0.85, 0.72)
+				end)
+				RoundLifecycle.Delay(1.25, function()
+					setBeaconLights(m.SpotLights, 3.8, Color3.fromRGB(255, 156, 51), 18, 40)
+				end)
+				RoundLifecycle.Delay(2.30, function()
+					setBeaconLights(m.SpotLights, 1.65, Color3.fromRGB(255, 208, 139), 32, 38)
+				end)
+			end
+
+			RoundLifecycle.Delay(impactDelay, function()
 				if _active and victim.Parent == Players and not ReviveService.IsDowned(victim) then
 					ReviveService.DownPlayer(victim)
-					-- Если обморозило под водой, мягко поднимаем к ближайшему воздушному карману
 					if m.IsUnderwater and #_airPockets > 0 and victim.Character ~= nil then
 						local bestPocket = _airPockets[1]
 						local bestD = math.huge
@@ -728,7 +839,6 @@ local function stepMonsters(dt: number, now: number)
 							victim.Character:PivotTo(CFrame.new(bestPocket.Position))
 						end
 					end
-					-- Отводим монстра на дальний вейпоинт, чтобы дать шанс поднять союзника
 					m.TargetIndex = math.random(1, #m.Waypoints)
 				end
 			end)
@@ -760,9 +870,18 @@ local function stepMonsters(dt: number, now: number)
 
 			local speed = if targetPos ~= nil
 				then (if zone == "Zone3_Switchgear" then 15.0 else 13.5)
-				else (if zone == "Zone3_Switchgear" then 7.5 else 7.0)
-			m.Humanoid.WalkSpeed = speed
-			m.Model:SetAttribute("KfsLocoClip", if targetPos ~= nil then "Run" else "Walk")
+				else (if m.IsBeacon then 5.4 else 7.0)
+			if not (m.IsBeacon and now < m.RunStartUntil) then
+				m.Humanoid.WalkSpeed = speed
+			end
+			local locoClip = if targetPos ~= nil then "Run" else "Walk"
+			m.Model:SetAttribute("KfsLocoClip", locoClip)
+			if m.IsBeacon then
+				local baseSpd = if locoClip == "Run" then 15.0 else 3.6
+				m.Model:SetAttribute("KfsLocoSpeed", math.clamp(speed / baseSpd, 0.7, 1.8))
+			else
+				m.Model:SetAttribute("KfsLocoSpeed", 1)
+			end
 
 			if now - m.LastPathAt >= 0.75 then
 				m.LastPathAt = now
@@ -870,7 +989,7 @@ local function finishRound(victory: boolean, reason: string, returningAfterWipe:
 			Result = "Victory",
 			Notice = reason,
 		})
-		DialogueService.TriggerVictoryQuip("RadioTower", team[1])
+		DialogueService.TriggerVictoryQuip("RadioTower", team)
 		RoundLifecycle.Delay(2.0, function()
 			ReviveService.ResetAllToHub(team)
 		end)
@@ -891,7 +1010,7 @@ local function finishRound(victory: boolean, reason: string, returningAfterWipe:
 			Notice = reason,
 		})
 		if not wasAborted then
-			DialogueService.TriggerDefeatTaunt("RadioTower", team[1])
+			DialogueService.TriggerDefeatTaunt("RadioTower", team)
 		end
 		if not returningAfterWipe then
 			ReviveService.ResetAllToHub(team)
