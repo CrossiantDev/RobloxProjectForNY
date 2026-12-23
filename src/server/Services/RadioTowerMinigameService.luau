@@ -405,6 +405,9 @@ local function triggerFaultZ1()
 	local idx = math.random(1, #_coolingValves)
 	_activeCoolingValveIdx = idx
 	setValveFaultVisual(_coolingValves[idx], true)
+	if _coreGlow ~= nil then
+		playSoundAt(_coreGlow, AudioConfig.Sfx.ReactorAlarm.SoundId, 0.72, 1.0)
+	end
 	updateReactorVisuals()
 	broadcastState({
 		Notice = "Авария в Зоне 1 (Охлаждение): заклинил подводный вентиль ("
@@ -423,6 +426,9 @@ local function triggerFaultZ2()
 	setValveFaultVisual(_boilerValves[idx], true)
 	for _, pe in ipairs(_steamEmitters) do
 		pe.Rate = 18
+	end
+	if _coreGlow ~= nil then
+		playSoundAt(_coreGlow, AudioConfig.Sfx.ReactorAlarm.SoundId, 0.72, 1.05)
 	end
 	updateReactorVisuals()
 	broadcastState({
@@ -443,6 +449,9 @@ local function triggerFaultZ3()
 		setPanelFaultVisual(pEntry, true)
 	end
 	spawnFusePickup()
+	if _coreGlow ~= nil then
+		playSoundAt(_coreGlow, AudioConfig.Sfx.ReactorAlarm.SoundId, 0.8, 0.92)
+	end
 	updateReactorVisuals()
 	broadcastState({
 		Notice = "Авария в Зоне 3 (Электрощитовая): выбит предохранитель! Номер щитка горит на табло в Зоне 0.",
@@ -640,6 +649,21 @@ local function spawnZoneMonster(
 	model.Parent = Workspace
 	_roundTrove:Add(model)
 
+	-- Постоянный тусклый электрогул от головы-прожектора Beacon66
+	if isBeacon then
+		local buzzSpec = AudioConfig.Sfx.BeaconHeadBuzz
+		if buzzSpec ~= nil then
+			local buzz = Instance.new("Sound")
+			buzz.Name = "BeaconHeadBuzz"
+			buzz.SoundId = buzzSpec.SoundId
+			buzz.Volume = buzzSpec.Volume
+			buzz.Looped = true
+			buzz.RollOffMaxDistance = buzzSpec.RollOffMaxDistance or 72
+			buzz.Parent = root
+			buzz:Play()
+		end
+	end
+
 	_monsters[zone] = {
 		Zone = zone,
 		Model = model,
@@ -756,7 +780,7 @@ local function stepMonsters(dt: number, now: number)
 				m.RunStartUntil = m.PeekUntil + 0.5
 				triggerAction(m.Model, "Peek", false)
 				setBeaconLights(m.SpotLights, 2.8, Color3.fromRGB(255, 236, 178), 44, 34)
-				playSoundAt(m.Root, AudioConfig.Sfx.MonsterGrowl.SoundId, 0.85, 0.78)
+				playSoundAt(m.Root, AudioConfig.Sfx.BeaconPeek.SoundId, 0.92, 1.0)
 			elseif targetPlayer == nil then
 				if m.HadTarget then
 					m.HadTarget = false
@@ -796,12 +820,13 @@ local function stepMonsters(dt: number, now: number)
 			m.KillUntil = now + killDur
 			m.HadTarget = false
 			triggerAction(m.Model, "Kill", false)
-			playSoundAt(
-				m.Root,
-				AudioConfig.Sfx.MonsterHit.SoundId,
-				0.9,
-				if m.IsBeacon then 0.82 else 0.9
-			)
+			if m.IsBeacon then
+				playSoundAt(m.Root, AudioConfig.Sfx.BeaconKill.SoundId, 0.95, 1.0)
+			elseif m.IsUnderwater then
+				playSoundAt(m.Root, AudioConfig.Sfx.EelLunge.SoundId, 0.92, 1.0)
+			else
+				playSoundAt(m.Root, AudioConfig.Sfx.MonsterHit.SoundId, 0.9, 0.9)
+			end
 			local victim = targetPlayer
 			_playerRepairing[victim] = nil
 
@@ -978,6 +1003,9 @@ local function finishRound(victory: boolean, reason: string, returningAfterWipe:
 	RoundLifecycle.Finish("RadioTower")
 
 	if victory then
+		if _coreGlow ~= nil then
+			playSoundAt(_coreGlow, AudioConfig.Sfx.ReactorPowerup.SoundId, 0.9, 1.0)
+		end
 		GameStateService.MarkStageCompleted(3)
 		for _, p in ipairs(team) do
 			if p.Parent == Players then
@@ -1164,7 +1192,7 @@ local function bindHelpConsole(hubFolder: Instance)
 			end
 			local bp = console:FindFirstChild("HelpCoolingPart", true)
 			if bp ~= nil and bp:IsA("BasePart") then
-				playSoundAt(bp, AudioConfig.Sfx.RadarBeep.SoundId, 0.85, 0.85)
+				playSoundAt(bp, AudioConfig.Sfx.SonarPing.SoundId, 0.88, 1.0)
 			end
 			broadcastState({
 				Notice = player.DisplayName
@@ -1194,7 +1222,7 @@ local function bindHelpConsole(hubFolder: Instance)
 			end
 			local bp = console:FindFirstChild("HelpBoilerPart", true)
 			if bp ~= nil and bp:IsA("BasePart") then
-				playSoundAt(bp, AudioConfig.Sfx.EmpCharge.SoundId, 0.85, 0.9)
+				playSoundAt(bp, AudioConfig.Sfx.SteamVent.SoundId, 0.88, 1.0)
 			end
 			broadcastState({
 				Notice = player.DisplayName
@@ -1228,7 +1256,10 @@ local function bindHelpConsole(hubFolder: Instance)
 			end
 			local bp = console:FindFirstChild("HelpSwitchgearPart", true)
 			if bp ~= nil and bp:IsA("BasePart") then
-				playSoundAt(bp, AudioConfig.Sfx.EmpBlast.SoundId, 0.9, 1.0)
+				playSoundAt(bp, AudioConfig.Sfx.BeaconStun.SoundId, 0.92, 1.0)
+			end
+			if beacon ~= nil then
+				playSoundAt(beacon.Root, AudioConfig.Sfx.BeaconStun.SoundId, 0.95, 1.0)
 			end
 			broadcastState({
 				Notice = player.DisplayName
@@ -1701,7 +1732,7 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 						_faultsFixed += 1
 						_heat = math.min(100, _heat + REPAIR_HEAT_BONUS_Z3)
 						_nextFaultZ3 = RoundClock.Now() + FAULT_INTERVAL_Z3
-						playSoundAt(bp, AudioConfig.Sfx.Victory.SoundId, 0.8, 1.15)
+						playSoundAt(bp, AudioConfig.Sfx.FuseInsert.SoundId, 0.9, 1.0)
 						updateReactorVisuals()
 						broadcastState({
 							Notice = string.format(

@@ -10,6 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
@@ -1081,6 +1082,28 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 		end
 		local strikeClip = if _isLinekeeper then "BreakWindow" else "Attack"
 		local strikeSpeed = if _isLinekeeper then 1.0 else 1.2
+		if _isLinekeeper then
+			local plankSpec = AudioConfig.Sfx.PlankBreak
+			if plankSpec ~= nil then
+				local targetRoot = _monsterRoot
+				RoundClock.Delay(0.32, function()
+					if _active and targetRoot ~= nil and targetRoot.Parent ~= nil then
+						local ps = Instance.new("Sound")
+						ps.SoundId = plankSpec.SoundId
+						ps.Volume = plankSpec.Volume
+						ps.PlaybackSpeed = 0.95 + math.random() * 0.1
+						ps.RollOffMaxDistance = plankSpec.RollOffMaxDistance or 100
+						ps.Parent = targetRoot
+						ps:Play()
+						task.delay(3.5, function()
+							if ps.Parent ~= nil then
+								ps:Destroy()
+							end
+						end)
+					end
+				end)
+			end
+		end
 		local mPos = _monsterRoot.Position
 		if _isLinekeeper and _moveGoal then
 			mPos = Vector3.new(_moveGoal.X, _moveGoal.Y + YARD_OFFSET, _moveGoal.Z)
@@ -1161,6 +1184,20 @@ function CabinMonsterService.PlayWindowCrawl(
 	mRoot.Anchored = true
 	mModel:PivotTo(CFrame.lookAt(startPos, startPos + dir))
 	playActionTrack("CrawlWindow", 1.0)
+	local crawlSpec = AudioConfig.Sfx.WindowCrawl
+	if crawlSpec ~= nil then
+		local cs = Instance.new("Sound")
+		cs.SoundId = crawlSpec.SoundId
+		cs.Volume = crawlSpec.Volume
+		cs.RollOffMaxDistance = crawlSpec.RollOffMaxDistance or 90
+		cs.Parent = mRoot
+		cs:Play()
+		task.delay(4.5, function()
+			if cs.Parent ~= nil then
+				cs:Destroy()
+			end
+		end)
+	end
 
 	task.spawn(function()
 		RoundClock.Wait(2.0)
@@ -1192,6 +1229,22 @@ end
 function CabinMonsterService.ForceChase(player: Player)
 	if not _active or not isPlayerTargetable(player) then
 		return
+	end
+	if _isLinekeeper and _monsterRoot ~= nil then
+		local gSpec = AudioConfig.Sfx.LinekeeperGrowl
+		if gSpec ~= nil then
+			local gs = Instance.new("Sound")
+			gs.SoundId = gSpec.SoundId
+			gs.Volume = gSpec.Volume
+			gs.RollOffMaxDistance = gSpec.RollOffMaxDistance or 115
+			gs.Parent = _monsterRoot
+			gs:Play()
+			task.delay(4.0, function()
+				if gs.Parent ~= nil then
+					gs:Destroy()
+				end
+			end)
+		end
 	end
 	local char = player.Character
 	local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil

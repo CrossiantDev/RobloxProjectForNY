@@ -6,6 +6,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
@@ -201,6 +202,25 @@ local function refreshExitPromptText()
 	end
 end
 
+local function playArchiveSfxAt(part: BasePart, sfxKey: string, volMult: number?)
+	local spec = AudioConfig.Sfx[sfxKey]
+	if spec == nil then
+		return
+	end
+	local s = Instance.new("Sound")
+	s.SoundId = spec.SoundId
+	s.Volume = spec.Volume * (volMult or 1)
+	s.PlaybackSpeed = 0.96 + math.random() * 0.08
+	s.RollOffMaxDistance = spec.RollOffMaxDistance or 90
+	s.Parent = part
+	s:Play()
+	task.delay(4.5, function()
+		if s.Parent ~= nil then
+			s:Destroy()
+		end
+	end)
+end
+
 local function exitLocker(player: Player, silent: boolean?, reasonNotice: string?)
 	local locker = _playerLocker[player]
 	if locker == nil then
@@ -228,6 +248,7 @@ local function exitLocker(player: Player, silent: boolean?, reasonNotice: string
 	end
 
 	if silent ~= true then
+		playArchiveSfxAt(locker.Body, "LockerSlam", 0.9)
 		ArchiveMonsterService.ReportSound(locker.ExitPoint.Position, ARCH_CFG.LockerNoiseRange)
 	end
 	if reasonNotice ~= nil then
@@ -275,6 +296,7 @@ local function enterLocker(player: Player, locker: LockerState)
 	char:PivotTo(locker.InsidePoint.CFrame)
 	root.Anchored = true
 
+	playArchiveSfxAt(locker.Body, "LockerSlam", 0.95)
 	ArchiveMonsterService.ReportSound(locker.ExitPoint.Position, ARCH_CFG.LockerNoiseRange)
 
 	local monsterPos = ArchiveMonsterService.GetPosition()
@@ -1012,10 +1034,10 @@ function ArchiveMinigameService.StartRound(
 
 					local ringSound = Instance.new("Sound")
 					ringSound.Name = "DecoyRing"
-					ringSound.SoundId = "rbxassetid://94964245942654"
-					ringSound.Volume = 0.75
-					ringSound.PlaybackSpeed = 1.65
-					ringSound.RollOffMaxDistance = 120
+					ringSound.SoundId = AudioConfig.Sfx.RotaryPhone.SoundId
+					ringSound.Volume = AudioConfig.Sfx.RotaryPhone.Volume
+					ringSound.PlaybackSpeed = 1.0
+					ringSound.RollOffMaxDistance = 140
 					ringSound.Parent = phonePart
 					_roundTrove:Add(ringSound)
 
@@ -1160,6 +1182,13 @@ function ArchiveMinigameService.StartRound(
 											and math.abs(pos.Y - tp.Y) <= 5
 										then
 											_trapCooldownUntil[player] = now
+											playArchiveSfxAt(
+												trap.Part,
+												if trap.Kind == "Glass"
+													then "GlassCrunch"
+													else "PaperRustle",
+												1.0
+											)
 											ArchiveMonsterService.ReportSound(pos, 95, true)
 											sendPlayerState(player, {
 												Notice = if trap.Kind == "Glass"

@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
@@ -1116,6 +1117,20 @@ function ArchiveMonsterService.Activate(
 				humLoop:MoveTo(mRoot.Position)
 				Workspace:SetAttribute("ArchiveListenPulse", true)
 				playActionTrack("Listen", 1.0)
+				local listenSpec = AudioConfig.Sfx.ArchivistListen
+				if listenSpec ~= nil then
+					local ls = Instance.new("Sound")
+					ls.SoundId = listenSpec.SoundId
+					ls.Volume = listenSpec.Volume
+					ls.RollOffMaxDistance = listenSpec.RollOffMaxDistance or 120
+					ls.Parent = mRoot
+					ls:Play()
+					task.delay(4.5, function()
+						if ls.Parent ~= nil then
+							ls:Destroy()
+						end
+					end)
+				end
 
 				local pulseStart = RoundClock.Now()
 				local checkAt = pulseStart + ARCHIVIST_LISTEN_CHECK_DELAY

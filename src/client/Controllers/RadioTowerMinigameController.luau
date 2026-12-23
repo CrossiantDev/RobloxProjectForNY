@@ -5,8 +5,10 @@ local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local UserInputService = game:GetService("UserInputService")
 
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
@@ -66,6 +68,11 @@ local _repairProgress = 0.0
 local _leverExpectDown = true
 local _lastDragAngle: number? = nil
 local _draggingWheel = false
+local _lastValveSfxAt = 0.0
+local _zoneAmbSounds: { [string]: Sound } = {}
+local _activeAmbKey: string? = nil
+local _prevUnderwater = false
+local _prevOxygen = 100
 
 local function addCorner(inst: Instance, r: number)
 	local c = Instance.new("UICorner")
@@ -124,9 +131,51 @@ local function closeRepairModal(notifyServer: boolean)
 	end
 end
 
+local function playLocalSfx(sfxKey: string, volMult: number?, pitchMin: number?, pitchMax: number?)
+	local spec = AudioConfig.Sfx[sfxKey]
+	if spec == nil then
+		return
+	end
+	local s = Instance.new("Sound")
+	s.SoundId = spec.SoundId
+	s.Volume = spec.Volume * (volMult or 1)
+	local pMin = pitchMin or 0.96
+	local pMax = pitchMax or 1.04
+	s.PlaybackSpeed = pMin + math.random() * (pMax - pMin)
+	s.Parent = SoundService
+	s:Play()
+	task.delay(4.5, function()
+		if s.Parent ~= nil then
+			s:Destroy()
+		end
+	end)
+end
+
+local function setActiveZoneAmbient(key: string?)
+	if _activeAmbKey == key then
+		return
+	end
+	_activeAmbKey = key
+	for k, snd in pairs(_zoneAmbSounds) do
+		if k == key then
+			if not snd.IsPlaying then
+				snd:Play()
+			end
+		elseif snd.IsPlaying then
+			snd:Stop()
+		end
+	end
+end
+
 local function advanceRepair(delta: number)
 	if _repairActive == nil then
 		return
+	end
+	local now = os.clock()
+	if now - _lastValveSfxAt >= 0.45 then
+		_lastValveSfxAt = now
+		local isLever = _repairActive.Kind == "Lever"
+		playLocalSfx(if isLever then "LeverPull" else "ValveTurn", 0.85, 0.94, 1.08)
 	end
 	_repairProgress = math.clamp(_repairProgress + delta, 0, 1)
 	if _repairFill ~= nil then
@@ -574,7 +623,10 @@ local function applyState(data: any)
 
 	if not _active then
 		_underwater = false
+		_prevUnderwater = false
+		_prevOxygen = 100
 		_swimDir = 0
+		setActiveZoneAmbient(nil)
 		closeRepairModal(false)
 		if _oxyBox ~= nil then
 			_oxyBox.Visible = false
@@ -638,6 +690,26 @@ local function applyState(data: any)
 	end
 
 	_underwater = data.Underwater == true
+	local oxy = math.clamp(tonumber(data.Oxygen) or 100, 0, 100)
+	if _underwater and not _prevUnderwater then
+		playLocalSfx("WaterSplash", 0.9, 0.95, 1.05)
+	elseif (not _underwater and _prevUnderwater) or (_underwater and oxy - _prevOxygen >= 15) then
+		playLocalSfx("AirGasp", 0.9, 0.96, 1.05)
+	end
+	_prevUnderwater = _underwater
+	_prevOxygen = oxy
+
+	-- Локальные эмбиенты подзон Реакторного блока (вода / 50 Гц в Зоне 3 / гул реактора в Зоне 0)
+	if _underwater then
+		setActiveZoneAmbient("AmbUnderwater")
+	elseif sub == "Zone3_Switchgear" then
+		setActiveZoneAmbient("AmbZone3Hum50")
+	elseif sub == "Zone0_Hub" then
+		setActiveZoneAmbient("AmbReactorHum")
+	else
+		setActiveZoneAmbient(nil)
+	end
+
 	if _oxyBox ~= nil then
 		_oxyBox.Visible = _underwater
 	end
@@ -650,7 +722,6 @@ local function applyState(data: any)
 	if _waterBlur ~= nil then
 		_waterBlur.Enabled = _underwater
 	end
-	local oxy = math.clamp(tonumber(data.Oxygen) or 100, 0, 100)
 	if _oxyText ~= nil then
 		_oxyText.Text = if oxy <= 30
 			then string.format("КИСЛОРОД: %d%% • ВСПЛЫВАЙ В КАРМАН!", oxy)
@@ -692,6 +763,20 @@ function RadioTowerMinigameController.Start()
 	blur.Parent = Lighting
 	_trove:Add(blur)
 	_waterBlur = blur
+
+	for _, ambKey in ipairs({ "AmbReactorHum", "AmbUnderwater", "AmbZone3Hum50" }) do
+		local spec = AudioConfig.Sfx[ambKey]
+		if spec ~= nil then
+			local s = Instance.new("Sound")
+			s.Name = "Reactor_" .. ambKey
+			s.SoundId = spec.SoundId
+			s.Volume = spec.Volume
+			s.Looped = true
+			s.Parent = SoundService
+			_trove:Add(s)
+			_zoneAmbSounds[ambKey] = s
+		end
+	end
 
 	local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
 	if stateEvt ~= nil then

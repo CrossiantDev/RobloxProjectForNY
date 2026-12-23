@@ -4,6 +4,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
+
 type BoneKey = {
 	Time: number,
 	CF: CFrame,
@@ -32,6 +34,8 @@ type RigEntry = {
 	ActionTime: number,
 	ActionActive: boolean,
 	ActionWeight: number,
+	StepSound: Sound?,
+	LastStepTime: number,
 }
 
 local MonsterAnimatorController = {}
@@ -65,6 +69,42 @@ local SCALE_POSITION_FOLDERS: { [string]: boolean } = {
 	CoolantEel66Animations = true,
 	BoilerStalker66Animations = true,
 }
+
+-- Точная фазовая синхронизация одиночных one-shot шагов по циклу Walk/Run (0..1)
+local STEP_SYNC: {
+	[string]: {
+		SfxKey: string,
+		WalkPhases: { number },
+		RunPhases: { number },
+	},
+} =
+	{
+		MonsterAnimations = {
+			SfxKey = "StepWatcher",
+			WalkPhases = { 0.12, 0.62 },
+			RunPhases = { 0.10, 0.60 },
+		},
+		Linekeeper66Animations = {
+			SfxKey = "StepHoofWood",
+			WalkPhases = { 0.08, 0.58 },
+			RunPhases = { 0.06, 0.56 },
+		},
+		Archivist66Animations = {
+			SfxKey = "StepArchivist",
+			WalkPhases = { 0.10, 0.60 },
+			RunPhases = { 0.08, 0.58 },
+		},
+		BoilerStalker66Animations = {
+			SfxKey = "StepBoiler",
+			WalkPhases = { 0.08, 0.58 },
+			RunPhases = { 0.06, 0.56 },
+		},
+		Beacon66Animations = {
+			SfxKey = "StepBeacon",
+			WalkPhases = { 0.02, 0.55 }, -- F0/84 и F46/84 из beacon66/README.md
+			RunPhases = { 0.02, 0.51 }, -- F0/39 и F20/39
+		},
+	}
 
 local ROOT_HIP_BONE = "mixamorig:Hips"
 local FLIP_Y_180 = CFrame.Angles(0, math.pi, 0)
@@ -267,6 +307,8 @@ local function trackModel(model: Model)
 		ActionTime = 0,
 		ActionActive = false,
 		ActionWeight = 0,
+		StepSound = nil,
+		LastStepTime = 0,
 	}
 
 	-- Поддержка стриминга на телефонах: кости могут догружаться с задержкой
@@ -392,7 +434,65 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 	local actionClip = if entry.ActionClip ~= "" then clips[entry.ActionClip] else nil
 
 	if currClip ~= nil then
+		local prevPhase = entry.LocoTime / math.max(currClip.Length, 1e-4)
 		entry.LocoTime = (entry.LocoTime + dt * entry.LocoSpeed) % currClip.Length
+		local nextPhase = entry.LocoTime / math.max(currClip.Length, 1e-4)
+
+		-- Фазовая синхронизация одиночных one-shot шагов точно в момент касания пола
+		local stepCfg = STEP_SYNC[entry.FolderName]
+		local isMovingLoco = (entry.LocoClip == "Walk" or entry.LocoClip == "Run")
+		if
+			stepCfg ~= nil
+			and isMovingLoco
+			and entry.LocoSpeed > 0.08
+			and entry.ActionWeight < 0.35
+			and root ~= nil
+			and root:IsA("BasePart")
+		then
+			local phases = if entry.LocoClip == "Run" then stepCfg.RunPhases else stepCfg.WalkPhases
+			local crossed = false
+			for _, ph in ipairs(phases) do
+				if nextPhase >= prevPhase then
+					if prevPhase < ph and nextPhase >= ph then
+						crossed = true
+						break
+					end
+				else
+					-- переход через 1.0 -> 0.0
+					if prevPhase < ph or nextPhase >= ph then
+						crossed = true
+						break
+					end
+				end
+			end
+			if crossed then
+				local nowClk = os.clock()
+				if nowClk - entry.LastStepTime >= 0.14 then
+					entry.LastStepTime = nowClk
+					local spec = AudioConfig.Sfx[stepCfg.SfxKey]
+					if spec ~= nil then
+						local snd = entry.StepSound
+						if snd == nil or snd.Parent ~= root then
+							local s = Instance.new("Sound")
+							s.Name = "SyncedFootstep"
+							s.SoundId = spec.SoundId
+							s.Volume = spec.Volume
+							s.RollOffMaxDistance = spec.RollOffMaxDistance or 95
+							s.Parent = root
+							entry.StepSound = s
+							snd = s
+						end
+						if snd ~= nil then
+							snd.PlaybackSpeed = 0.93 + math.random() * 0.14
+							snd.Volume = if entry.LocoClip == "Run"
+								then math.min(1, spec.Volume * 1.15)
+								else spec.Volume
+							snd:Play()
+						end
+					end
+				end
+			end
+		end
 	end
 	if prevClip ~= nil and entry.LocoBlend < 1 then
 		entry.PrevLocoTime = (entry.PrevLocoTime + dt * entry.LocoSpeed) % prevClip.Length
