@@ -79,7 +79,7 @@ local ZONE_LABELS: { [string]: string } = {
 	Zone_Warehouse = "СКЛАД #66",
 	Zone_Cabin = "ДОМ #66",
 	Zone_ArchiveArena = "АРХИВ #66",
-	Zone_RadioTower = "РАДИОВЫШКА",
+	Zone_RadioTower = "РЕАКТОР #66",
 }
 
 local function updateZoneBadge(zoneName: unknown, inHub: unknown, arena: string?)

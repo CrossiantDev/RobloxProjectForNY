@@ -137,6 +137,25 @@ local profiles = {
 		},
 		Grade = { Saturation = -0.22, Contrast = 0.12, TintColor = rgb(252, 240, 224) },
 	},
+	ReactorHub = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.32,
+			EnvironmentDiffuseScale = 0.18,
+			ExposureCompensation = -0.22,
+			ColorShift_Top = rgb(30, 26, 22),
+			Brightness = 0.34,
+			Ambient = rgb(28, 25, 22),
+			OutdoorAmbient = rgb(36, 34, 30),
+		},
+		Air = {
+			Density = 0.32,
+			Offset = 0.14,
+			Color = rgb(110, 104, 92),
+			Decay = rgb(44, 40, 34),
+			Haze = 1.1,
+		},
+		Grade = { Saturation = -0.22, Contrast = 0.12, TintColor = rgb(252, 240, 224) },
+	},
 	ReactorCooling = {
 		Lighting = {
 			EnvironmentSpecularScale = 0.30,
@@ -334,14 +353,18 @@ local function evaluateZoneDarkness()
 	for _, stage in { "Cabin", "Archive", "RadioTower" } do
 		if player:GetAttribute("In" .. stage .. "Minigame") then
 			if stage == "RadioTower" then
-				local sub = player:GetAttribute("ReactorSubZone")
-				if sub == "Zone1_Cooling" then
-					return applyStage("ReactorCooling")
-				elseif sub == "Zone2_Boiler" then
-					return applyStage("ReactorBoiler")
-				elseif sub == "Zone3_Switchgear" then
-					return applyStage("ReactorSwitchgear")
-				end
+				local subZone = player:GetAttribute("ReactorSubZone")
+				local reactorProfiles: { [string]: string } = {
+					Zone0_Hub = "ReactorHub",
+					Zone1_Cooling = "ReactorCooling",
+					Zone2_Boiler = "ReactorBoiler",
+					Zone3_Switchgear = "ReactorSwitchgear",
+				}
+				local profile = if typeof(subZone) == "string"
+						and reactorProfiles[subZone] ~= nil
+					then reactorProfiles[subZone]
+					else "ReactorHub"
+				return applyStage(profile)
 			end
 			return applyStage(stage)
 		end

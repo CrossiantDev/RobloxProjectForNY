@@ -195,3 +195,14 @@
 - В [RadioTowerMinigameService.luau](src/server/Services/RadioTowerMinigameService.luau) добавлена подгонка `KfsLocoSpeed` для `BoilerStalker66` (`Walk = 4.0`, `Run = 13.0`) и исключено дублирование света на `CoolantEel66`.
 - Проведён 3-игроковой кооп-тест `ExecuteMultiplayerTestAsync(3)`: у всех 3 клиентов подтверждены `ReactorPanel`, освещение (`0.34`) и `AmbZ0`; на сервере одновременно заспавнены все 3 уникальных рига (`CoolantEel66` 21 кость, `BoilerStalker66` 27 костей, `Beacon66` 44 кости); подтверждены переходы всех 3 подзон (`Zone1_Cooling`, `Zone2_Boiler`, `Zone3_Switchgear` с `Bright=0.14` и `AmbZ3=true`), чистое завершение победой и скрытие UI/эмбиентов у всех 3 игроков (`Panel=false`, `Amb=false`). Временные QA-драйверы удалены.
 - **Следующий шаг:** переходить к финальному 5-му этапу — босс-локации «Ночной Экспресс» (поезд в метели + главный босс) и озвучке диалогов (резерв ElevenLabs `13 255` кредитов).
+
+## 2026-12-24 — Реакторный блок №66 · камерная V3-арена (`256×48×191`) и полировка
+
+- **Новая арена V3 (`Workspace.Map.RadioTowerArena`, собрана Астрой):** раздутая V2 (`1800×1500`) заменена камерным комплексом `256.4 × 48 × 190.9` studs с центром `(1400, 7, 0)` (`1 234` PBR-меша, `1 522` детали, `60` ламп, `2` источника с тенями, обновлена `Zone_RadioTower`). Все 4 зоны выполнены в человеческом масштабе с чётким PBR и герметичными коллизиями (`175 692` лучевых проверок без дыр, `112/112` маршрутов `PathfindingService`, выход из воды по 6 пандусам без прыжка).
+- **Визуальный аудит (`Gemini Helium Medium`) и фиксы:**
+  - Убран просвет хайлайта вентиля сквозь стены (`Highlight.DepthMode = Enum.HighlightDepthMode.Occluded` в [RadioTowerMinigameService.luau](src/server/Services/RadioTowerMinigameService.luau)).
+  - `StatusBoard` в Зоне 0 сдвинут на `+1.2` stud вперёд к оператору, чтобы колонна не перекрывала надпись «БЛОК № 66».
+  - В [HudController.luau](src/client/Controllers/HudController.luau) название `Zone_RadioTower` обновлено на `РЕАКТОР #66`; в [LightingController.luau](src/client/Controllers/LightingController.luau) вынесен отдельный профиль `ReactorHub`.
+  - Откалиброваны камерные радиусы обнаружения монстров под V3 (`58` studs в Зоне 3, `50` studs в Зонах 1–2) и пороги воды (`WATER_SURFACE_Y = 5.75` для появления мобильных кнопок `ВСПЛЫТЬ/НЫРНУТЬ` уже на поверхности воды, `WATER_SUBMERGE_Y = 4.3` для расхода кислорода под водой).
+- **Проверки:** 3-игроковой кооп-тест `ExecuteMultiplayerTestAsync(3)` на V3 — все 3 клиента подтвердили UI/свет/эмбиенты и все 3 уникальных рига (`CoolantEel66` 21, `BoilerStalker66` 27, `Beacon66` 44), **0 ошибок Luau** в 4 логах; `stylua --check`, `selene src/` (`0` ошибок, `0` предупреждений), `rojo sourcemap` — PASS. Временные QA-драйверы удалены.
+- **Следующий шаг:** переходить к босс-локации «Ночной Экспресс» (или озвучке диалогов на оставшихся `13 255` кредитах ElevenLabs).

@@ -44,8 +44,9 @@ local HELP_CD_COOLING = 18
 local HELP_CD_BOILER = 18
 local HELP_CD_SWITCHGEAR = 20
 
-local WATER_SURFACE_Y = 5.5
-local OXYGEN_DRAIN_PER_SEC = 2.2 -- ~45 секунд под водой
+local WATER_SURFACE_Y = 5.75 -- ниже мостика (Y=6, HRP~9): в воде на поверхности уже доступны ВСПЛЫТЬ/НЫРНУТЬ
+local WATER_SUBMERGE_Y = 4.3 -- глубже поверхности воды (5.2): расходуется кислород
+local OXYGEN_DRAIN_PER_SEC = 2.6 -- ~38 секунд под водой (камерная V3 72x68)
 local OXYGEN_REFILL_PER_SEC = 48.0
 
 type ValveEntry = {
@@ -747,10 +748,10 @@ local function stepMonsters(dt: number, now: number)
 			continue
 		end
 
-		-- Ищем ближайшего живого игрока в этой зоне
+		-- Ищем ближайшего живого игрока в этой зоне (камерный радиус под V3 256×191)
 		local targetPlayer: Player? = nil
 		local targetPos: Vector3? = nil
-		local bestDist = if zone == "Zone3_Switchgear" then 135 else 105
+		local bestDist = if zone == "Zone3_Switchgear" then 58 else 50
 		for _, p in ipairs(_participants) do
 			if
 				p.Parent == Players
@@ -1492,6 +1493,7 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 							or ("Сектор " .. idx)
 					)
 					local hl = Instance.new("Highlight")
+					hl.DepthMode = Enum.HighlightDepthMode.Occluded
 					hl.FillColor = Color3.fromRGB(255, 86, 72)
 					hl.OutlineColor = Color3.fromRGB(255, 220, 140)
 					hl.FillTransparency = 0.35
@@ -1575,6 +1577,7 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 					local vKind = if rawKind == "Lever" then "Lever" else "Wheel"
 					local sec = "Узел " .. idx
 					local hl = Instance.new("Highlight")
+					hl.DepthMode = Enum.HighlightDepthMode.Occluded
 					hl.FillColor = Color3.fromRGB(255, 148, 52)
 					hl.OutlineColor = Color3.fromRGB(255, 224, 150)
 					hl.FillTransparency = 0.35
@@ -1670,6 +1673,7 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 				local bp = if slot ~= nil and slot:IsA("BasePart") then slot else findBasePart(pnl)
 				if bp ~= nil then
 					local hl = Instance.new("Highlight")
+					hl.DepthMode = Enum.HighlightDepthMode.Occluded
 					hl.FillColor = Color3.fromRGB(255, 200, 72)
 					hl.OutlineColor = Color3.fromRGB(255, 240, 180)
 					hl.FillTransparency = 0.55
@@ -1876,15 +1880,17 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 				end
 
 				local inWater = false
+				local submerged = false
 				if _waterVolume ~= nil and detectedZone == "Zone1_Cooling" then
-					if isInsidePart(pos, _waterVolume, 0) and pos.Y < WATER_SURFACE_Y then
+					if isInsidePart(pos, _waterVolume, 1.5) and pos.Y < WATER_SURFACE_Y then
 						inWater = true
+						submerged = pos.Y < WATER_SUBMERGE_Y
 					end
 				end
 				_playerUnderwater[player] = inWater
 
 				local oxy = _playerOxygen[player] or 100
-				if inWater and not ReviveService.IsDowned(player) then
+				if submerged and not ReviveService.IsDowned(player) then
 					local inPocket = false
 					for _, pk in ipairs(_airPockets) do
 						if isInsidePart(pos, pk, 3) then
