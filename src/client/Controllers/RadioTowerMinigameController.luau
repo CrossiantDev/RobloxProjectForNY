@@ -36,15 +36,13 @@ local _initialized = false
 local _active = false
 local _underwater = false
 local _prevUnderwater = false
-local _prevOxygen = 100
+local _prevSonarActive = false
 
 local _gui: ScreenGui? = nil
 local _noticeLbl: TextLabel? = nil
 local _noticeSeq = 0
 local _carryBadge: TextLabel? = nil
 local _shockBanner: TextLabel? = nil
-local _breathBg: Frame? = nil
-local _breathFill: Frame? = nil
 local _waterBlur: BlurEffect? = nil
 local _exitDeskBtn: TextButton? = nil
 
@@ -283,34 +281,11 @@ local function buildGui(playerGui: PlayerGui)
 	shock.Font = Enum.Font.GothamBlack
 	shock.TextScaled = true
 	shock.TextColor3 = Color3.fromRGB(255, 228, 128)
-	shock.Text = "⚡ РАЗРЯД ПО ВОДЕ • В ВОЗДУШНЫЙ КАРМАН!"
+	shock.Text = "⚡ РАЗРЯД ЧЕРЕЗ %.1f с • ИЗ ВОДЫ!"
 	shock.Parent = gui
 	addCorner(shock, 6)
 	addStroke(shock, C.Red, 2)
 	_shockBanner = shock
-
-	-- Minimal underwater breath bar (no bulky panel, no swim buttons!)
-	local bBg = Instance.new("Frame")
-	bBg.Name = "BreathBar"
-	bBg.Visible = false
-	bBg.AnchorPoint = Vector2.new(0.5, 1)
-	bBg.Position = UDim2.fromScale(0.5, 0.94)
-	bBg.Size = UDim2.fromScale(0.24, 0.018)
-	bBg.BackgroundColor3 = Color3.fromRGB(10, 18, 20)
-	bBg.BackgroundTransparency = 0.25
-	bBg.BorderSizePixel = 0
-	bBg.Parent = gui
-	addCorner(bBg, 99)
-	addStroke(bBg, C.Cyan, 1.2)
-	_breathBg = bBg
-
-	local bFill = Instance.new("Frame")
-	bFill.Size = UDim2.fromScale(1, 1)
-	bFill.BackgroundColor3 = C.Cyan
-	bFill.BorderSizePixel = 0
-	bFill.Parent = bBg
-	addCorner(bFill, 99)
-	_breathFill = bFill
 
 	-- Compact button to exit the Blender 3-monitor operator view
 	local exitBtn = Instance.new("TextButton")
@@ -415,7 +390,7 @@ local function applyState(data: any)
 	if not _active then
 		_underwater = false
 		_prevUnderwater = false
-		_prevOxygen = 100
+		_prevSonarActive = false
 		_liftRideActive = false
 		_seatedPost = nil
 		setAmbient(nil)
@@ -426,9 +401,6 @@ local function applyState(data: any)
 		end
 		if _liftOverlay ~= nil then
 			_liftOverlay.Visible = false
-		end
-		if _breathBg ~= nil then
-			_breathBg.Visible = false
 		end
 		if _carryBadge ~= nil then
 			_carryBadge.Visible = false
@@ -447,15 +419,18 @@ local function applyState(data: any)
 
 	local sub = tostring(data.SubZone or "Zone0_Hub")
 	_underwater = data.Underwater == true
-	local oxy = math.clamp(tonumber(data.Oxygen) or 100, 0, 100)
+	local sonarActive = data.SonarActive == true
 
 	if _underwater and not _prevUnderwater then
 		playSfx("WaterSplash", 0.85)
-	elseif (not _underwater and _prevUnderwater) or (_underwater and oxy - _prevOxygen >= 15) then
+	elseif not _underwater and _prevUnderwater then
 		playSfx("AirGasp", 0.85)
 	end
+	if sonarActive and not _prevSonarActive then
+		playSfx("SonarPing", 0.90)
+	end
 	_prevUnderwater = _underwater
-	_prevOxygen = oxy
+	_prevSonarActive = sonarActive
 
 	-- Local zone ambients
 	if _underwater then
@@ -468,17 +443,10 @@ local function applyState(data: any)
 		setAmbient(nil)
 	end
 
-	-- Minimal underwater breath bar
-	if _breathBg ~= nil then
-		_breathBg.Visible = _underwater
-	end
-	if _breathFill ~= nil then
-		_breathFill.Size = UDim2.fromScale(oxy / 100, 1)
-		_breathFill.BackgroundColor3 = if oxy <= 35 then C.Red else C.Cyan
-	end
+	-- Subtle underwater blur (visibility is controlled by Subnautica fog in LightingController)
 	if _waterBlur ~= nil then
 		_waterBlur.Enabled = _underwater
-		_waterBlur.Size = if oxy <= 30 then 10 else 6
+		_waterBlur.Size = if _underwater then 3 else 0
 	end
 
 	-- Compact carry badge
@@ -503,7 +471,7 @@ local function applyState(data: any)
 		_shockBanner.Visible = warnSec > 0 and sub == "Zone1_Cooling"
 		if _shockBanner.Visible then
 			_shockBanner.Text =
-				string.format("⚡ РАЗРЯД ЧЕРЕЗ %.1f с • В КАРМАН!", warnSec)
+				string.format("⚡ РАЗРЯД ЧЕРЕЗ %.1f с • ИЗ ВОДЫ!", warnSec)
 		end
 	end
 

@@ -648,10 +648,9 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 			for _, m in ipairs(data.FieldTeam) do
 				local tag = if m.Downed == true
 					then "ОБМОРОЖЕН!"
-					elseif m.Underwater == true then string.format(
-						"ВОДА O2:%d%%",
-						tonumber(m.Oxygen) or 0
-					)
+					elseif m.Underwater == true then (if m.Carrying == true
+						then "ПОД ВОДОЙ (СТЕРЖЕНЬ)"
+						else "ПОД ВОДОЙ")
 					elseif m.Carrying == true then "НЕСЁТ СТЕРЖЕНЬ"
 					else "В СТРОЮ"
 				table.insert(rows, string.format("• %s — %s", tostring(m.Name), tag))

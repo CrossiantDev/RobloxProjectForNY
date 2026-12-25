@@ -197,26 +197,69 @@ local profiles = {
 	ReactorSwitchgear = {
 		Lighting = {
 			EnvironmentSpecularScale = 0.28,
-			EnvironmentDiffuseScale = 0.10,
-			ExposureCompensation = -0.52,
-			ColorShift_Top = rgb(18, 14, 10),
-			Brightness = 0.14,
-			Ambient = rgb(12, 10, 8),
-			OutdoorAmbient = rgb(14, 12, 10),
+			EnvironmentDiffuseScale = 0.12,
+			ExposureCompensation = -0.44,
+			ColorShift_Top = rgb(14, 22, 24),
+			Brightness = 0.16,
+			Ambient = rgb(12, 17, 19),
+			OutdoorAmbient = rgb(14, 20, 22),
 		},
 		Air = {
-			Density = 0.58,
-			Offset = 0.06,
-			Color = rgb(64, 52, 32),
-			Decay = rgb(14, 10, 6),
-			Haze = 2.4,
+			Density = 0.50,
+			Offset = 0.08,
+			Color = rgb(44, 62, 66),
+			Decay = rgb(10, 16, 18),
+			Haze = 1.9,
 		},
-		Grade = { Saturation = -0.15, Contrast = 0.28, TintColor = rgb(255, 232, 190) },
+		Grade = { Saturation = -0.22, Contrast = 0.24, TintColor = rgb(216, 236, 242) },
+	},
+	ReactorUnderwater = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.18,
+			EnvironmentDiffuseScale = 0.06,
+			ExposureCompensation = -0.36,
+			ColorShift_Top = rgb(6, 14, 18),
+			Brightness = 0.08,
+			Ambient = rgb(5, 12, 16),
+			OutdoorAmbient = rgb(3, 8, 12),
+		},
+		Air = {
+			Density = 0.85,
+			Offset = 0.02,
+			Color = rgb(5, 13, 18),
+			Decay = rgb(2, 6, 9),
+			Haze = 3.0,
+		},
+		Grade = { Saturation = -0.12, Contrast = 0.20, TintColor = rgb(188, 232, 240) },
 	},
 }
 
+local function isCoolingSonarActive(): boolean
+	local untilTs = Workspace:GetAttribute("ReactorCoolingSonarUntil")
+	return typeof(untilTs) == "number" and untilTs > Workspace:GetServerTimeNow()
+end
+
+local function applyUnderwaterFog()
+	if isCoolingSonarActive() then
+		Lighting.FogColor = rgb(10, 32, 38)
+		Lighting.FogStart = 10
+		Lighting.FogEnd = 64
+	else
+		Lighting.FogColor = rgb(5, 13, 18)
+		Lighting.FogStart = 4
+		Lighting.FogEnd = 28
+	end
+end
+
 local function applyBeamSpecs(light: SpotLight, isLocalViewLight: boolean)
 	light.Shadows = isLocalViewLight and _stage == "Warehouse"
+	if _stage == "ReactorUnderwater" then
+		light.Range = if _isUpgraded then 34 else 26
+		light.Angle = 50
+		light.Brightness = if isLocalViewLight then 3.2 else 1.2
+		light.Color = rgb(185, 245, 255)
+		return
+	end
 	if _isUpgraded then
 		light.Range = 64
 		light.Angle = 76
@@ -312,16 +355,26 @@ local function applyStage(stage: string?)
 		TweenService:Create(_grade, tweenInfo, if profile then profile.Grade else neutral):Play()
 	end
 
-	-- A short indoor sightline needs distance fog. Atmosphere overrides fog while parented.
-	if stage == "Warehouse" then
-		_fog = { Color = Lighting.FogColor, Start = Lighting.FogStart, End = Lighting.FogEnd }
-		_parkedSky = Lighting:FindFirstChildOfClass("Atmosphere")
-		if _parkedSky then
-			_parkedSky.Parent = nil
+	-- A short indoor/underwater sightline needs distance fog. Atmosphere overrides fog while parented.
+	if stage == "Warehouse" or stage == "ReactorUnderwater" then
+		if _parkedSky == nil then
+			_fog = {
+				Color = Lighting.FogColor,
+				Start = Lighting.FogStart,
+				End = Lighting.FogEnd,
+			}
+			_parkedSky = Lighting:FindFirstChildOfClass("Atmosphere")
+			if _parkedSky then
+				_parkedSky.Parent = nil
+			end
 		end
-		Lighting.FogColor = rgb(48, 64, 73)
-		Lighting.FogStart = 14
-		Lighting.FogEnd = 160
+		if stage == "Warehouse" then
+			Lighting.FogColor = rgb(48, 64, 73)
+			Lighting.FogStart = 14
+			Lighting.FogEnd = 160
+		else
+			applyUnderwaterFog()
+		end
 		return
 	end
 	Lighting.FogColor = _fog.Color
@@ -360,6 +413,16 @@ local function evaluateZoneDarkness()
 					Zone2_Boiler = "ReactorBoiler",
 					Zone3_Switchgear = "ReactorSwitchgear",
 				}
+				if
+					subZone == "Zone1_Cooling"
+					and player:GetAttribute("ReactorUnderwater") == true
+				then
+					if _stage == "ReactorUnderwater" then
+						applyUnderwaterFog()
+						return
+					end
+					return applyStage("ReactorUnderwater")
+				end
 				local profile = if typeof(subZone) == "string"
 						and reactorProfiles[subZone] ~= nil
 					then reactorProfiles[subZone]
@@ -527,12 +590,17 @@ function LightingController.Start()
 			"InArchiveMinigame",
 			"InRadioTowerMinigame",
 			"ReactorSubZone",
+			"ReactorUnderwater",
 			"InElevator",
 			"ObservingUserId",
 		}
 	do
 		_trove:Connect(localPlayer:GetAttributeChangedSignal(key), evaluateZoneDarkness)
 	end
+	_trove:Connect(
+		Workspace:GetAttributeChangedSignal("ReactorCoolingSonarUntil"),
+		evaluateZoneDarkness
+	)
 	_trove:Add(task.spawn(function()
 		while true do
 			task.wait(0.4)

@@ -55,6 +55,10 @@ type MonsterEntry = {
 	PeekUntil: number,
 	RunStartUntil: number,
 	HadTarget: boolean,
+	LastSeenAt: number,
+	AlertPos: Vector3?,
+	AlertUntil: number,
+	SawHiddenUntil: { [Player]: number },
 	LastPathAt: number,
 	PathPoints: { Vector3 },
 	PathIdx: number,
@@ -92,6 +96,7 @@ local _seatedHelpers: { [Player]: number } = {} -- player -> post 1 or 2
 local _zoneVolumes: { [string]: BasePart } = {}
 local _safeZones: { [string]: BasePart } = {}
 local _airPockets: { BasePart } = {}
+local _hidingSpots: { BasePart } = {}
 local _waterVolume: BasePart? = nil
 local _steamEmitters: { ParticleEmitter } = {}
 local _flashLamps: { Light } = {}
@@ -130,9 +135,9 @@ local _shockWarnUntil = 0.0
 local _lastShocker: Player? = nil
 
 -- Per-player state
-local _playerOxygen: { [Player]: number } = {}
 local _playerSubZone: { [Player]: string } = {}
 local _playerUnderwater: { [Player]: boolean } = {}
+local _shockSlowUntil: { [Player]: number } = {}
 local _playerRepairing: { [Player]: { Zone: string, Index: number, Kind: string, Label: string, Assist: boolean? }? } =
 	{}
 
@@ -406,7 +411,7 @@ broadcastState = function(extra: { [string]: any }?)
 	local zId = _activeZone
 	local meta = if zId ~= nil then ReactorCfg.Zones[zId] else nil
 
-	local fieldTeam: { { Name: string, Downed: boolean, Underwater: boolean, Oxygen: number, Carrying: boolean } } =
+	local fieldTeam: { { Name: string, Downed: boolean, Underwater: boolean, Carrying: boolean } } =
 		{}
 	for _, p in ipairs(_fieldPlayers) do
 		if p.Parent == Players then
@@ -414,7 +419,6 @@ broadcastState = function(extra: { [string]: any }?)
 				Name = p.DisplayName,
 				Downed = ReviveService.IsDowned(p),
 				Underwater = _playerUnderwater[p] == true,
-				Oxygen = math.floor((_playerOxygen[p] or 100) + 0.5),
 				Carrying = (_coolingCarriedBy[p] ~= nil) or (_switchgearFuseCarrier == p),
 			})
 		end
@@ -458,6 +462,7 @@ broadcastState = function(extra: { [string]: any }?)
 		HelperAbilities = helperAbilities,
 		FieldTeam = fieldTeam,
 		MapDots = if _phase == "InZone" then buildMapDots(showMonsterOnMap) else {},
+		SonarActive = now < _sonarHighlightUntil,
 		ShockWarn = if now < _shockWarnUntil then math.max(0, _shockWarnUntil - now) else 0,
 		BoilerBoost = now < _boilerBoostUntil,
 	}
@@ -471,7 +476,6 @@ broadcastState = function(extra: { [string]: any }?)
 		local payload = table.clone(base)
 		payload.SubZone = _playerSubZone[player] or "Zone0_Hub"
 		payload.Underwater = _playerUnderwater[player] == true
-		payload.Oxygen = math.floor((_playerOxygen[player] or 100) + 0.5)
 		payload.SeatedPost = _seatedHelpers[player]
 		payload.CarryingKind = if _coolingCarriedBy[player] ~= nil
 			then "CoolingFuse"
@@ -765,6 +769,76 @@ local function bindDispatchDesk(hub: Instance)
 	end
 end
 
+local function restoreShockSlow(player: Player)
+	_shockSlowUntil[player] = nil
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if hum ~= nil and hum.WalkSpeed < 12 and not ReviveService.IsDowned(player) then
+		hum.WalkSpeed = 16
+	end
+end
+
+local function collectHidingSpots(zFolder: Instance)
+	table.clear(_hidingSpots)
+	local hFolder = zFolder:FindFirstChild("HidingSpots")
+	if hFolder ~= nil then
+		for _, ch in ipairs(hFolder:GetDescendants()) do
+			if ch:IsA("BasePart") then
+				table.insert(_hidingSpots, ch)
+			end
+		end
+	end
+	for _, ch in ipairs(zFolder:GetDescendants()) do
+		if ch:IsA("BasePart") and string.sub(ch.Name, 1, 4) == "Hide" then
+			table.insert(_hidingSpots, ch)
+		end
+	end
+end
+
+local function isPlayerInHiding(pos: Vector3): boolean
+	for _, spot in ipairs(_hidingSpots) do
+		if spot.Parent ~= nil and isInsidePart(pos, spot, 1.5) then
+			return true
+		end
+	end
+	return false
+end
+
+local function hasLineOfSight(
+	origin: Vector3,
+	targetPos: Vector3,
+	monsterModel: Model,
+	playerChar: Model?
+): boolean
+	local dir = targetPos - origin
+	if dir.Magnitude < 1.0 then
+		return true
+	end
+	local exclude: { Instance } = { monsterModel }
+	if playerChar ~= nil then
+		table.insert(exclude, playerChar)
+	end
+	if _waterVolume ~= nil then
+		table.insert(exclude, _waterVolume)
+	end
+	for _, zPart in pairs(_zoneVolumes) do
+		table.insert(exclude, zPart)
+	end
+	for _, sPart in pairs(_safeZones) do
+		table.insert(exclude, sPart)
+	end
+	for _, hPart in ipairs(_hidingSpots) do
+		if hPart.Parent ~= nil then
+			table.insert(exclude, hPart)
+		end
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = exclude
+	params.IgnoreWater = true
+	local hit = Workspace:Raycast(origin, dir, params)
+	return hit == nil
+end
+
 local function clearZoneRuntime()
 	_monster = nil
 	table.clear(_activeTasks)
@@ -772,6 +846,7 @@ local function clearZoneRuntime()
 	table.clear(_coolingBoxes)
 	table.clear(_coolingCarriedBy)
 	table.clear(_fusePanelNodes)
+	table.clear(_hidingSpots)
 	_switchgearFusePart = nil
 	_switchgearFuseCarrier = nil
 	_switchgearTargetPanel = nil
@@ -783,9 +858,12 @@ local function clearZoneRuntime()
 	_turbineAssistUntil = 0
 	_shockWarnUntil = 0
 	_lastShocker = nil
+	Workspace:SetAttribute("ReactorCoolingSonarUntil", 0)
 	for _, p in ipairs(_participants) do
 		_playerRepairing[p] = nil
+		restoreShockSlow(p)
 		p:SetAttribute("CarryingFuse", false)
+		p:SetAttribute("ReactorUnderwater", false)
 	end
 	if _zoneTrove ~= nil then
 		_zoneTrove:Clean()
@@ -1027,6 +1105,33 @@ local function spawnZoneMonster(zoneId: string, waypoints: { Vector3 })
 			emb.Parent = fbox
 		end
 	elseif meta.IsUnderwater then
+		-- Subnautica Ghost Leviathan bioluminescence: eyes/tendrils emerge from the void
+		for _, side in ipairs({ -0.65, 0.65 }) do
+			local bio = Instance.new("Part")
+			bio.Name = "EelBioEye"
+			bio.Shape = Enum.PartType.Ball
+			bio.Size = Vector3.new(0.46, 0.46, 0.46)
+			bio.Color = Color3.fromRGB(58, 255, 224)
+			bio.Material = Enum.Material.Neon
+			bio.CanCollide = false
+			bio.CanQuery = false
+			bio.CanTouch = false
+			bio.Massless = true
+			bio.CFrame = root.CFrame * CFrame.new(side, 0.35, -3.4)
+			bio.Parent = model
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = root
+			weld.Part1 = bio
+			weld.Parent = bio
+		end
+		local eelLight = Instance.new("PointLight")
+		eelLight.Name = "EelBioGlow"
+		eelLight.Range = 16
+		eelLight.Brightness = 2.6
+		eelLight.Color = Color3.fromRGB(48, 238, 214)
+		eelLight.Shadows = false
+		eelLight.Parent = root
+
 		local bub = Instance.new("ParticleEmitter")
 		bub.Name = "EelBubbles"
 		bub.Color = ColorSequence.new(Color3.fromRGB(165, 245, 238))
@@ -1054,6 +1159,10 @@ local function spawnZoneMonster(zoneId: string, waypoints: { Vector3 })
 		PeekUntil = 0,
 		RunStartUntil = 0,
 		HadTarget = false,
+		LastSeenAt = RoundClock.Now(),
+		AlertPos = nil,
+		AlertUntil = 0,
+		SawHiddenUntil = {},
 		LastPathAt = 0,
 		PathPoints = {},
 		PathIdx = 1,
@@ -1125,22 +1234,37 @@ local function stepMonster(dt: number, now: number)
 		return
 	end
 
+	local cfg = ReactorCfg.Monsters[m.Zone]
 	local targetPlayer: Player? = nil
 	local targetPos: Vector3? = nil
-	local bestDist = if m.Zone == "Zone3_Switchgear" then 58 else 50
+	local bestDist = cfg.DetectRange
 	local safeBox = _safeZones[m.Zone]
+	local eyePos = m.Root.Position + Vector3.new(0, if m.IsUnderwater then 0.5 else 3.2, 0)
 	for _, p in ipairs(_fieldPlayers) do
 		if p.Parent == Players and not ReviveService.IsDowned(p) then
 			if m.IsUnderwater and _playerUnderwater[p] ~= true then
 				continue
 			end
-			local hrp = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			local char = p.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
 			if hrp ~= nil and hrp:IsA("BasePart") then
 				if safeBox ~= nil and isInsidePart(hrp.Position, safeBox, 4) then
 					continue
 				end
 				local d = (hrp.Position - m.Root.Position).Magnitude
-				if d < bestDist then
+				local hidden = not m.IsUnderwater and isPlayerInHiding(hrp.Position)
+				local canSee = d <= cfg.DetectRange
+					and hasLineOfSight(eyePos, hrp.Position + Vector3.new(0, 1.5, 0), m.Model, char)
+				if hidden then
+					if (m.SawHiddenUntil[p] or 0) <= now then
+						continue
+					end
+				elseif canSee and d <= 24 then
+					m.SawHiddenUntil[p] = now + 4.5
+				elseif not canSee and d > cfg.HearingRange then
+					continue
+				end
+				if d < bestDist or targetPlayer == nil then
 					bestDist = d
 					targetPlayer = p
 					targetPos = hrp.Position
@@ -1149,11 +1273,20 @@ local function stepMonster(dt: number, now: number)
 		end
 	end
 
+	if targetPlayer ~= nil then
+		m.LastSeenAt = now
+		m.AlertPos = nil
+		m.AlertUntil = 0
+	elseif m.AlertPos ~= nil and now >= m.AlertUntil then
+		m.AlertPos = nil
+		m.AlertUntil = 0
+	end
+
 	if m.IsBeacon then
 		if targetPlayer ~= nil and targetPos ~= nil and not m.HadTarget and bestDist > 9 then
 			m.HadTarget = true
-			m.PeekUntil = now + 1.35
-			m.RunStartUntil = m.PeekUntil + 0.5
+			m.PeekUntil = now + (cfg.PeekDuration or 0.75)
+			m.RunStartUntil = m.PeekUntil + (cfg.RunStartDuration or 0.40)
 			triggerMonsterAction(m.Model, "Peek", false)
 			setBeaconLights(m.SpotLights, 2.8, Color3.fromRGB(255, 236, 178), 44, 34)
 			playSoundAt(m.Root, AudioConfig.Sfx.BeaconPeek.SoundId, 0.92, 1.0)
@@ -1177,16 +1310,12 @@ local function stepMonster(dt: number, now: number)
 				triggerMonsterAction(m.Model, "RunStart", false)
 			end
 			if m.Humanoid ~= nil then
-				m.Humanoid.WalkSpeed = 9.0
+				m.Humanoid.WalkSpeed = cfg.RunStartSpeed or 12.5
 			end
 		end
 	end
 
-	if
-		targetPlayer ~= nil
-		and targetPos ~= nil
-		and bestDist <= (if m.IsUnderwater then 7.2 else 6.6)
-	then
+	if targetPlayer ~= nil and targetPos ~= nil and bestDist <= cfg.KillRange then
 		local killDur = if m.IsBeacon then 3.0 else 2.4
 		local impactDelay = if m.IsBeacon then 0.90 else 0.35
 		m.KillUntil = now + killDur
@@ -1227,33 +1356,78 @@ local function stepMonster(dt: number, now: number)
 		return
 	end
 
+	-- Active sector patrolling: steer patrol toward alive field players after idle period
+	local patrolGoal = m.Waypoints[m.TargetIndex]
+	if targetPos == nil and m.AlertPos == nil and now - m.LastSeenAt >= cfg.StalkIdleSeconds then
+		local bestWpIdx: number? = nil
+		local bestWpScore = math.huge
+		local minD = cfg.OrbitMinDist or 42
+		local maxD = cfg.OrbitMaxDist or 90
+		for _, fp in ipairs(_fieldPlayers) do
+			if fp.Parent == Players and not ReviveService.IsDowned(fp) then
+				local hrp = fp.Character and fp.Character:FindFirstChild("HumanoidRootPart")
+				if hrp ~= nil and hrp:IsA("BasePart") then
+					for wi, wp in ipairs(m.Waypoints) do
+						local distToP = (wp - hrp.Position).Magnitude
+						if distToP >= minD and distToP <= maxD then
+							local score = math.abs(distToP - (minD + maxD) * 0.5)
+							if score < bestWpScore then
+								bestWpScore = score
+								bestWpIdx = wi
+							end
+						end
+					end
+				end
+			end
+		end
+		if bestWpIdx ~= nil then
+			m.TargetIndex = bestWpIdx
+			patrolGoal = m.Waypoints[bestWpIdx]
+		end
+		m.LastSeenAt = now
+	end
+
+	local goal = if targetPos ~= nil
+		then targetPos
+		elseif m.AlertPos ~= nil then m.AlertPos
+		else patrolGoal
+
 	if m.IsUnderwater then
-		local goal = if targetPos ~= nil then targetPos else m.Waypoints[m.TargetIndex]
 		local toGoal = goal - m.Root.Position
 		local dist = toGoal.Magnitude
 		if dist < 6 and targetPos == nil then
-			m.TargetIndex = (m.TargetIndex % #m.Waypoints) + 1
+			if m.AlertPos ~= nil then
+				m.AlertPos = nil
+				m.AlertUntil = 0
+			else
+				m.TargetIndex = (m.TargetIndex % #m.Waypoints) + 1
+			end
 		elseif dist > 0.5 then
-			local spd = if targetPos ~= nil then 14.5 else 8.5
+			local spd = if targetPos ~= nil then cfg.ChaseSpeed else cfg.PatrolSpeed
 			local nextPos = m.Root.Position + toGoal.Unit * math.min(dist, spd * dt)
 			m.Model:PivotTo(CFrame.lookAt(nextPos, goal))
 		end
 		m.Model:SetAttribute("KfsLocoClip", if targetPos ~= nil then "Lunge" else "Swim")
 	elseif m.Humanoid ~= nil then
-		local goal = if targetPos ~= nil then targetPos else m.Waypoints[m.TargetIndex]
 		local flat =
 			Vector3.new(goal.X - m.Root.Position.X, 0, goal.Z - m.Root.Position.Z).Magnitude
 		if targetPos == nil and flat < 8 then
-			m.TargetIndex = (m.TargetIndex % #m.Waypoints) + 1
-			goal = m.Waypoints[m.TargetIndex]
+			if m.AlertPos ~= nil then
+				m.AlertPos = nil
+				m.AlertUntil = 0
+			else
+				m.TargetIndex = (m.TargetIndex % #m.Waypoints) + 1
+				goal = m.Waypoints[m.TargetIndex]
+			end
 		end
 		local speed = if targetPos ~= nil
-			then (if m.Zone == "Zone3_Switchgear" then 15.0 else 13.5)
-			else (if m.IsBeacon then 5.4 else 7.0)
+			then cfg.ChaseSpeed
+			elseif m.AlertPos ~= nil then math.min(cfg.ChaseSpeed - 1.5, cfg.PatrolSpeed + 4.5)
+			else cfg.PatrolSpeed
 		if not (m.IsBeacon and now < m.RunStartUntil) then
 			m.Humanoid.WalkSpeed = speed
 		end
-		local locoClip = if targetPos ~= nil then "Run" else "Walk"
+		local locoClip = if targetPos ~= nil or m.AlertPos ~= nil then "Run" else "Walk"
 		m.Model:SetAttribute("KfsLocoClip", locoClip)
 		local baseSpd = if m.IsBeacon
 			then (if locoClip == "Run" then 15.0 else 3.6)
@@ -1411,6 +1585,7 @@ local function spawnSwitchgearFuse()
 end
 
 local function setupBoilerZone(z2: Instance)
+	collectHidingSpots(z2)
 	local bvFolder = z2:FindFirstChild("BoilerValves")
 	local pts: { Vector3 } = {}
 	local bwFolder = z2:FindFirstChild("BoilerWaypoints")
@@ -1495,6 +1670,7 @@ local function setupBoilerZone(z2: Instance)
 end
 
 local function setupCoolingZone(z1: Instance)
+	collectHidingSpots(z1)
 	local pts: { Vector3 } = {}
 	local swFolder = z1:FindFirstChild("SwimWaypoints")
 	if swFolder ~= nil then
@@ -1684,6 +1860,7 @@ local function setupCoolingZone(z1: Instance)
 end
 
 local function setupSwitchgearZone(z3: Instance)
+	collectHidingSpots(z3)
 	_switchgearDone = { Fuse = false, Turbine = false, Breaker = false }
 	local pts: { Vector3 } = {}
 	local swFolder = z3:FindFirstChild("SwitchgearWaypoints")
@@ -1955,8 +2132,9 @@ evacuateFieldTeam = function(reason: string, completedCurrent: boolean)
 				ReviveService.RevivePlayer(p)
 				_playerSubZone[p] = "Zone0_Hub"
 				_playerUnderwater[p] = false
-				_playerOxygen[p] = 100
+				restoreShockSlow(p)
 				p:SetAttribute("ReactorSubZone", "Zone0_Hub")
+				p:SetAttribute("ReactorUnderwater", false)
 				if #spawns > 0 and p.Character ~= nil then
 					local sp = spawns[((i - 1) % #spawns) + 1]
 					p.Character:PivotTo(sp.CFrame + Vector3.new(0, 2.5, 0))
@@ -2052,8 +2230,9 @@ enterZone = function(zoneId: string)
 				p:SetAttribute("InReactorLift", false)
 				_playerSubZone[p] = zoneId
 				_playerUnderwater[p] = false
-				_playerOxygen[p] = 100
+				restoreShockSlow(p)
 				p:SetAttribute("ReactorSubZone", zoneId)
+				p:SetAttribute("ReactorUnderwater", false)
 				if p.Character ~= nil then
 					local off = Vector3.new(((i - 1) - (#_fieldPlayers - 1) * 0.5) * 2.5, 0, 0)
 					p.Character:PivotTo(CFrame.new(meta.SafeEntryPos + off))
@@ -2118,17 +2297,15 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 				Notice = player.DisplayName
 					.. " дал гудок и сбросил пар в Котельной!",
 			})
-		elseif abilityId == "CoolingAirSonar" then
+		elseif abilityId == "CoolingSonar" or abilityId == "CoolingAirSonar" then
 			_sonarHighlightUntil = now + 10.0
-			for _, fp in ipairs(_fieldPlayers) do
-				_playerOxygen[fp] = 100
-			end
+			Workspace:SetAttribute("ReactorCoolingSonarUntil", Workspace:GetServerTimeNow() + 10.0)
 			if _coreGlow ~= nil then
 				playSoundAt(_coreGlow, AudioConfig.Sfx.SonarPing.SoundId, 0.9, 1.0)
 			end
 			broadcastState({
 				Notice = player.DisplayName
-					.. " продул воздух и включил сонар в Бассейне!",
+					.. " включил сонар и пробил подводную мглу на 10 с!",
 			})
 		elseif abilityId == "SwitchgearFlash" then
 			if _monster ~= nil then
@@ -2195,7 +2372,27 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 							end
 						end
 						if not safe then
-							_playerOxygen[fp] = math.max(10, (_playerOxygen[fp] or 100) - 35)
+							local slowDur = ReactorCfg.Water.ShockSlowSeconds or 2.5
+							_shockSlowUntil[fp] = RoundClock.Now() + slowDur
+							local hum = fp.Character
+								and fp.Character:FindFirstChildOfClass("Humanoid")
+							if hum ~= nil then
+								hum.WalkSpeed = 8
+							end
+							local hrpPart = fp.Character
+								and fp.Character:FindFirstChild("HumanoidRootPart")
+							if hrpPart ~= nil and hrpPart:IsA("BasePart") then
+								playSoundAt(hrpPart, AudioConfig.Sfx.EmpBlast.SoundId, 0.72, 1.25)
+							end
+							local evtShock =
+								RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
+							if evtShock ~= nil then
+								evtShock:FireClient(fp, {
+									Active = true,
+									Notice = "Вас задело разрядом — вылезайте из воды!",
+									Alert = true,
+								})
+							end
 						end
 					end
 				end
@@ -2242,8 +2439,16 @@ local function handleClientAction(player: Player, payload: any)
 		return
 	elseif kind == "RepairNoise" then
 		NoiseService.AddNoise(18, "ReactorRepairSlip")
-		if _monster ~= nil and _activeZone == "Zone3_Switchgear" then
-			_monster.TargetIndex = math.random(1, #_monster.Waypoints)
+		if _monster ~= nil then
+			local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			if hrp ~= nil and hrp:IsA("BasePart") then
+				local cfg = ReactorCfg.Monsters[_monster.Zone]
+				local d = (hrp.Position - _monster.Root.Position).Magnitude
+				if d <= cfg.NoiseRange then
+					_monster.AlertPos = hrp.Position
+					_monster.AlertUntil = RoundClock.Now() + 8.0
+				end
+			end
 		end
 		return
 	elseif kind == "HelperAbility" then
@@ -2412,13 +2617,19 @@ local function cleanupRound()
 	table.clear(_zoneVolumes)
 	table.clear(_safeZones)
 	table.clear(_airPockets)
+	table.clear(_hidingSpots)
 	table.clear(_steamEmitters)
 	table.clear(_flashLamps)
 	table.clear(_portals)
-	table.clear(_playerOxygen)
 	table.clear(_playerSubZone)
 	table.clear(_playerUnderwater)
+	table.clear(_shockSlowUntil)
 	table.clear(_playerRepairing)
+	Workspace:SetAttribute("ReactorCoolingSonarUntil", 0)
+	for _, p in ipairs(Players:GetPlayers()) do
+		p:SetAttribute("ReactorUnderwater", false)
+		restoreShockSlow(p)
+	end
 	_waterVolume = nil
 	_coreGlow = nil
 	_coreLight = nil
@@ -2682,8 +2893,8 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 		p:SetAttribute("ReactorSubZone", "Zone0_Hub")
 		p:SetAttribute("CarryingFuse", false)
 		p:SetAttribute("InReactorLift", false)
+		p:SetAttribute("ReactorUnderwater", false)
 		_playerSubZone[p] = "Zone0_Hub"
-		_playerOxygen[p] = 100
 		_playerUnderwater[p] = false
 		if #spawns > 0 and p.Character ~= nil then
 			p.Character:PivotTo(spawns[((idx - 1) % #spawns) + 1].CFrame + Vector3.new(0, 2.5, 0))
@@ -2726,10 +2937,13 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 				end
 			end
 
-			-- Update player zones & underwater oxygen
+			-- Update player zones & underwater visibility state (no oxygen drain)
 			for _, p in ipairs(_participants) do
 				if p.Parent ~= Players then
 					continue
+				end
+				if _shockSlowUntil[p] ~= nil and now >= _shockSlowUntil[p] then
+					restoreShockSlow(p)
 				end
 				local hrp = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 				if hrp == nil or not hrp:IsA("BasePart") then
@@ -2764,34 +2978,9 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 					end
 				end
 				_playerUnderwater[p] = inWater
-
-				local oxy = _playerOxygen[p] or 100
-				if submerged and not ReviveService.IsDowned(p) then
-					local inPocket = false
-					for _, pk in ipairs(_airPockets) do
-						if isInsidePart(pos, pk, 3) then
-							inPocket = true
-							break
-						end
-					end
-					if inPocket then
-						oxy = math.min(100, oxy + ReactorCfg.Water.OxygenRefillPerSec * dt)
-					else
-						oxy = math.max(0, oxy - ReactorCfg.Water.OxygenDrainPerSec * dt)
-						if oxy <= 0 then
-							ReviveService.DownPlayer(p)
-							oxy = 35
-							broadcastState({
-								Notice = p.DisplayName
-									.. " захлебнулся в Бассейне!",
-								Alert = true,
-							})
-						end
-					end
-				else
-					oxy = math.min(100, oxy + ReactorCfg.Water.OxygenRefillPerSec * dt)
+				if p:GetAttribute("ReactorUnderwater") ~= submerged then
+					p:SetAttribute("ReactorUnderwater", submerged)
 				end
-				_playerOxygen[p] = oxy
 			end
 
 			if _phase == "InZone" then
@@ -2900,9 +3089,9 @@ function RadioTowerMinigameService.Start()
 	end)
 
 	_serviceTrove:Connect(Players.PlayerRemoving, function(player: Player)
-		_playerOxygen[player] = nil
 		_playerSubZone[player] = nil
 		_playerUnderwater[player] = nil
+		restoreShockSlow(player)
 		_playerRepairing[player] = nil
 		_seatedHelpers[player] = nil
 		_boardedSet[player] = nil
