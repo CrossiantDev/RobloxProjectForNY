@@ -585,7 +585,9 @@ local function buildLiftPortals(arena: Instance)
 	portalFolder.Parent = arena
 	_roundTrove:Add(portalFolder)
 
-	-- Exact measured V3 Hub doorway openings
+	-- Read lift portal markers from Zone0_Hub.LiftPortals (V8.1+), fallback to legacy V3 openings
+	local hub = arena:FindFirstChild("Zone0_Hub")
+	local lpFolder = if hub ~= nil then hub:FindFirstChild("LiftPortals") else nil
 	local defs = {
 		{
 			ZoneId = "Zone2_Boiler",
@@ -593,6 +595,7 @@ local function buildLiftPortals(arena: Instance)
 			Pos = Vector3.new(1363.2, 10.5, 23),
 			Normal = Vector3.new(1, 0, 0),
 			Size = Vector3.new(1.2, 9.0, 10.0),
+			CF = nil :: CFrame?,
 		},
 		{
 			ZoneId = "Zone1_Cooling",
@@ -600,6 +603,7 @@ local function buildLiftPortals(arena: Instance)
 			Pos = Vector3.new(1400.0, 10.5, 1.2),
 			Normal = Vector3.new(0, 0, 1),
 			Size = Vector3.new(10.0, 9.0, 1.2),
+			CF = nil :: CFrame?,
 		},
 		{
 			ZoneId = "Zone3_Switchgear",
@@ -607,15 +611,27 @@ local function buildLiftPortals(arena: Instance)
 			Pos = Vector3.new(1436.8, 10.5, 23),
 			Normal = Vector3.new(-1, 0, 0),
 			Size = Vector3.new(1.2, 9.0, 10.0),
+			CF = nil :: CFrame?,
 		},
 	}
+	if lpFolder ~= nil then
+		for _, d in ipairs(defs) do
+			local marker = lpFolder:FindFirstChild(d.ZoneId)
+			if marker ~= nil and marker:IsA("BasePart") then
+				d.Pos = marker.Position
+				d.Normal = marker.CFrame.LookVector
+				d.Size = marker.Size
+				d.CF = marker.CFrame
+			end
+		end
+	end
 
 	for _, d in ipairs(defs) do
 		local meta = ReactorCfg.Zones[d.ZoneId]
 		local bar = Instance.new("Part")
 		bar.Name = "LiftBarrier_" .. d.ZoneId
 		bar.Size = d.Size
-		bar.CFrame = CFrame.new(d.Pos)
+		bar.CFrame = if d.CF ~= nil then d.CF else CFrame.new(d.Pos)
 		bar.Transparency = 0.84
 		bar.Color = Color3.fromRGB(28, 22, 18)
 		bar.Material = Enum.Material.Metal
@@ -1691,8 +1707,11 @@ local function setupCoolingZone(z1: Instance)
 		end
 	end
 	if #fuseSpots < 4 then
+		local waterCutoff = if _waterVolume ~= nil
+			then (_waterVolume.Position.Y + _waterVolume.Size.Y * 0.5 - 4)
+			else 0
 		for _, p in ipairs(pts) do
-			if p.Y < 0 and #fuseSpots < 4 then
+			if p.Y < waterCutoff and #fuseSpots < 4 then
 				table.insert(fuseSpots, p)
 			end
 		end
@@ -1770,7 +1789,21 @@ local function setupCoolingZone(z1: Instance)
 		end)
 	end
 
-	-- Surface receptacles (CoolingBox_1..N) placed safely above water perimeter
+	-- Surface receptacles (CoolingBox_1..N): prefer V8.1 CoolingBoxes markers, fallback to V3 boxCoords
+	local cbFolder = z1:FindFirstChild("CoolingBoxes")
+	local boxMarkers: { BasePart } = {}
+	if cbFolder ~= nil then
+		for _, ch in ipairs(cbFolder:GetChildren()) do
+			local bp = findBasePart(ch)
+			if bp ~= nil then
+				table.insert(boxMarkers, bp)
+			end
+		end
+		table.sort(boxMarkers, function(a, b)
+			return a.Name < b.Name
+		end)
+	end
+	local useV81Boxes = #boxMarkers > 0
 	local boxCoords = {
 		Vector3.new(1372, 7.6, -24),
 		Vector3.new(1428, 7.6, -24),
@@ -1778,21 +1811,25 @@ local function setupCoolingZone(z1: Instance)
 		Vector3.new(1428, 7.6, -90),
 	}
 	for i = 1, _coolingNeeded do
+		local marker = boxMarkers[i]
 		local box = Instance.new("Part")
 		box.Name = "CoolingBox_" .. i
-		box.Size = Vector3.new(2.0, 2.8, 1.6)
-		box.CFrame = CFrame.new(boxCoords[i])
+		box.Size = Vector3.new(2.4, 3.0, 2.0)
+		box.CFrame = if useV81Boxes and marker ~= nil
+			then CFrame.new(marker.Position)
+			else CFrame.new(boxCoords[i])
 		box.Color = Color3.fromRGB(48, 62, 58)
 		box.Material = Enum.Material.Metal
+		box.Transparency = if useV81Boxes then 1 else 0
 		box.Anchored = true
-		box.CanCollide = true
+		box.CanCollide = not useV81Boxes
 		box.Parent = Workspace
 		_zoneTrove:Add(box)
 
 		local strip = Instance.new("Part")
 		strip.Name = "GlowStrip"
 		strip.Size = Vector3.new(0.45, 2.1, 0.25)
-		strip.CFrame = box.CFrame * CFrame.new(0, 0, 0.85)
+		strip.CFrame = box.CFrame * CFrame.new(0, 0, if useV81Boxes then 1.15 else 0.85)
 		strip.Material = Enum.Material.Neon
 		strip.Color = Color3.fromRGB(246, 152, 56)
 		strip.Anchored = true
@@ -1873,10 +1910,12 @@ local function setupSwitchgearZone(z3: Instance)
 	end
 
 	-- Emergency wall plate at Switchgear entry (visible only when HelperCount == 0)
+	local entry = ReactorCfg.Zones.Zone3_Switchgear.SafeEntryPos
+	local platePos = entry + Vector3.new(5.0, 3.0, -5.5)
 	local notePart = Instance.new("Part")
 	notePart.Name = "EmergencyCodePlate"
 	notePart.Size = Vector3.new(3.8, 1.8, 0.2)
-	notePart.CFrame = CFrame.lookAt(Vector3.new(1449.5, 11.2, 16.5), Vector3.new(1448, 11.2, 23))
+	notePart.CFrame = CFrame.lookAt(platePos, entry + Vector3.new(0, 3.0, 0))
 	notePart.Color = Color3.fromRGB(28, 30, 28)
 	notePart.Material = Enum.Material.Metal
 	notePart.Anchored = true

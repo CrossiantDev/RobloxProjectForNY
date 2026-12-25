@@ -36,7 +36,7 @@ type ActorProxy = {
 }
 
 local MAX_PARTS = 140
-local MAX_DIST = 98
+local MAX_DIST = 185
 local PAN_AMP = math.rad(16)
 local PAN_SPEED = 0.42
 local FOV = 74
@@ -58,8 +58,8 @@ local function buildZoneCameras(zoneName: string): { CamSpec }
 		return {
 			{
 				Label = prefix .. "-1",
-				Pos = Vector3.new(1400, 18, 25),
-				Look = Vector3.new(1400, 8, 10),
+				Pos = Vector3.new(2000, 318, 25),
+				Look = Vector3.new(2000, 308, 10),
 			},
 		}
 	end
@@ -68,7 +68,7 @@ local function buildZoneCameras(zoneName: string): { CamSpec }
 	local sx = vol.Size.X * 0.34
 	local sz = vol.Size.Z * 0.34
 	local camY = if zoneName == "Zone1_Cooling"
-		then (c.Y + vol.Size.Y * 0.20)
+		then (c.Y + vol.Size.Y * 0.30)
 		else (vol.Position.Y + vol.Size.Y * 0.32)
 	local lookY = if zoneName == "Zone1_Cooling" then (c.Y - 4) else (vol.Position.Y - 2)
 
@@ -186,7 +186,7 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 	local activeZone: string? = nil
 	local specs: { CamSpec } = {}
 	local camIdx = 1
-	local baseCf = CFrame.new(1400, 18, 25)
+	local baseCf = CFrame.new(2000, 318, 25)
 	local tAccum = 0
 
 	local function rebuildSnapshot()

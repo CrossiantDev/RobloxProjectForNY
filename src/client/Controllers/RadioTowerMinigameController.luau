@@ -37,6 +37,7 @@ local _active = false
 local _underwater = false
 local _prevUnderwater = false
 local _prevSonarActive = false
+local _waterClimbY = 4.4
 
 local _gui: ScreenGui? = nil
 local _noticeLbl: TextLabel? = nil
@@ -419,6 +420,17 @@ local function applyState(data: any)
 
 	local sub = tostring(data.SubZone or "Zone0_Hub")
 	_underwater = data.Underwater == true
+	if sub == "Zone1_Cooling" then
+		local map = Workspace:FindFirstChild("Map")
+		local arena = if map ~= nil then map:FindFirstChild("RadioTowerArena") else nil
+		local z1 = if arena ~= nil then arena:FindFirstChild("Zone1_Cooling") else nil
+		local wv = if z1 ~= nil then z1:FindFirstChild("WaterVolume") else nil
+		if wv ~= nil and wv:IsA("BasePart") then
+			_waterClimbY = (wv.Position.Y + wv.Size.Y * 0.5) - 1.35
+		else
+			_waterClimbY = 4.4
+		end
+	end
 	local sonarActive = data.SonarActive == true
 
 	if _underwater and not _prevUnderwater then
@@ -599,7 +611,7 @@ function RadioTowerMinigameController.Start()
 			-- Look up while moving forward to rise, look down to dive deep!
 			local lookY = cam.CFrame.LookVector.Y
 			vy = math.clamp(lookY * 22.0, -16.0, 17.0)
-			if hrp.Position.Y >= 4.4 and lookY > -0.1 then
+			if hrp.Position.Y >= _waterClimbY and lookY > -0.1 then
 				vy = math.max(vy, 11.0) -- effortless climb onto perimeter deck
 			end
 		end
