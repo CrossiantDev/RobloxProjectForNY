@@ -30,8 +30,8 @@ AudioConfig.Music = {
 	},
 	Warehouse = {
 		Id = "Warehouse",
-		SoundId = "rbxassetid://139935905572584",
-		Volume = 0.44,
+		SoundId = "rbxassetid://124200270469498",
+		Volume = 0.36,
 		Looped = true,
 	},
 	Cabin = {

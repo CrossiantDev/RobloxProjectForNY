@@ -4,6 +4,7 @@
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
@@ -102,6 +103,8 @@ local _steamEmitters: { ParticleEmitter } = {}
 local _airPockets: { BasePart } = {}
 local _waterVolume: BasePart? = nil
 local _zoneVolumes: { [string]: BasePart } = {}
+local _safeZones: { [string]: BasePart } = {}
+local _liftResets: { () -> () } = {}
 local _fuseSpawns: { BasePart } = {}
 local _fusePanels: { PanelEntry } = {}
 local _flashLamps: { Light } = {}
@@ -468,6 +471,7 @@ local function ensureAnimFolderReplicated(folderName: string)
 	local src = if assets ~= nil then assets:FindFirstChild(folderName) else nil
 	if src ~= nil then
 		local clone = src:Clone()
+		clone:SetAttribute("ExpectedInstances", #src:GetDescendants())
 		clone.Parent = ReplicatedStorage
 	end
 end
@@ -555,11 +559,27 @@ local function spawnZoneMonster(
 	local root: BasePart
 	local hum: Humanoid?
 	local spawnPos = waypoints[math.random(1, #waypoints)]
+	local avoidCenter: Vector3? = if _safeZones[zone] ~= nil
+		then _safeZones[zone].Position
+		elseif _coreGlow ~= nil then _coreGlow.Position
+		else nil
+	if avoidCenter ~= nil and #waypoints >= 4 then
+		local sorted = table.clone(waypoints)
+		table.sort(sorted, function(a: Vector3, b: Vector3): boolean
+			return (a - avoidCenter).Magnitude > (b - avoidCenter).Magnitude
+		end)
+		local farCount = math.max(1, math.floor(#sorted * 0.25))
+		spawnPos = sorted[math.random(1, farCount)]
+	end
 
 	if template ~= nil then
 		model = template:Clone()
 		model.Name = "ReactorMonster_" .. zone
 		model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+		local clonedAc = model:FindFirstChildOfClass("AnimationController")
+		if clonedAc ~= nil then
+			clonedAc:Destroy()
+		end
 
 		local feetPivot = model:GetPivot()
 		local existingRoot = model:FindFirstChild("HumanoidRootPart")
@@ -567,13 +587,18 @@ local function spawnZoneMonster(
 			root = existingRoot
 		else
 			local clearance = if isUnderwater then 0 else 4.5
+			local needsFlip180 = (
+				template.Name == "CoolantEel66" or template.Name == "BoilerStalker66"
+			)
 			local rp = Instance.new("Part")
 			rp.Name = "HumanoidRootPart"
 			rp.Size = Vector3.new(2.2, 2.2, 2.2)
 			rp.Transparency = 1
 			rp.CanCollide = false
 			rp.Anchored = isUnderwater
-			rp.CFrame = feetPivot + Vector3.yAxis * clearance
+			rp.CFrame = (
+				if needsFlip180 then (feetPivot * CFrame.Angles(0, math.pi, 0)) else feetPivot
+			) + Vector3.yAxis * clearance
 			rp.Parent = model
 			for _, d in ipairs(model:GetDescendants()) do
 				if d:IsA("BasePart") and d ~= rp then
@@ -650,7 +675,7 @@ local function spawnZoneMonster(
 	model.Parent = Workspace
 	_roundTrove:Add(model)
 
-	-- Постоянный тусклый электрогул от головы-прожектора Beacon66
+	-- Постоянный тусклый электрогул и объёмные световые лучи на Beacon66 + пар/искры на BoilerStalker66 + пузырьки на CoolantEel66
 	if isBeacon then
 		local buzzSpec = AudioConfig.Sfx.BeaconHeadBuzz
 		if buzzSpec ~= nil then
@@ -663,6 +688,83 @@ local function spawnZoneMonster(
 			buzz.Parent = root
 			buzz:Play()
 		end
+		local headBone = model:FindFirstChild("BeaconHead", true)
+		if headBone ~= nil then
+			for _, lensName in ipairs({ "Lens_R", "Lens_L", "Lens_Lower" }) do
+				local a0 = model:FindFirstChild(lensName, true)
+				if a0 ~= nil and a0:IsA("Attachment") then
+					local a1 = Instance.new("Attachment")
+					a1.Name = lensName .. "_BeamEnd"
+					a1.Position = a0.Position + Vector3.new(0, -1.2, -26)
+					a1.Parent = a0.Parent
+					local beam = Instance.new("Beam")
+					beam.Name = lensName .. "_Cone"
+					beam.Attachment0 = a0
+					beam.Attachment1 = a1
+					beam.FaceCamera = true
+					beam.Width0 = 0.55
+					beam.Width1 = 6.2
+					beam.LightEmission = 0.75
+					beam.LightInfluence = 0.15
+					beam.Color = ColorSequence.new(Color3.fromRGB(255, 226, 168))
+					beam.Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0.74),
+						NumberSequenceKeypoint.new(0.65, 0.90),
+						NumberSequenceKeypoint.new(1, 1),
+					})
+					beam.Parent = a0
+				end
+			end
+		end
+	elseif zone == "Zone2_Boiler" and template ~= nil and template.Name == "BoilerStalker66" then
+		for _, ventName in ipairs({ "Vent.L", "Vent.R" }) do
+			local vent = model:FindFirstChild(ventName, true)
+			if vent ~= nil then
+				local pe = Instance.new("ParticleEmitter")
+				pe.Name = "StalkerSteam"
+				pe.Color = ColorSequence.new(Color3.fromRGB(220, 212, 204))
+				pe.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.45),
+					NumberSequenceKeypoint.new(1, 1.8),
+				})
+				pe.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.65),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				pe.Lifetime = NumberRange.new(0.8, 1.4)
+				pe.Rate = 7
+				pe.Speed = NumberRange.new(1.5, 3.2)
+				pe.SpreadAngle = Vector2.new(25, 25)
+				pe.Parent = vent
+			end
+		end
+		local fbox = model:FindFirstChild("Firebox", true)
+		if fbox ~= nil then
+			local emb = Instance.new("ParticleEmitter")
+			emb.Name = "FireboxEmbers"
+			emb.Color = ColorSequence.new(Color3.fromRGB(255, 162, 52), Color3.fromRGB(255, 68, 22))
+			emb.Size = NumberSequence.new(0.10, 0.02)
+			emb.Lifetime = NumberRange.new(0.5, 1.1)
+			emb.Rate = 8
+			emb.Speed = NumberRange.new(1.2, 3.0)
+			emb.SpreadAngle = Vector2.new(45, 45)
+			emb.LightEmission = 1
+			emb.Parent = fbox
+		end
+	elseif isUnderwater then
+		local bub = Instance.new("ParticleEmitter")
+		bub.Name = "EelBubbles"
+		bub.Color = ColorSequence.new(Color3.fromRGB(165, 245, 238))
+		bub.Size = NumberSequence.new(0.14, 0.28)
+		bub.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.35),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		bub.Lifetime = NumberRange.new(1.2, 2.2)
+		bub.Rate = 8
+		bub.Speed = NumberRange.new(1.0, 2.2)
+		bub.EmissionDirection = Enum.NormalId.Top
+		bub.Parent = root
 	end
 
 	_monsters[zone] = {
@@ -748,10 +850,11 @@ local function stepMonsters(dt: number, now: number)
 			continue
 		end
 
-		-- Ищем ближайшего живого игрока в этой зоне (камерный радиус под V3 256×191)
+		-- Ищем ближайшего живого игрока в этой зоне (игнорируем безопасный тамбур лифта SafeZones)
 		local targetPlayer: Player? = nil
 		local targetPos: Vector3? = nil
 		local bestDist = if zone == "Zone3_Switchgear" then 58 else 50
+		local safeBox = _safeZones[zone]
 		for _, p in ipairs(_participants) do
 			if
 				p.Parent == Players
@@ -763,6 +866,9 @@ local function stepMonsters(dt: number, now: number)
 				end
 				local hrp = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 				if hrp ~= nil and hrp:IsA("BasePart") then
+					if safeBox ~= nil and isInsidePart(hrp.Position, safeBox, 4) then
+						continue
+					end
 					local d = (hrp.Position - m.Root.Position).Magnitude
 					if d < bestDist then
 						bestDist = d
@@ -966,6 +1072,11 @@ local function cleanupRound()
 	table.clear(_steamEmitters)
 	table.clear(_airPockets)
 	table.clear(_zoneVolumes)
+	table.clear(_safeZones)
+	for _, fn in ipairs(_liftResets) do
+		fn()
+	end
+	table.clear(_liftResets)
 	table.clear(_fuseSpawns)
 	table.clear(_fusePanels)
 	table.clear(_flashLamps)
@@ -1424,7 +1535,7 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 	_helpReadySwitchgear = 0
 	_steamSuppressedUntil = 0
 
-	-- 1. Собираем ZoneVolumes
+	-- 1. Собираем ZoneVolumes и SafeZones
 	local zvFolder = arena:FindFirstChild("ZoneVolumes")
 	if zvFolder ~= nil then
 		for _, child in ipairs(zvFolder:GetChildren()) do
@@ -1433,11 +1544,359 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 			end
 		end
 	end
+	local szFolder = arena:FindFirstChild("SafeZones")
+	if szFolder ~= nil then
+		for _, child in ipairs(szFolder:GetChildren()) do
+			if child:IsA("BasePart") then
+				_safeZones[child.Name] = child
+			end
+		end
+	end
+
+	-- 1b. Подключаем 3 вертикальных лифта V7.2 (Lift01..03) между Хабом и Зонами
+	local liftsFolder = arena:FindFirstChild("Lifts")
+	if liftsFolder ~= nil then
+		local function collectPrefixedParts(rootInst: Instance, prefix: string): { BasePart }
+			local out: { BasePart } = {}
+			for _, d in ipairs(rootInst:GetDescendants()) do
+				if
+					d:IsA("BasePart")
+					and (d.Name == prefix or string.sub(d.Name, 1, #prefix + 2) == prefix .. "__")
+				then
+					table.insert(out, d)
+				end
+			end
+			return out
+		end
+
+		local function snapshotCFrames(parts: { BasePart }): { CFrame }
+			local cfs: { CFrame } = {}
+			for i, p in ipairs(parts) do
+				cfs[i] = p.CFrame
+			end
+			return cfs
+		end
+
+		local function animateGroup(
+			parts: { BasePart },
+			fromCfs: { CFrame },
+			delta: Vector3,
+			duration: number,
+			riders: { { Hrp: BasePart, StartCf: CFrame } }?
+		)
+			local t0 = os.clock()
+			while true do
+				local a = math.clamp((os.clock() - t0) / math.max(duration, 0.05), 0, 1)
+				-- Smooth Quad InOut
+				local e = if a < 0.5 then 2 * a * a else 1 - (-2 * a + 2) ^ 2 * 0.5
+				local step = delta * e
+				for i, p in ipairs(parts) do
+					if p.Parent ~= nil then
+						p.CFrame = fromCfs[i] + step
+					end
+				end
+				if riders ~= nil then
+					for _, r in ipairs(riders) do
+						if r.Hrp.Parent ~= nil then
+							r.Hrp.CFrame = r.StartCf + step
+							r.Hrp.AssemblyLinearVelocity = Vector3.zero
+						end
+					end
+				end
+				if a >= 1 or not _active then
+					break
+				end
+				RunService.Heartbeat:Wait()
+			end
+		end
+
+		local ZONE_DOOR_TAG: { [string]: string } = {
+			Zone2_Boiler = "Boiler",
+			Zone1_Cooling = "Cooling",
+			Zone3_Switchgear = "Electrical",
+		}
+
+		for _, lf in ipairs(liftsFolder:GetChildren()) do
+			local targetZone = tostring(lf:GetAttribute("TargetZone") or "")
+			local label = tostring(lf:GetAttribute("Label") or lf.Name)
+			local hubFloorY = tonumber(lf:GetAttribute("HubFloorY")) or 320
+			local zoneFloorY = tonumber(lf:GetAttribute("ZoneFloorY")) or 256
+			local shaftX = tonumber(lf:GetAttribute("ShaftX")) or 1400
+			local cabZ = tonumber(lf:GetAttribute("CabZ")) or 48.3
+			local doorTag = ZONE_DOOR_TAG[targetZone] or "Boiler"
+
+			local cabParts = collectPrefixedParts(arena, lf.Name .. "_Cab")
+			local hubLParts = collectPrefixedParts(arena, lf.Name .. "_Hub_L")
+			local hubRParts = collectPrefixedParts(arena, lf.Name .. "_Hub_R")
+			local zoneLParts = collectPrefixedParts(arena, lf.Name .. "_" .. doorTag .. "_L")
+			local zoneRParts = collectPrefixedParts(arena, lf.Name .. "_" .. doorTag .. "_R")
+
+			local initCab = snapshotCFrames(cabParts)
+			local initHubL = snapshotCFrames(hubLParts)
+			local initHubR = snapshotCFrames(hubRParts)
+			local initZoneL = snapshotCFrames(zoneLParts)
+			local initZoneR = snapshotCFrames(zoneRParts)
+
+			local hubBarrier = lf:FindFirstChild("HubBarrier") :: BasePart?
+			local zoneBarrier = lf:FindFirstChild("ZoneBarrier") :: BasePart?
+			local hubCall = lf:FindFirstChild("HubCall") :: BasePart?
+			local zoneCall = lf:FindFirstChild("ZoneCall") :: BasePart?
+			local hubCabPanel = lf:FindFirstChild("HubCabPanel") :: BasePart?
+			local zoneCabPanel = lf:FindFirstChild("ZoneCabPanel") :: BasePart?
+
+			local atHub = true
+			local busy = false
+			local travelY = zoneFloorY - hubFloorY -- отрицательное значение (вниз)
+
+			if hubBarrier ~= nil then
+				hubBarrier.CanCollide = false
+			end
+			if zoneBarrier ~= nil then
+				zoneBarrier.CanCollide = true
+			end
+
+			table.insert(_liftResets, function()
+				for i, p in ipairs(cabParts) do
+					if p.Parent ~= nil then
+						p.CFrame = initCab[i]
+					end
+				end
+				for i, p in ipairs(hubLParts) do
+					if p.Parent ~= nil then
+						p.CFrame = initHubL[i]
+					end
+				end
+				for i, p in ipairs(hubRParts) do
+					if p.Parent ~= nil then
+						p.CFrame = initHubR[i]
+					end
+				end
+				for i, p in ipairs(zoneLParts) do
+					if p.Parent ~= nil then
+						p.CFrame = initZoneL[i]
+					end
+				end
+				for i, p in ipairs(zoneRParts) do
+					if p.Parent ~= nil then
+						p.CFrame = initZoneR[i]
+					end
+				end
+				if hubBarrier ~= nil then
+					hubBarrier.CanCollide = false
+				end
+				if zoneBarrier ~= nil then
+					zoneBarrier.CanCollide = true
+				end
+			end)
+
+			local function setDoors(isHub: boolean, open: boolean, dur: number)
+				local lp = if isHub then hubLParts else zoneLParts
+				local rp = if isHub then hubRParts else zoneRParts
+				local bar = if isHub then hubBarrier else zoneBarrier
+				-- В кадре 1 Hub двери открыты (L сдвинут -5, R +5), а Zone двери закрыты (L/R в центре)
+				local lFrom = snapshotCFrames(lp)
+				local rFrom = snapshotCFrames(rp)
+				local lTarget: { CFrame } = {}
+				local rTarget: { CFrame } = {}
+				local initL = if isHub then initHubL else initZoneL
+				local initR = if isHub then initHubR else initZoneR
+				for i = 1, #lp do
+					if isHub then
+						lTarget[i] = if open then initL[i] else (initL[i] + Vector3.new(5.0, 0, 0))
+					else
+						lTarget[i] = if open then (initL[i] + Vector3.new(-5.0, 0, 0)) else initL[i]
+					end
+				end
+				for i = 1, #rp do
+					if isHub then
+						rTarget[i] = if open then initR[i] else (initR[i] + Vector3.new(-5.0, 0, 0))
+					else
+						rTarget[i] = if open then (initR[i] + Vector3.new(5.0, 0, 0)) else initR[i]
+					end
+				end
+				if not open and bar ~= nil then
+					bar.CanCollide = true
+				end
+				local soundAnchor = if isHub then hubCall else zoneCall
+				if soundAnchor ~= nil then
+					playSoundAt(
+						soundAnchor,
+						AudioConfig.Sfx.MetalDoorOpen.SoundId,
+						0.78,
+						if open then 1.0 else 0.88
+					)
+				end
+				local t0 = os.clock()
+				while true do
+					local a = math.clamp((os.clock() - t0) / math.max(dur, 0.05), 0, 1)
+					local e = if a < 0.5 then 2 * a * a else 1 - (-2 * a + 2) ^ 2 * 0.5
+					for i, p in ipairs(lp) do
+						if p.Parent ~= nil then
+							p.CFrame = lFrom[i]:Lerp(lTarget[i], e)
+						end
+					end
+					for i, p in ipairs(rp) do
+						if p.Parent ~= nil then
+							p.CFrame = rFrom[i]:Lerp(rTarget[i], e)
+						end
+					end
+					if a >= 1 or not _active then
+						break
+					end
+					RunService.Heartbeat:Wait()
+				end
+				if open and bar ~= nil then
+					bar.CanCollide = false
+				end
+			end
+
+			local function runLift(goDown: boolean, triggerPlayer: Player, carryPassengers: boolean)
+				if busy or not _active then
+					return
+				end
+				busy = true
+				task.spawn(function()
+					local curY = if atHub then hubFloorY else zoneFloorY
+					local riders: { { Hrp: BasePart, StartCf: CFrame } } = {}
+					if carryPassengers then
+						local cabCenter = Vector3.new(shaftX, curY + 5, cabZ)
+						for _, p in ipairs(_participants) do
+							local hrp = p.Character
+								and p.Character:FindFirstChild("HumanoidRootPart")
+							if hrp ~= nil and hrp:IsA("BasePart") then
+								local rel = hrp.Position - cabCenter
+								local inCab = math.abs(rel.X) <= 6.2
+									and math.abs(rel.Y) <= 7.0
+									and math.abs(rel.Z) <= 6.2
+								if inCab then
+									table.insert(riders, { Hrp = hrp, StartCf = hrp.CFrame })
+								elseif p == triggerPlayer and rel.Magnitude <= 14 then
+									-- Мягко заводим инициатора в кабину, если он стоял в дверях
+									local insideCf = CFrame.new(shaftX, curY + 3.2, cabZ)
+										* hrp.CFrame.Rotation
+									hrp.CFrame = insideCf
+									table.insert(riders, { Hrp = hrp, StartCf = insideCf })
+								end
+							end
+						end
+					end
+
+					setDoors(atHub, false, 0.45)
+					if not _active then
+						busy = false
+						return
+					end
+
+					local moveDelta = Vector3.new(0, if goDown then travelY else -travelY, 0)
+					local cabFrom = snapshotCFrames(cabParts)
+					local anchor = if goDown then hubCall else zoneCall
+					if anchor ~= nil then
+						playSoundAt(anchor, AudioConfig.Sfx.ReactorPowerup.SoundId, 0.55, 0.72)
+					end
+					animateGroup(
+						cabParts,
+						cabFrom,
+						moveDelta,
+						if carryPassengers then 1.55 else 1.15,
+						if carryPassengers then riders else nil
+					)
+
+					atHub = not goDown
+					if _active then
+						setDoors(atHub, true, 0.45)
+					end
+					busy = false
+				end)
+			end
+
+			local function addLiftPrompt(
+				part: BasePart?,
+				name: string,
+				action: string,
+				objText: string,
+				onTrig: (Player) -> ()
+			)
+				if part == nil then
+					return
+				end
+				local pr = Instance.new("ProximityPrompt")
+				pr.Name = name
+				pr.ActionText = action
+				pr.ObjectText = objText
+				pr.HoldDuration = 0.2
+				pr.MaxActivationDistance = 13
+				pr.RequiresLineOfSight = false
+				pr.ClickablePrompt = true
+				pr.Parent = part
+				_roundTrove:Add(pr)
+				_roundTrove:Connect(pr.Triggered, function(player: Player)
+					if
+						not _active
+						or RoundClock.IsPaused()
+						or not isParticipant(player)
+						or ReviveService.IsDowned(player)
+					then
+						return
+					end
+					onTrig(player)
+				end)
+			end
+
+			addLiftPrompt(
+				hubCall,
+				lf.Name .. "_HubCallPrompt",
+				"Лифт • " .. label,
+				"Реакторный зал",
+				function(pl)
+					if atHub then
+						runLift(true, pl, true)
+					else
+						runLift(false, pl, false)
+					end
+				end
+			)
+			addLiftPrompt(
+				hubCabPanel,
+				lf.Name .. "_HubCabPrompt",
+				"Спуститься • " .. label,
+				"Кабина лифта",
+				function(pl)
+					if atHub then
+						runLift(true, pl, true)
+					end
+				end
+			)
+			addLiftPrompt(
+				zoneCall,
+				lf.Name .. "_ZoneCallPrompt",
+				"Вызвать / Подняться в Хаб",
+				label,
+				function(pl)
+					if not atHub then
+						runLift(false, pl, true)
+					else
+						runLift(true, pl, false)
+					end
+				end
+			)
+			addLiftPrompt(
+				zoneCabPanel,
+				lf.Name .. "_ZoneCabPrompt",
+				"Подняться в Реакторный зал",
+				"Кабина лифта",
+				function(pl)
+					if not atHub then
+						runLift(false, pl, true)
+					end
+				end
+			)
+		end
+	end
 
 	-- 2. Зона 0 (Реактор, табло, пульт помощи)
 	local hub = arena:FindFirstChild("Zone0_Hub")
 	if hub ~= nil then
-		local core = hub:FindFirstChild("ReactorCore")
+		local core = hub:FindFirstChild("ReactorCore") or hub
 		if core ~= nil then
 			local glow = core:FindFirstChild("CoreGlow", true)
 			if glow ~= nil and glow:IsA("BasePart") then
@@ -1551,6 +2010,41 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 			for _, pt in ipairs(swFolder:GetChildren()) do
 				if pt:IsA("BasePart") then
 					table.insert(swimPts, pt.Position)
+				end
+			end
+		end
+		local weFolder = z1:FindFirstChild("WaterExits")
+		if weFolder ~= nil then
+			for idx, we in ipairs(weFolder:GetChildren()) do
+				if we:IsA("BasePart") then
+					local landPos = we:GetAttribute("LandingPos")
+					if typeof(landPos) == "Vector3" then
+						local pr = Instance.new("ProximityPrompt")
+						pr.Name = "WaterExitPrompt_" .. idx
+						pr.ActionText = "Вылезти на мостик"
+						pr.ObjectText = "Лестница выхода"
+						pr.HoldDuration = 0.18
+						pr.MaxActivationDistance = 15
+						pr.RequiresLineOfSight = false
+						pr.ClickablePrompt = true
+						pr.Parent = we
+						_roundTrove:Add(pr)
+						_roundTrove:Connect(pr.Triggered, function(player: Player)
+							if
+								not _active
+								or not isParticipant(player)
+								or ReviveService.IsDowned(player)
+							then
+								return
+							end
+							local hrp = player.Character
+								and player.Character:FindFirstChild("HumanoidRootPart")
+							if hrp ~= nil and hrp:IsA("BasePart") then
+								hrp.CFrame = CFrame.new(landPos) * hrp.CFrame.Rotation
+								hrp.AssemblyLinearVelocity = Vector3.zero
+							end
+						end)
+					end
 				end
 			end
 		end
@@ -1882,9 +2376,12 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 				local inWater = false
 				local submerged = false
 				if _waterVolume ~= nil and detectedZone == "Zone1_Cooling" then
-					if isInsidePart(pos, _waterVolume, 1.5) and pos.Y < WATER_SURFACE_Y then
+					local waterTopY = _waterVolume.Position.Y + _waterVolume.Size.Y * 0.5
+					local surfY = if waterTopY > 20 then (waterTopY + 0.65) else WATER_SURFACE_Y
+					local subY = if waterTopY > 20 then (waterTopY - 1.1) else WATER_SUBMERGE_Y
+					if isInsidePart(pos, _waterVolume, 2.0) and pos.Y < surfY then
 						inWater = true
-						submerged = pos.Y < WATER_SUBMERGE_Y
+						submerged = pos.Y < subY
 					end
 				end
 				_playerUnderwater[player] = inWater
@@ -1996,6 +2493,10 @@ function RadioTowerMinigameService.Init()
 end
 
 function RadioTowerMinigameService.Start()
+	ensureAnimFolderReplicated("CoolantEel66Animations")
+	ensureAnimFolderReplicated("BoilerStalker66Animations")
+	ensureAnimFolderReplicated("Beacon66Animations")
+
 	local bridge = ServerScriptService:FindFirstChild("_RadioTowerRoundBridge")
 	if bridge == nil then
 		local bf = Instance.new("BindableFunction")

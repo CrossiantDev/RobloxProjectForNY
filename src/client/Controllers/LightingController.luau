@@ -385,7 +385,11 @@ function LightingController.SetFlashlightEnabled(enabled: boolean)
 	local localPlayer = Players.LocalPlayer
 	if enabled then
 		local bat = localPlayer:GetAttribute("FlashlightBattery")
-		if typeof(bat) == "number" and bat <= 0 then
+		if
+			typeof(bat) == "number"
+			and bat <= 0
+			and localPlayer:GetAttribute("ReactorSubZone") ~= "Zone3_Switchgear"
+		then
 			LightingController.BatteryEmpty:Fire()
 			enabled = false
 		end
@@ -485,7 +489,12 @@ function LightingController.Start()
 			end
 			if _viewSpotLight ~= nil then
 				local bat = localPlayer:GetAttribute("FlashlightBattery")
-				if typeof(bat) == "number" and bat <= 12 and bat > 0 then
+				if
+					typeof(bat) == "number"
+					and bat <= 12
+					and bat > 0
+					and localPlayer:GetAttribute("ReactorSubZone") ~= "Zone3_Switchgear"
+				then
 					local flicker = 0.72 + 0.28 * math.sin(os.clock() * 24)
 					local baseBr = if _isUpgraded then 3.8 else 2.8
 					_viewSpotLight.Brightness = baseBr * flicker

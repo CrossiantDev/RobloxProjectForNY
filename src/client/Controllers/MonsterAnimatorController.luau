@@ -111,6 +111,7 @@ local FLIP_Y_180 = CFrame.Angles(0, math.pi, 0)
 
 local _initialized = false
 local _clipCache: { [string]: { [string]: ParsedClip } } = {}
+local _nextFolderCheckAt: { [string]: number } = {}
 local _rigs: { [Model]: RigEntry } = {}
 local _watchConns: { RBXScriptConnection } = {}
 local _renderConn: RBXScriptConnection? = nil
@@ -160,17 +161,26 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 		return cached
 	end
 
+	local now = os.clock()
+	local nextAt = _nextFolderCheckAt[folderName]
+	if nextAt ~= nil and now < nextAt then
+		return {}
+	end
+
 	local flipRootHips = MIXAMO_FLIP_FOLDERS[folderName] == true
 	local map: { [string]: ParsedClip } = {}
 	local folder = ReplicatedStorage:FindFirstChild(folderName)
 	if folder == nil then
+		_nextFolderCheckAt[folderName] = now + 0.35
 		return map
 	end
 	local expected = folder:GetAttribute("ExpectedInstances")
 	if folderName == "Linekeeper66Animations" and expected == nil then
+		_nextFolderCheckAt[folderName] = now + 0.35
 		return map
 	end
 	if typeof(expected) == "number" and #folder:GetDescendants() < expected then
+		_nextFolderCheckAt[folderName] = now + 0.35
 		return map
 	end
 	for _, child in ipairs(folder:GetChildren()) do
@@ -178,6 +188,11 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 			map[child.Name] = parseKeyframeSequence(child, flipRootHips)
 		end
 	end
+	if next(map) == nil then
+		_nextFolderCheckAt[folderName] = now + 0.35
+		return map
+	end
+	_nextFolderCheckAt[folderName] = nil
 	_clipCache[folderName] = map
 	return map
 end
@@ -566,9 +581,12 @@ function MonsterAnimatorController.Init()
 end
 
 function MonsterAnimatorController.Start()
-	for _, folderName in ipairs(ANIM_FOLDERS) do
-		ensureFolderLoaded(folderName)
-	end
+	task.spawn(function()
+		for _, folderName in ipairs(ANIM_FOLDERS) do
+			ensureFolderLoaded(folderName)
+			task.wait()
+		end
+	end)
 
 	for _, child in ipairs(Workspace:GetChildren()) do
 		inspectCandidate(child)
@@ -608,6 +626,7 @@ function MonsterAnimatorController.Destroy()
 		conn:Disconnect()
 	end
 	table.clear(_watchConns)
+	table.clear(_nextFolderCheckAt)
 	for model in pairs(_rigs) do
 		untrackModel(model)
 	end

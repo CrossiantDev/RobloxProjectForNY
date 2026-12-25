@@ -142,7 +142,11 @@ local function setColdLevel(player: Player, value: number)
 end
 
 local function setFlashlightState(player: Player, enabled: boolean)
-	if enabled and (_battery[player] or 0) <= 0 then
+	if
+		enabled
+		and (_battery[player] or 0) <= 0
+		and player:GetAttribute("ReactorSubZone") ~= "Zone3_Switchgear"
+	then
 		enabled = false
 	end
 	if _flashlightOn[player] == enabled then
@@ -519,7 +523,10 @@ function ItemService.Start()
 				if _flashlightOn[player] == true then
 					if ReviveService.IsDowned(player) then
 						setFlashlightState(player, false)
-					elseif not ZoneService.IsPlayerInHub(player) then
+					elseif
+						not ZoneService.IsPlayerInHub(player)
+						and player:GetAttribute("ReactorSubZone") ~= "Zone3_Switchgear"
+					then
 						local drainRate = if InventoryService.HasItem(player, "ProFlashlight")
 							then GameConfig.PRO_FLASHLIGHT_DRAIN_PER_SEC
 							else GameConfig.FLASHLIGHT_DRAIN_PER_SEC
