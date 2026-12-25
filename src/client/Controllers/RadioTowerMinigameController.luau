@@ -575,8 +575,16 @@ function RadioTowerMinigameController.Start()
 		_trove:Connect(stateEvt.OnClientEvent, applyState)
 	end
 
-	-- Lift cabin animation + natural camera-pitch underwater swimming (no UI buttons!)
+	-- Lift cabin animation + lazy monitor retry + natural camera-pitch underwater swimming (no UI buttons!)
+	local _nextMonTryAt = 0.0
 	_trove:Connect(RunService.Heartbeat, function()
+		if _active and _monitors == nil then
+			local nowC = os.clock()
+			if nowC >= _nextMonTryAt then
+				_nextMonTryAt = nowC + 0.5
+				ensureMonitorsBuilt()
+			end
+		end
 		if _liftRideActive then
 			local now = os.clock()
 			if now >= _liftEndAt then

@@ -229,30 +229,15 @@ end
 
 local function getHelperCount(): number
 	local count = 0
-	local seen: { [Player]: boolean } = {}
 	for p in pairs(_seatedHelpers) do
 		if
 			p.Parent == Players
 			and isParticipant(p)
 			and not ReviveService.IsDowned(p)
 			and not isInField(p)
+			and (_playerSubZone[p] or "Zone0_Hub") == "Zone0_Hub"
 		then
-			seen[p] = true
 			count += 1
-		end
-	end
-	if _phase == "InZone" then
-		for _, p in ipairs(_participants) do
-			if
-				not seen[p]
-				and p.Parent == Players
-				and not isInField(p)
-				and not ReviveService.IsDowned(p)
-				and (_playerSubZone[p] or "Zone0_Hub") == "Zone0_Hub"
-			then
-				seen[p] = true
-				count += 1
-			end
 		end
 	end
 	return math.min(2, count)
@@ -1989,6 +1974,8 @@ evacuateFieldTeam = function(reason: string, completedCurrent: boolean)
 			return
 		end
 		_phase = "Hub"
+		_tier1ReadyAt = 0
+		_tier2ReadyAt = 0
 		updatePortalsAndBoard()
 		broadcastState({ Notice = reason })
 	end)
@@ -2013,6 +2000,8 @@ enterZone = function(zoneId: string)
 	end
 	if #_fieldPlayers == 0 then
 		_phase = "Hub"
+		_tier1ReadyAt = 0
+		_tier2ReadyAt = 0
 		updatePortalsAndBoard()
 		broadcastState()
 		return
@@ -2020,6 +2009,8 @@ enterZone = function(zoneId: string)
 
 	_phase = "LiftDescending"
 	_activeZone = zoneId
+	_tier1ReadyAt = 0
+	_tier2ReadyAt = 0
 	local dur = tonumber(Workspace:GetAttribute("ReactorLiftDuration"))
 		or ReactorCfg.Lift.DefaultDescentSeconds
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)

@@ -89,7 +89,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	modal.Visible = false
 	modal.AnchorPoint = Vector2.new(0.5, 0.5)
 	modal.Position = UDim2.fromScale(0.5, 0.50)
-	modal.Size = UDim2.fromScale(0.46, 0.64)
+	modal.Size = UDim2.fromScale(0.52, 0.72)
 	modal.BackgroundColor3 = C.Glass
 	modal.BackgroundTransparency = 0.04
 	modal.BorderSizePixel = 0
@@ -107,17 +107,19 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	bgImg.Name = "PanelBackdrop"
 	bgImg.Size = UDim2.fromScale(1, 1)
 	bgImg.Image = ReactorCfg.Art.SwitchPanelBg
-	bgImg.ImageTransparency = 0.25
+	bgImg.ImageTransparency = 0.15
 	bgImg.ScaleType = Enum.ScaleType.Crop
 	bgImg.BackgroundTransparency = 1
+	bgImg.ZIndex = 1
 	bgImg.Parent = modal
 	addCorner(bgImg, 10)
 
 	local shade = Instance.new("Frame")
 	shade.Size = UDim2.fromScale(1, 1)
 	shade.BackgroundColor3 = Color3.fromRGB(10, 12, 12)
-	shade.BackgroundTransparency = 0.45
+	shade.BackgroundTransparency = 0.52
 	shade.BorderSizePixel = 0
+	shade.ZIndex = 2
 	shade.Parent = modal
 	addCorner(shade, 10)
 
@@ -130,6 +132,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	title.TextScaled = true
 	title.TextColor3 = C.Amber
 	title.Text = "РЕМОНТ"
+	title.ZIndex = 3
 	title.Parent = modal
 
 	local hint = Instance.new("TextLabel")
@@ -141,6 +144,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	hint.TextScaled = true
 	hint.TextColor3 = C.Cream
 	hint.Text = ""
+	hint.ZIndex = 3
 	hint.Parent = modal
 
 	local barBg = Instance.new("Frame")
@@ -148,6 +152,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	barBg.Size = UDim2.fromScale(0.84, 0.045)
 	barBg.BackgroundColor3 = Color3.fromRGB(28, 30, 32)
 	barBg.BorderSizePixel = 0
+	barBg.ZIndex = 3
 	barBg.Parent = modal
 	addCorner(barBg, 4)
 
@@ -155,6 +160,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	barFill.Size = UDim2.fromScale(0, 1)
 	barFill.BackgroundColor3 = C.Green
 	barFill.BorderSizePixel = 0
+	barFill.ZIndex = 4
 	barFill.Parent = barBg
 	addCorner(barFill, 4)
 
@@ -163,6 +169,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	stage.Position = UDim2.fromScale(0.06, 0.25)
 	stage.Size = UDim2.fromScale(0.88, 0.59)
 	stage.BackgroundTransparency = 1
+	stage.ZIndex = 3
 	stage.Parent = modal
 
 	local cancelBtn = Instance.new("TextButton")
@@ -175,6 +182,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	cancelBtn.TextScaled = true
 	cancelBtn.TextColor3 = C.Cream
 	cancelBtn.Text = "УБЕЖАТЬ (ОТМЕНА)"
+	cancelBtn.ZIndex = 4
 	cancelBtn.Parent = modal
 	addCorner(cancelBtn, 6)
 	addStroke(cancelBtn, C.Red, 1.8)
@@ -248,6 +256,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 		wheel.BackgroundTransparency = 1
 		wheel.Image = ReactorCfg.Art.ValveWheel
 		wheel.ScaleType = Enum.ScaleType.Fit
+		wheel.ZIndex = 4
 		wheel.Parent = stage
 		local wa = Instance.new("UIAspectRatioConstraint")
 		wa.Parent = wheel
@@ -256,6 +265,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 		hit.Size = UDim2.fromScale(1, 1)
 		hit.BackgroundTransparency = 1
 		hit.Text = ""
+		hit.ZIndex = 5
 		hit.Parent = wheel
 
 		local progress = 0.0
@@ -592,42 +602,53 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 		local dial = Instance.new("ImageLabel")
 		dial.AnchorPoint = Vector2.new(0.5, 0.5)
 		dial.Position = UDim2.fromScale(0.5, 0.38)
-		dial.Size = UDim2.fromScale(0.70, 0.70)
+		dial.Size = UDim2.fromScale(0.76, 0.76)
 		dial.BackgroundTransparency = 1
 		dial.Image = ReactorCfg.Art.FreqGauge
 		dial.ScaleType = Enum.ScaleType.Fit
+		dial.ZIndex = 4
 		dial.Parent = stage
 		local da = Instance.new("UIAspectRatioConstraint")
 		da.Parent = dial
 
-		-- Rotating needle anchored at dial center pin
+		-- Rotating needle scaled proportionally inside the dial face
 		local needlePivot = Instance.new("Frame")
 		needlePivot.AnchorPoint = Vector2.new(0.5, 0.5)
 		needlePivot.Position = UDim2.fromScale(0.5, 0.5)
-		needlePivot.Size = UDim2.fromScale(0.02, 0.02)
+		needlePivot.Size = UDim2.fromScale(1, 1)
 		needlePivot.BackgroundTransparency = 1
 		needlePivot.Rotation = -48
-		needlePivot.ZIndex = 3
+		needlePivot.ZIndex = 5
 		needlePivot.Parent = dial
 
 		local needle = Instance.new("Frame")
 		needle.AnchorPoint = Vector2.new(0.5, 1)
 		needle.Position = UDim2.fromScale(0.5, 0.5)
-		needle.Size = UDim2.fromOffset(4, 96)
+		needle.Size = UDim2.fromScale(0.024, 0.30)
 		needle.BackgroundColor3 = C.Red
 		needle.BorderSizePixel = 0
-		needle.ZIndex = 3
+		needle.ZIndex = 6
 		needle.Parent = needlePivot
+		local cap = Instance.new("Frame")
+		cap.AnchorPoint = Vector2.new(0.5, 0.5)
+		cap.Position = UDim2.fromScale(0.5, 0.5)
+		cap.Size = UDim2.fromScale(0.06, 0.06)
+		cap.BackgroundColor3 = Color3.fromRGB(38, 36, 32)
+		cap.BorderSizePixel = 0
+		cap.ZIndex = 7
+		cap.Parent = dial
+		addCorner(cap, 99)
 
 		local pumpBtn = Instance.new("TextButton")
 		pumpBtn.AnchorPoint = Vector2.new(0.5, 1)
 		pumpBtn.Position = UDim2.fromScale(0.5, 0.96)
-		pumpBtn.Size = UDim2.fromScale(0.68, 0.22)
+		pumpBtn.Size = UDim2.fromScale(0.68, 0.20)
 		pumpBtn.BackgroundColor3 = Color3.fromRGB(36, 86, 56)
 		pumpBtn.Font = Enum.Font.GothamBlack
 		pumpBtn.TextScaled = true
 		pumpBtn.TextColor3 = C.Cream
 		pumpBtn.Text = "ПОДКАЧАТЬ ОБОРОТЫ ▲"
+		pumpBtn.ZIndex = 5
 		pumpBtn.Parent = stage
 		addCorner(pumpBtn, 10)
 		addStroke(pumpBtn, C.Green, 2.2)

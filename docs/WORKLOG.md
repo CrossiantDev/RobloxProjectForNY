@@ -212,3 +212,26 @@
 - `assets/reactor_v7/ReactorV7.blend`: свет и поверхность воды V5, износ V6, рябь и 275 движущихся частиц. `assets/reactor_v7/swim.json` — границы и выходы, не физика плавания.
 - По данным автора Blender: PASS — 3 рига, 24 исходные анимации, 16 камер, 25 целей, 2 новых цикла; Ruff PASS. Просмотрены 13 рендеров. [Отчёт и сравнения](reports/reactor-v7-blender.md).
 - Независимое ревью без заключения. Studio, плавание и FPS — NOT RUN. Стоп до согласования внедрения.
+
+## 2026-12-25 — Реакторный блок №66 · полная переработка механик, 3-мониторный пульт из Blender и тактильные миниигры
+
+- **Сохранение контрольных точек (откат):** `6e8e622` (чистая V3-арена, фикс `SoundService.Music.Warehouse` с `139935905572584` на `124200270469498`, предрепликация папок анимаций в `Start()` + троттлинг `MonsterAnimatorController`, удаление `GlobalQA`), `30e6efb` (Blender-пульт `ReactorDispatchDesk` v384 и 2D-текстуры), `d7044b2` (переписанные модули Этапа 4).
+- **Новый геймплей (`src/shared/Config/Reactor66Config.luau`, `src/server/Services/RadioTowerMinigameService.luau`):**
+  - Вместо зарядки `0→100%` — последовательная зачистка трёх зон через лифты в духе Doors (`Котельная → Охлаждение → Электрощитовая`) с сохранением пройденных зон при обморожении всей выездной группы (автоэвакуация в Хаб и воскрешение).
+  - **Зона 1 (Котельная):** `3` (соло) / `4` (кооп) узла ремонта (`Wheel` / `Lever`).
+  - **Зона 2 (Охлаждение):** зелёные светящиеся стержни под водой (`CoolingFuse_1..N`) + коробки наверху (`CoolingBox_1..N`) с защёлкой (`CoolingLatch`); экранные кнопки плавания убраны, плавание ведётся естественно по наклону камеры.
+  - **Зона 3 (Электрощитовая):** `FuseLatch` (поиск ПН-2 и ввод в нужный щиток с табло Хаба; при 0 операторах — аварийный шильдик у входа), `TurbineSync` (50 Гц), `BreakerSurge` (сброс 6 перегруженных автоматов + удержание главного ввода). Бесконечный фонарик в Зоне 3 сохранён.
+- **5 тактильных миниигр (`src/client/Util/ReactorTactileGames.luau`) и 4 советские 2D-текстуры (Open Cloud, Approved):**
+  - Вентиль `ValveWheel`: `rbxassetid://77116268525776`
+  - Циферблат 50 Гц `FreqGauge`: `rbxassetid://137988259296568`
+  - Молотковая панель `SwitchPanelBg`: `rbxassetid://110667938019363`
+  - Предохранитель ПН-2 `FuseCartridge`: `rbxassetid://125452716069550`
+- **Физический 3-мониторный пульт из Blender (`ReactorDispatchDesk`, asset `86234700249734`):**
+  - Собран headless в Blender 5.3.1 (`assets/reactor66/dispatch_console/build_desk.py`, `13 512` трисов, UV + 4 запечённые PBR-карты `1024×1024`, старая `ControlConsole` и `Console_0141..0143` убраны в `ServerStorage.Reactor66_V3ConsoleBackup`).
+  - Установлен в `Zone0_Hub` с `ModelStreamingMode = Atomic` и тремя выровненными экранами `Screen1..3`.
+  - Вся работа помощников (`0–2` сидящих оператора за `Post1_Anchor`/`Post2_Anchor`) перенесена на живые `SurfaceGui` `640×400` в `PlayerGui` ([ReactorOperatorOffice.luau](src/client/Util/ReactorOperatorOffice.luau), [ReactorMonitors.luau](src/client/Util/ReactorMonitors.luau), [ReactorCameraFeed.luau](src/client/Util/ReactorCameraFeed.luau)): схема/прогресс/радар/код щитка (`Screen1`), живые камеры `ViewportFrame` со сканом (`Screen2`), пульт помощи со строгим серверным гейтом `Тир 1 (1+) / Тир 2 (2)` и сбросом перезарядок между зонами (`Screen3`). Громоздкий экранный `ReactorPanel` удалён ([RadioTowerMinigameController.luau](src/client/Controllers/RadioTowerMinigameController.luau)).
+- **Проверки:**
+  - `ExecuteMultiplayerTestAsync(3)` (`ReactorReworkQA66`): **28/28 PASS** (`DONE failures=0`, 1м03с). Подтверждены: минимальный HUD, гейтинг `Тир 1 / Тир 2`, лифты и эвакуация при вайпе с сохранением пройденной Котельной, `BoilerStalker66` (`-Z -0.88`, `MOVED=24/27`), `CoolantEel66` (`-Z -5.53`, `MOVED=21/21`), `Beacon66` (`-Z -1.00`, `SpotLights=3`, `Beams=3`, `MOVED=41/44`), бесконечный фонарик в Зоне 3, победа и чистая уборка UI/эмбиентов. Лог `20261225T161231Z_Studio_FCDC0_last.log`: **0 ошибок Luau, 0 ошибок звука**.
+  - Временные QA-скрипты удалены; соло Playtest с `screen_capture` подтвердил читаемость трёх CRT-мониторов, вентиля, циферблата 50 Гц со стрелкой и предохранителя ПН-2 (после правки `ZIndex` в `ReactorTactileGames` и `Brightness = 1.65` в `ReactorMonitors`).
+  - `stylua --check`, `selene src/` (`0` ошибок, `0` предупреждений), `rojo sourcemap`, `git diff --check` — PASS.
+  - Плейс сохранён в Studio Edit: **версия 390**.

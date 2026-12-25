@@ -159,8 +159,8 @@ local function buildSurface(screen: BasePart, name: string, scope: any): (Surfac
 	gui.Face = Enum.NormalId.Front
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	gui.CanvasSize = CANVAS
-	gui.LightInfluence = 0.08
-	gui.Brightness = 1.25
+	gui.LightInfluence = 0.0
+	gui.Brightness = 1.65
 	gui.AlwaysOnTop = false
 	gui.Adornee = screen
 	gui.Parent = pg
@@ -170,7 +170,8 @@ local function buildSurface(screen: BasePart, name: string, scope: any): (Surfac
 	root.ClipsDescendants = true
 	-- Subtle CRT scanlines
 	for sy = 0, 396, 8 do
-		rect(root, "Scan", 0, sy, 640, 2, Color3.fromRGB(0, 0, 0), 0.78)
+		local ln = rect(root, "Scan", 0, sy, 640, 1, Color3.fromRGB(0, 0, 0), 0.88)
+		ln.ZIndex = 1
 	end
 	return gui, root
 end
