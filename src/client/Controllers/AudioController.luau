@@ -31,6 +31,7 @@ local _fadeGen = 0
 local _currentTrackId: string? = nil
 local _chaseOverrideUntil = 0
 local _zoneTrackId = "Lobby"
+local _trackOverride: string? = nil
 local _isFinale = false
 local _lastRadarBeepAt = 0
 local _radioPressureOverride: number? = nil
@@ -107,9 +108,14 @@ local function ensureAudioHierarchy()
 	end
 end
 
-local function crossfadeTo(trackId: string)
+local function crossfadeTo(trackId: string, restart: boolean?)
 	local activeSound = _musicSounds[trackId]
-	if _currentTrackId == trackId and activeSound ~= nil and activeSound.IsPlaying then
+	if
+		not restart
+		and _currentTrackId == trackId
+		and activeSound ~= nil
+		and activeSound.IsPlaying
+	then
 		return
 	end
 	_currentTrackId = trackId
@@ -131,7 +137,12 @@ local function crossfadeTo(trackId: string)
 
 		local spec = AudioConfig.Music[id]
 		if id == trackId then
-			if not sound.IsPlaying then
+			if restart then
+				sound:Stop()
+				sound.TimePosition = 0
+				sound.Volume = 0
+				sound:Play()
+			elseif not sound.IsPlaying then
 				sound.Volume = 0
 				sound:Play()
 			end
@@ -236,6 +247,7 @@ local function updateDesiredMusic()
 	if _isFinale then
 		_radioPressureOverride = nil
 		_radioStingerOverride = false
+		_trackOverride = nil
 		crossfadeTo("Finale")
 		return
 	end
@@ -243,11 +255,28 @@ local function updateDesiredMusic()
 		applyRadioTowerMix()
 		return
 	end
+	if _trackOverride == "ReactorLift" then
+		crossfadeTo("ReactorLift")
+		return
+	end
 	if os.clock() < _chaseOverrideUntil then
 		crossfadeTo("Chase")
 		return
 	end
+	if _trackOverride ~= nil then
+		crossfadeTo(_trackOverride)
+		return
+	end
 	crossfadeTo(_zoneTrackId)
+end
+
+function AudioController.SetTrackOverride(trackId: string?, restart: boolean?)
+	_trackOverride = trackId
+	if restart and trackId ~= nil then
+		crossfadeTo(trackId, true)
+	else
+		updateDesiredMusic()
+	end
 end
 
 function AudioController.SetRadioTowerMix(pressure: number?, stinger: boolean?)

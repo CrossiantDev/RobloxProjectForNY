@@ -163,7 +163,7 @@ local function begin(data: { [string]: any })
 		end
 		playAt(t, Config.Descend, "FlashlightClick", 0.65, 0.73)
 		playAt(t, Config.Descend + 0.14, "EmpCharge", 0.28, 0.67)
-		playAt(t, Config.Arrive, "RadarBeep", 0.75, 1.18)
+		playAt(t, Config.Arrive, "LiftArriveChime", 0.85, 1.0)
 		playAt(t, Config.Open, "MetalDoorOpen", 0.72, 1.04)
 		previous = t
 	end)

@@ -1594,7 +1594,7 @@ local function spawnSwitchgearFuse()
 		end
 		_switchgearFuseCarrier = player
 		player:SetAttribute("CarryingFuse", true)
-		playSoundAt(fuse, AudioConfig.Sfx.ShopBuy.SoundId, 0.7, 1.15)
+		playSoundAt(fuse, AudioConfig.Sfx.ItemPickup.SoundId, 0.78, 1.05)
 		fuse:Destroy()
 		_switchgearFusePart = nil
 		broadcastState({
@@ -1784,7 +1784,7 @@ local function setupCoolingZone(z1: Instance)
 			_coolingFuses[i] = nil
 			local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 			if hrp ~= nil and hrp:IsA("BasePart") then
-				playSoundAt(hrp, AudioConfig.Sfx.ShopBuy.SoundId, 0.65, 1.15)
+				playSoundAt(hrp, AudioConfig.Sfx.ItemPickup.SoundId, 0.78, 1.0)
 			end
 			broadcastState({
 				Notice = player.DisplayName

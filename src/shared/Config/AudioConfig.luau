@@ -48,9 +48,39 @@ AudioConfig.Music = {
 	},
 	RadioTower = {
 		Id = "RadioTower",
-		SoundId = "rbxassetid://9044580478",
+		SoundId = "rbxassetid://78947480313874",
+		Volume = 0.42,
+		Looped = true,
+	},
+	ReactorHub = {
+		Id = "ReactorHub",
+		SoundId = "rbxassetid://78947480313874",
+		Volume = 0.42,
+		Looped = true,
+	},
+	ReactorBoiler = {
+		Id = "ReactorBoiler",
+		SoundId = "rbxassetid://102679127413053",
+		Volume = 0.46,
+		Looped = true,
+	},
+	ReactorCooling = {
+		Id = "ReactorCooling",
+		SoundId = "rbxassetid://129365047918119",
 		Volume = 0.48,
 		Looped = true,
+	},
+	ReactorSwitchgear = {
+		Id = "ReactorSwitchgear",
+		SoundId = "rbxassetid://128042688513274",
+		Volume = 0.44,
+		Looped = true,
+	},
+	ReactorLift = {
+		Id = "ReactorLift",
+		SoundId = "rbxassetid://73081766242288",
+		Volume = 0.50,
+		Looped = false,
 	},
 	Chase = {
 		Id = "Chase",
@@ -100,20 +130,20 @@ AudioConfig.Sfx = {
 	},
 	MonsterGrowl = {
 		Id = "MonsterGrowl",
-		SoundId = "rbxassetid://9113980319",
+		SoundId = "rbxassetid://103061856834972",
 		Volume = 0.8,
 		PlaybackSpeed = 1,
 		RollOffMaxDistance = 95,
 	},
 	Heartbeat = {
 		Id = "Heartbeat",
-		SoundId = "rbxassetid://6556968450",
+		SoundId = "rbxassetid://132113400182457",
 		Volume = 0.65,
 		PlaybackSpeed = 1,
 	},
 	FirecrackerBlast = {
 		Id = "FirecrackerBlast",
-		SoundId = "rbxassetid://18412266536",
+		SoundId = "rbxassetid://81977002378027",
 		Volume = 0.95,
 		PlaybackSpeed = 1,
 		RollOffMaxDistance = 120,
@@ -151,7 +181,7 @@ AudioConfig.Sfx = {
 	},
 	ShopBuy = {
 		Id = "ShopBuy",
-		SoundId = "rbxassetid://1319346243",
+		SoundId = "rbxassetid://127761378391722",
 		Volume = 0.75,
 		PlaybackSpeed = 1,
 	},
@@ -163,7 +193,7 @@ AudioConfig.Sfx = {
 	},
 	MetalDoorOpen = {
 		Id = "MetalDoorOpen",
-		SoundId = "rbxassetid://7309105153",
+		SoundId = "rbxassetid://88747590657513",
 		Volume = 0.75,
 		PlaybackSpeed = 1,
 		RollOffMaxDistance = 90,
@@ -182,9 +212,50 @@ AudioConfig.Sfx = {
 	},
 	StaticGlitch = {
 		Id = "StaticGlitch",
-		SoundId = "rbxassetid://9119592127",
+		SoundId = "rbxassetid://129671158696180",
 		Volume = 0.55,
 		PlaybackSpeed = 1,
+	},
+	-- Пульты, лифты и тактильные миниигры (ElevenLabs v3, reactor_v2)
+	ButtonClick = {
+		Id = "ButtonClick",
+		SoundId = "rbxassetid://107116312076532",
+		Volume = 0.55,
+		PlaybackSpeed = 1,
+	},
+	ItemPickup = {
+		Id = "ItemPickup",
+		SoundId = "rbxassetid://117799237257002",
+		Volume = 0.78,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 70,
+	},
+	LiftArriveChime = {
+		Id = "LiftArriveChime",
+		SoundId = "rbxassetid://80675509665776",
+		Volume = 0.82,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 100,
+	},
+	LiftRideLoop = {
+		Id = "LiftRideLoop",
+		SoundId = "rbxassetid://113362070453894",
+		Volume = 0.34,
+		PlaybackSpeed = 1,
+	},
+	TurbineSyncLock = {
+		Id = "TurbineSyncLock",
+		SoundId = "rbxassetid://110676431435224",
+		Volume = 0.88,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 90,
+	},
+	BreakerSnap = {
+		Id = "BreakerSnap",
+		SoundId = "rbxassetid://121336848307863",
+		Volume = 0.90,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 95,
 	},
 	-- Пакет хоррор-SFX и one-shot шагов (ElevenLabs, v347)
 	GlassCrunch = {
@@ -266,7 +337,7 @@ AudioConfig.Sfx = {
 	},
 	AmbReactorHum = {
 		Id = "AmbReactorHum",
-		SoundId = "rbxassetid://124200270469498",
+		SoundId = "rbxassetid://103710406276467",
 		Volume = 0.34,
 		PlaybackSpeed = 1,
 	},

@@ -5,9 +5,29 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService = game:GetService("SoundService")
 
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 local CameraFeed = require(script.Parent.ReactorCameraFeed)
+
+local function playClick()
+	local spec = AudioConfig.Sfx.ButtonClick
+	if spec == nil then
+		return
+	end
+	local s = Instance.new("Sound")
+	s.SoundId = spec.SoundId
+	s.Volume = spec.Volume
+	s.PlaybackSpeed = 0.96 + math.random() * 0.08
+	s.Parent = SoundService
+	s:Play()
+	task.delay(1.2, function()
+		if s.Parent ~= nil then
+			s:Destroy()
+		end
+	end)
+end
 
 local Monitors = {}
 
@@ -322,10 +342,12 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 	-- Bottom navigation rail on Monitor 1
 	local m1Back = btn(r1, "OverviewBtn", 14, 350, 180, 40, "◄ ОБЗОР", 16)
 	scope:Connect(m1Back.Activated, function()
+		playClick()
 		opts.OnFocus(0)
 	end)
 	local m1ToCam = btn(r1, "ToCamBtn", 206, 350, 200, 40, "КАМЕРЫ [2] ►", 16)
 	scope:Connect(m1ToCam.Activated, function()
+		playClick()
 		opts.OnFocus(2)
 	end)
 	local m1Exit = btn(
@@ -340,6 +362,7 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 		Color3.fromRGB(64, 24, 20)
 	)
 	scope:Connect(m1Exit.Activated, function()
+		playClick()
 		opts.OnExit()
 	end)
 
@@ -404,14 +427,17 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 	local m2Back = btn(r2, "OverviewBtn2", 524, 344, 102, 44, "ОБЗОР", 14)
 
 	scope:Connect(prevBtn.Activated, function()
+		playClick()
 		feed.SetCamera(feed.GetCamera() - 1)
 		camNameLbl.Text = feed.GetCameraLabel()
 	end)
 	scope:Connect(nextBtn.Activated, function()
+		playClick()
 		feed.SetCamera(feed.GetCamera() + 1)
 		camNameLbl.Text = feed.GetCameraLabel()
 	end)
 	scope:Connect(scanBtn.Activated, function()
+		playClick()
 		local found, msg = feed.Scan()
 		camStatus.Text = msg
 		camStatus.TextColor3 = if found then C.Red else C.Green
@@ -423,6 +449,7 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 		end)
 	end)
 	scope:Connect(m2Back.Activated, function()
+		playClick()
 		opts.OnFocus(0)
 	end)
 
@@ -533,6 +560,7 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 
 	local m3Back = btn(r3, "OverviewBtn3", 14, 344, 210, 44, "◄ ОБЗОР", 16)
 	scope:Connect(m3Back.Activated, function()
+		playClick()
 		opts.OnFocus(0)
 	end)
 	local m3Exit = btn(
@@ -547,6 +575,7 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 		Color3.fromRGB(64, 24, 20)
 	)
 	scope:Connect(m3Exit.Activated, function()
+		playClick()
 		opts.OnExit()
 	end)
 
@@ -555,11 +584,13 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 
 	scope:Connect(t1Btn.Activated, function()
 		if lastTier1Id ~= "" then
+			playClick()
 			opts.SendAction({ Kind = "HelperAbility", Tier = 1, AbilityId = lastTier1Id })
 		end
 	end)
 	scope:Connect(t2Btn.Activated, function()
 		if lastTier2Id ~= "" then
+			playClick()
 			opts.SendAction({ Kind = "HelperAbility", Tier = 2, AbilityId = lastTier2Id })
 		end
 	end)

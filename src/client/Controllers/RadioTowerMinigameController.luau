@@ -16,6 +16,7 @@ local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
+local AudioController = require(script.Parent.AudioController)
 local Office = require(script.Parent.Parent.Util.ReactorOperatorOffice)
 local Monitors = require(script.Parent.Parent.Util.ReactorMonitors)
 local Tactile = require(script.Parent.Parent.Util.ReactorTactileGames)
@@ -64,6 +65,17 @@ local _liftToDepth = 0
 
 local _zoneAmbSounds: { [string]: Sound } = {}
 local _activeAmbKey: string? = nil
+local _liftLoopSound: Sound? = nil
+local _currentSubZone = "Zone0_Hub"
+local _activeMusicTrack: string? = nil
+local _prevShockWarn = false
+
+local SUBZONE_MUSIC: { [string]: string } = {
+	Zone0_Hub = "ReactorHub",
+	Zone2_Boiler = "ReactorBoiler",
+	Zone1_Cooling = "ReactorCooling",
+	Zone3_Switchgear = "ReactorSwitchgear",
+}
 
 local _monitors: Monitors.Kit? = nil
 local _tactile: Tactile.Kit? = nil
@@ -388,6 +400,12 @@ local function applyState(data: any)
 			_tactile.Close(false)
 		end
 		stopOperator()
+		_activeMusicTrack = "ReactorLift"
+		AudioController.SetTrackOverride("ReactorLift", true)
+		if _liftLoopSound ~= nil then
+			_liftLoopSound.TimePosition = 0
+			_liftLoopSound:Play()
+		end
 		playSfx("MetalDoorOpen", 0.8)
 		return
 	end
@@ -398,8 +416,15 @@ local function applyState(data: any)
 		_underwater = false
 		_prevUnderwater = false
 		_prevSonarActive = false
+		_prevShockWarn = false
 		_liftRideActive = false
 		_seatedPost = nil
+		_currentSubZone = "Zone0_Hub"
+		_activeMusicTrack = nil
+		AudioController.SetTrackOverride(nil)
+		if _liftLoopSound ~= nil and _liftLoopSound.IsPlaying then
+			_liftLoopSound:Stop()
+		end
 		setAmbient(nil)
 		stopOperator()
 		destroyMonitors()
@@ -425,6 +450,14 @@ local function applyState(data: any)
 	end
 
 	local sub = tostring(data.SubZone or "Zone0_Hub")
+	_currentSubZone = sub
+	if not _liftRideActive then
+		local desiredTrack = SUBZONE_MUSIC[sub] or "ReactorHub"
+		if _activeMusicTrack ~= desiredTrack then
+			_activeMusicTrack = desiredTrack
+			AudioController.SetTrackOverride(desiredTrack)
+		end
+	end
 	_underwater = data.Underwater == true
 	if sub == "Zone1_Cooling" then
 		local map = Workspace:FindFirstChild("Map")
@@ -493,7 +526,12 @@ local function applyState(data: any)
 	-- Tier-2 CoolingShock warning
 	if _shockBanner ~= nil then
 		local warnSec = tonumber(data.ShockWarn) or 0
-		_shockBanner.Visible = warnSec > 0 and sub == "Zone1_Cooling"
+		local shockActive = warnSec > 0 and sub == "Zone1_Cooling"
+		if shockActive and not _prevShockWarn then
+			playSfx("ReactorAlarm", 0.72)
+		end
+		_prevShockWarn = shockActive
+		_shockBanner.Visible = shockActive
 		if _shockBanner.Visible then
 			_shockBanner.Text =
 				string.format("⚡ РАЗРЯД ЧЕРЕЗ %.1f с • ИЗ ВОДЫ!", warnSec)
@@ -563,6 +601,18 @@ function RadioTowerMinigameController.Start()
 		end
 	end
 
+	local liftSpec = AudioConfig.Sfx.LiftRideLoop
+	if liftSpec ~= nil then
+		local ls = Instance.new("Sound")
+		ls.Name = "Reactor_LiftRideLoop"
+		ls.SoundId = liftSpec.SoundId
+		ls.Volume = 0.24
+		ls.Looped = true
+		ls.Parent = SoundService
+		_trove:Add(ls)
+		_liftLoopSound = ls
+	end
+
 	local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
 	if stateEvt ~= nil then
 		_trove:Connect(stateEvt.OnClientEvent, applyState)
@@ -585,7 +635,16 @@ function RadioTowerMinigameController.Start()
 				if _liftOverlay ~= nil then
 					_liftOverlay.Visible = false
 				end
+				if _liftLoopSound ~= nil and _liftLoopSound.IsPlaying then
+					_liftLoopSound:Stop()
+				end
+				playSfx("LiftArriveChime", 0.85)
 				playSfx("MetalDoorOpen", 0.85)
+				if _active then
+					local zoneTrack = SUBZONE_MUSIC[_currentSubZone] or "ReactorHub"
+					_activeMusicTrack = zoneTrack
+					AudioController.SetTrackOverride(zoneTrack)
+				end
 			else
 				local a = math.clamp(
 					(now - _liftStartAt) / math.max(0.1, _liftEndAt - _liftStartAt),

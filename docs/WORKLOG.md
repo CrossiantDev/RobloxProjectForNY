@@ -325,3 +325,38 @@
 - Сохранены шесть PackageLink у `V81_Hub`, `V81_Boiler`, `V81_Cooling_A/B`, `V81_Electrical_A/B`. Закреплены 1 530/1 530 MeshPart, 211 с коллизией, 1 467 с текстурой атласа. Все 94 включённых источника света зон находятся вне этих шести моделей. Обновление или замена пакетов может откатить локальные настройки мешей и нарушить совмещение с внешним светом. Доступ к AutoUpdate из MCP ограничен. Не отвязывали и не обновляли пакеты. Перед обновлением сверить указанные числа, повороты и свет в копии.
 - `get_console_output` на чистом финальном старте показал готовность клиента и сервера, предупреждение Studio о недоступном DataStore и три сообщения `203785492`. Ошибок игровых Luau и TexturePack не обнаружено. Поиск ID в src, свойствах, атрибутах и скриптах Edit и Client не дал совпадений. В установленном `%LOCALAPPDATA%\Roblox\Plugins\Rojo.rbxm` найден `Assets.Sounds.Notification` с этим ID. Плагин рекурсивно передаёт URL в PreloadAsync. По MarketplaceService это аудио Pop Close Sound, в логе AssetProvider запрос KTX2. Исправлять следует предзагрузку в плагине, исключив аудио из списка изображений. Удалять в плейсе нечего. Плагин не изменялся, предупреждение остаётся.
 - Rojo 7.7.1 подключён к TheStation66. Временные Studio-тесты удалены из src и Edit до сохранения. Симулятор возвращён в default, качество Automatic. `stylua --check src/shared src/server src/client`, `selene src/` и `rojo sourcemap default.project.json -o sourcemap.json` завершились с кодом 0. Selene показал 0 ошибок и предупреждений.
+
+
+## 2026-12-26 — Загрузка и подключение аудиопакета `reactor_v2` (18 ассетов)
+
+Все 18 OGG загружены в Roblox Open Cloud (аккаунт `11919799843`, все `done: true`, `Active`, `isPublished: true`), таблица ID сохранена в `assets/audio/reactor_v2/roblox_audio_ids.json`. Для лифта утверждён 15-секундный трек `Gentle Stinger`; резервный мрачный вариант `Broken Shaft` сохранён локально как `music_reactor_lift_dark.ogg`.
+
+### Загруженные Asset ID
+
+| Ключ | Asset ID | Источник |
+| --- | --- | --- |
+| `ReactorHub` (и `RadioTower`) | `78947480313874` | Google Flow Music (`Chernobyl Control Room`, 48.2 с) |
+| `ReactorBoiler` | `102679127413053` | Google Flow Music (`Subterranean Furnace`, 53.2 с) |
+| `ReactorCooling` | `129365047918119` | Google Flow Music (`Void Depths`, 58.2 с) |
+| `ReactorSwitchgear` | `128042688513274` | Google Flow Music (`Silent Current`, 54.6 с) |
+| `ReactorLift` | `73081766242288` | Google Flow Music (`Gentle Stinger`, 15.2 с) |
+| `AmbReactorHum` | `103710406276467` | `sfx_pack/ogg/amb_reactor_hum.ogg` (Approved) |
+| `MonsterGrowl` | `103061856834972` | ElevenLabs v3 (замена стока `9113980319`) |
+| `Heartbeat` | `132113400182457` | ElevenLabs v3 (замена стока `6556968450`) |
+| `FirecrackerBlast` | `81977002378027` | ElevenLabs v3 (замена стока `18412266536`) |
+| `ShopBuy` | `127761378391722` | ElevenLabs v3 (замена стока `1319346243`) |
+| `MetalDoorOpen` | `88747590657513` | ElevenLabs v3 (замена стока `7309105153`) |
+| `StaticGlitch` | `129671158696180` | ElevenLabs v3 (замена стока `9119592127`) |
+| `ButtonClick` | `107116312076532` | ElevenLabs v3 (чинит клики `WarehouseMonitors` + `ReactorMonitors`) |
+| `ItemPickup` | `117799237257002` | ElevenLabs v3 (подбор стержней и ПН-2 вместо `ShopBuy`) |
+| `LiftArriveChime` | `80675509665776` | ElevenLabs v3 (прибытие лифта вместо `RadarBeep`) |
+| `LiftRideLoop` | `113362070453894` | ElevenLabs v3 (фоновый ход грузового лифта) |
+| `TurbineSyncLock` | `110676431435224` | ElevenLabs v3 (фиксация 50 Гц) |
+| `BreakerSnap` | `121336848307863` | ElevenLabs v3 (рубильники `BreakerSurge`) |
+
+### Подключение в `src/`
+- `AudioConfig.luau`: заменены сток `RadioTower`, ошибочный `AmbReactorHum` (ранее ссылался на музыку Склада) и 6 стоковых SFX; добавлены 5 треков зон/лифта и 6 новых SFX.
+- `AudioController.luau`: добавлен `SetTrackOverride(trackId, restart)` с приоритетом `ReactorLift` над погоней.
+- `RadioTowerMinigameController.luau`: переключение музыки по подзонам (`Hub` / `Boiler` / `Cooling` / `Switchgear`), запуск `ReactorLift` + `LiftRideLoop` в поездке, `LiftArriveChime` на прибытии и `ReactorAlarm` на предупреждении `CoolingShock`.
+- `RadioTowerMinigameService.luau`, `ReactorTactileGames.luau`, `ReactorMonitors.luau`, `ElevatorController.luau`: подключены `ItemPickup`, `TurbineSyncLock`, `BreakerSnap`, `ButtonClick` и `LiftArriveChime`.
+- **Бюджет ElevenLabs:** на 12 новых SFX потрачен 371 кредит (`13 255 → 12 884`).

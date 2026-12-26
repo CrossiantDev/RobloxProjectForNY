@@ -524,7 +524,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 			sockStroke.Color = C.Cyan
 			clampL.Visible = true
 			clampR.Visible = true
-			playSfx("ShopBuy", 0.7, 0.9)
+			playSfx("ItemPickup", 0.85, 0.95, 1.05)
 			setProgress(0.5, C.Cyan)
 			hint.Text = "ЗАЩЁЛКНИ ОБЕ СКОБЫ ПО КРАЯМ!"
 		end
@@ -674,6 +674,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 				setProgress(hold / holdNeed, C.Green)
 				if hold >= holdNeed then
 					modalStroke.Color = C.Amber
+					playSfx("TurbineSyncLock", 0.92, 0.98, 1.02)
 					complete()
 				end
 			elseif inRed then
@@ -754,7 +755,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 				end
 				if i == hotIdx then
 					cleared += 1
-					playSfx("LeverPull", 0.9, 1.05)
+					playSfx("BreakerSnap", 0.9, 0.95, 1.05)
 					setProgress((cleared / need) * 0.72, C.Amber)
 					hint.Text = string.format(
 						"СБРАСЫВАЙ ГОРЯЩИЕ РУБИЛЬНИКИ! (%d/%d)",
@@ -808,6 +809,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 				local alpha = math.clamp(holdTime / ReactorCfg.Tactile.BreakerHoldSeconds, 0, 1)
 				setProgress(0.72 + alpha * 0.28, C.Green)
 				if alpha >= 1 then
+					playSfx("BreakerSnap", 1.0, 0.92, 0.98)
 					complete()
 				end
 			else
