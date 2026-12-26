@@ -1,11 +1,13 @@
 --!strict
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local CabinArchiveMotion = require(script.Parent.Parent.Util.CabinArchiveMotion)
+local CoolantPose = require(script.Parent.Parent.Util.CoolantPose)
 
 type BoneKey = {
 	Time: number,
@@ -39,6 +41,9 @@ type RigEntry = {
 	StepSound: Sound?,
 	LastStepTime: number,
 	LastPose: { [string]: CFrame },
+	Eel: typeof(CoolantPose.new())?,
+	Victim: Model?,
+	VictimJoints: { [string]: Motor6D | AnimationConstraint }?,
 }
 
 local MonsterAnimatorController = {}
@@ -135,7 +140,7 @@ local function parseKeyframeSequence(kfs: KeyframeSequence, folder: string): Par
 	local steps = {}
 	-- These two Studio imports have a +Z bind (Skull.Z=3.50, Head.Z=0.88).
 	-- The server already turns the mesh. Change local basis, never turn the root twice.
-	local rebase = folder == "CoolantEel66Animations" or folder == "BoilerStalker66Animations"
+	local rebase = folder == "BoilerStalker66Animations"
 
 	for _, kf in ipairs(rawFrames) do
 		local t = kf.Time
@@ -213,47 +218,13 @@ local function closeLegacyCycle(clip: ParsedClip)
 	end
 end
 
-local sampleTrack: ({ BoneKey }, number) -> CFrame
-
 local function synthesizeEelStun(swim: ParsedClip): ParsedClip
 	local stun: ParsedClip = { Length = 2.0, BoneTracks = {} }
-	local index = 0
-	for name, keys in swim.BoneTracks do
-		index += 1
+	for name in swim.BoneTracks do
 		local track: { BoneKey } = {}
-		local isJaw = name == "Jaw"
-		local isSkull = name == "Skull" or string.find(name, "Neck") ~= nil
-		local isTail = string.find(name, "Tail") ~= nil
-		for i = 0, 60 do
-			local t = i / 30
-			local base = sampleTrack(keys, (t % 1) * math.max(swim.Length, 0.04))
-			local pulse = math.max(0, math.sin(math.pi * t * 5 + index * 0.37)) ^ 3
-			if isJaw then
-				base *= CFrame.Angles(
-					math.rad(9 + 17 * pulse * (0.5 + 0.5 * math.sin(math.pi * t * 13))),
-					0,
-					0
-				)
-			elseif isSkull then
-				base *= CFrame.Angles(
-					math.rad(math.sin(math.pi * t * 14 + index) * 5.5 * (0.4 + pulse)),
-					math.rad(math.sin(math.pi * t * 9 + index * 0.6) * 6),
-					math.rad(math.sin(math.pi * t * 11 + index * 0.3) * 4.5)
-				)
-			elseif isTail then
-				base *= CFrame.Angles(
-					math.rad(math.sin(math.pi * t * 10 + index * 0.9) * 5 * (0.4 + pulse)),
-					0,
-					math.rad(math.sin(math.pi * t * 8 + index * 0.55) * 9 * (0.5 + pulse))
-				)
-			elseif name == "Core" then
-				base *= CFrame.Angles(
-					math.rad(math.sin(math.pi * t * 7) * 3 * pulse),
-					0,
-					math.rad(math.sin(math.pi * t * 6) * 4 * pulse)
-				)
-			end
-			table.insert(track, { Time = t, CF = base })
+		for i = 0, 120 do
+			local t = i / 60
+			table.insert(track, { Time = t, CF = CoolantPose.stun(name, t) })
 		end
 		stun.BoneTracks[name] = track
 	end
@@ -302,9 +273,6 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 	if folderName == "Linekeeper66Animations" or folderName == "Archivist66Animations" then
 		CabinArchiveMotion.prepare(folderName, map)
 	elseif folderName == "CoolantEel66Animations" then
-		if map.Lunge ~= nil then
-			closeLegacyCycle(map.Lunge)
-		end
 		if map.Swim ~= nil and map.Stunned == nil then
 			map.Stunned = synthesizeEelStun(map.Swim)
 		end
@@ -318,7 +286,7 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 	return map
 end
 
-sampleTrack = function(keys: { BoneKey }, timePos: number): CFrame
+local function sampleTrack(keys: { BoneKey }, timePos: number): CFrame
 	local n = #keys
 	if n == 0 then
 		return CFrame.identity
@@ -348,6 +316,69 @@ sampleTrack = function(keys: { BoneKey }, timePos: number): CFrame
 	end
 	local alpha = math.clamp((timePos - a.Time) / span, 0, 1)
 	return a.CF:Lerp(b.CF, alpha)
+end
+
+-- RegisterAnimationClip is a preview API. Sample absolute poses after the
+-- Animator, even when it cannot load a temporary ID. Never add a second
+-- translation to the character or advance a local clock during a pause.
+local victimParts = {
+	Root = "LowerTorso",
+	RootJoint = "LowerTorso",
+	Waist = "UpperTorso",
+	Neck = "Head",
+	LeftShoulder = "LeftUpperArm",
+	RightShoulder = "RightUpperArm",
+	LeftElbow = "LeftLowerArm",
+	RightElbow = "RightLowerArm",
+	LeftWrist = "LeftHand",
+	RightWrist = "RightHand",
+	LeftHip = "LeftUpperLeg",
+	RightHip = "RightUpperLeg",
+	LeftKnee = "LeftLowerLeg",
+	RightKnee = "RightLowerLeg",
+	LeftAnkle = "LeftFoot",
+	RightAnkle = "RightFoot",
+} :: { [string]: string }
+
+local function sampleVictim(entry: RigEntry)
+	local id = entry.Model:GetAttribute("KfsVictimId")
+	local clips = _clipCache[entry.FolderName]
+	local clip = clips and clips.VictimKill
+	if
+		not entry.ActionActive
+		or entry.ActionClip ~= "Kill"
+		or typeof(id) ~= "number"
+		or not clip
+	then
+		entry.Victim, entry.VictimJoints = nil, nil
+		return
+	end
+	local player = Players:GetPlayerByUserId(id)
+	local char = player and player.Character
+	if not char then
+		return
+	end
+	if entry.Victim ~= char then
+		local joints: { [string]: Motor6D | AnimationConstraint } = {}
+		for _, joint in char:GetDescendants() do
+			local part = victimParts[joint.Name]
+			if
+				part
+				and (joint:IsA("Motor6D") or joint:IsA("AnimationConstraint"))
+				and clip.BoneTracks[part]
+			then
+				joints[part] = joint
+			end
+		end
+		entry.Victim, entry.VictimJoints = char, joints
+	end
+	if entry.VictimJoints then
+		for part, joint in entry.VictimJoints do
+			if joint.Parent then
+				joint.Transform = sampleTrack(clip.BoneTracks[part], entry.ActionTime)
+			end
+		end
+	end
 end
 
 local function transition(entry: RigEntry, duration: number)
@@ -470,6 +501,9 @@ local function trackModel(model: Model)
 		StepSound = nil,
 		LastStepTime = 0,
 		LastPose = {},
+		Eel = if rawFolder == "CoolantEel66Animations" then CoolantPose.new() else nil,
+		Victim = nil,
+		VictimJoints = nil,
 	}
 
 	-- Поддержка стриминга на телефонах: кости могут догружаться с задержкой
@@ -704,7 +738,14 @@ local function updateRig(
 			if entry.ActionClip == "RunStart" then
 				entry.LocoTime = 0
 			end
-			transition(entry, ACTION_FADE_OUT_SECONDS)
+			-- RunStart F30 already matches Run F0. The eel's additive
+			-- envelopes reach zero on the continuous underlying wave.
+			if
+				entry.ActionClip ~= "RunStart"
+				and not (entry.Eel and (entry.ActionClip == "Lunge" or entry.ActionClip == "Kill"))
+			then
+				transition(entry, ACTION_FADE_OUT_SECONDS)
+			end
 		end
 	end
 
@@ -723,19 +764,40 @@ local function updateRig(
 		end
 	end
 	local posScale = if SCALE_POSITION_FOLDERS[entry.FolderName] then entry.Model:GetScale() else 1
+	local eel = entry.Eel
+	local flipEel = eel ~= nil and entry.Model:GetAttribute("EelFlip") ~= false
+	local stunned = entry.ActionActive and entry.ActionClip == "Stunned"
+	if eel and root and root:IsA("BasePart") then
+		CoolantPose.update(
+			eel,
+			root.CFrame.LookVector,
+			entry.Model:GetAttribute("EelAlert") == true,
+			if entry.ActionActive then entry.ActionClip else "",
+			entry.ActionTime,
+			dt
+		)
+	end
 
 	for boneName, bone in pairs(entry.Bones) do
 		local baseCf = CFrame.identity
-		local actTrack = if entry.ActionActive and actionClip
+		local actTrack = if entry.ActionActive
+				and actionClip
+				and (not eel or stunned)
 			then actionClip.BoneTracks[boneName]
 			else nil
 		if actTrack then
 			baseCf = sampleTrack(actTrack, entry.ActionTime)
-		elseif currClip ~= nil then
+		elseif currClip ~= nil and not (eel and stunned) then
 			local track = currClip.BoneTracks[boneName]
 			if track ~= nil then
 				baseCf = sampleTrack(track, entry.LocoTime)
 			end
+		end
+		if eel and not stunned then
+			baseCf = CoolantPose.layer(eel, boneName, baseCf, entry.ActionTime)
+		end
+		if flipEel then
+			baseCf = FLIP_Y_180 * baseCf * FLIP_Y_180:Inverse()
 		end
 
 		if posScale ~= 1 and baseCf.Position.Magnitude > 1e-5 then
@@ -782,6 +844,17 @@ function MonsterAnimatorController.Start()
 		Workspace.DescendantRemoving:Connect(function(desc: Instance)
 			if desc:IsA("Model") and _rigs[desc] ~= nil then
 				untrackModel(desc)
+			end
+		end)
+	)
+
+	table.insert(
+		_watchConns,
+		RunService.PreSimulation:Connect(function()
+			for _, entry in _rigs do
+				if entry.Eel or entry.FolderName == "Beacon66Animations" then
+					sampleVictim(entry)
+				end
 			end
 		end)
 	)

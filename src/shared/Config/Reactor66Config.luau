@@ -138,7 +138,10 @@ Reactor66Config.Water = {
 Reactor66Config.Motion = {
 	Beacon = {
 		Peek = 1.8,
+		Click = 92 / 60,
 		RunStart = 0.5,
+		WalkStride = 5.04,
+		RunStride = 9.75,
 		Grab = 0.45,
 		Kill = 0.90,
 		Charred = 2,
@@ -146,7 +149,22 @@ Reactor66Config.Motion = {
 		Length = 3,
 	},
 	Boiler = { Kill = 10 / 30, Length = 1.8 },
-	Eel = { Kill = 10 / 30, Length = 1.5, Lunge = 0.8, Recovery = 2.2, StrikeRange = 15 },
+	Eel = {
+		Scale = 2,
+		Mouth = 4.75, -- forward distance in bind studs, before Model:ScaleTo
+		Radius = 1.08,
+		BiteRadius = 2.45,
+		StrikeRange = 18,
+		Windup = 0.25,
+		DashEnd = 0.49,
+		BiteEnd = 0.55,
+		Lunge = 0.8,
+		Recovery = 2.2,
+		Grab = 0.06,
+		Kill = 10 / 30,
+		Release = 0.96,
+		Length = 1.5,
+	},
 }
 
 Reactor66Config.Monsters = {
