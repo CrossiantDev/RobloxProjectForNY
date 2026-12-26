@@ -37,9 +37,6 @@ type RigEntry = {
 	StepSound: Sound?,
 	LastStepTime: number,
 	LastPose: { [string]: CFrame },
-	RawYaw: number?,
-	VisualYaw: number?,
-	LastPivot: CFrame?,
 }
 
 local MonsterAnimatorController = {}
@@ -52,11 +49,6 @@ local POSE_STEP_LIMIT_DEGREES = 24
 local POSE_CATCHUP_DEGREES_PER_SECOND = 720
 local POSE_STEP_LIMIT_RADIANS = math.rad(POSE_STEP_LIMIT_DEGREES)
 local POSE_CATCHUP_RADIANS_PER_SECOND = math.rad(POSE_CATCHUP_DEGREES_PER_SECOND)
-local RIG_YAW_MAX_RADIANS_PER_SECOND = math.rad(720)
-local ARCHIVE_YAW_FOLDERS: { [string]: boolean } = {
-	Archivist66Animations = true,
-	ArchiveMonsterAnimations = true,
-}
 
 local ANIM_FOLDERS = {
 	"MonsterAnimations",
@@ -348,9 +340,6 @@ local function trackModel(model: Model)
 		StepSound = nil,
 		LastStepTime = 0,
 		LastPose = {},
-		RawYaw = nil,
-		VisualYaw = nil,
-		LastPivot = nil,
 	}
 
 	-- Поддержка стриминга на телефонах: кости могут догружаться с задержкой
@@ -463,48 +452,6 @@ local function inspectCandidate(inst: Instance)
 	end)
 end
 
-local function wrapAngle(angle: number): number
-	return (angle + math.pi) % (2 * math.pi) - math.pi
-end
-
-local function samePivot(a: CFrame, b: CFrame): boolean
-	return (a.Position - b.Position).Magnitude <= 0.001
-		and a.LookVector:Dot(b.LookVector) > 0.999999
-		and a.UpVector:Dot(b.UpVector) > 0.999999
-end
-
--- Ограничивает только визуальный yaw корня Архива: Humanoid AutoRotate на сервере
--- (hum:MoveTo в ArchiveMonsterService) может мгновенно развернуть HumanoidRootPart
--- при смене точки пути. Работает в существующем RenderStepped, без нового цикла.
-local function limitArchiveRigYaw(entry: RigEntry, dt: number)
-	if not ARCHIVE_YAW_FOLDERS[entry.FolderName] then
-		return
-	end
-	local pivot = entry.Model:GetPivot()
-	if entry.LastPivot == nil or not samePivot(entry.LastPivot, pivot) then
-		local look = pivot.LookVector
-		entry.RawYaw = math.atan2(-look.X, -look.Z)
-		entry.LastPivot = pivot
-	end
-	local rawYaw = entry.RawYaw
-	if rawYaw == nil or dt <= 0 then
-		return
-	end
-	if entry.VisualYaw == nil then
-		entry.VisualYaw = rawYaw
-		return
-	end
-	local delta = wrapAngle(rawYaw - entry.VisualYaw)
-	if math.abs(delta) <= 1e-5 then
-		return
-	end
-	local maxStep = RIG_YAW_MAX_RADIANS_PER_SECOND * dt
-	entry.VisualYaw = wrapAngle(entry.VisualYaw + math.clamp(delta, -maxStep, maxStep))
-	local visual = CFrame.new(pivot.Position) * CFrame.Angles(0, entry.VisualYaw, 0)
-	entry.Model:PivotTo(visual)
-	entry.LastPivot = visual
-end
-
 local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 	local root = entry.Model.PrimaryPart or entry.Model:FindFirstChild("HumanoidRootPart")
 	if root ~= nil and root:IsA("BasePart") and camPos ~= nil then
@@ -519,7 +466,6 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 	then
 		return
 	end
-	limitArchiveRigYaw(entry, dt)
 	local clips = _clipCache[entry.FolderName]
 	if clips == nil then
 		ensureFolderLoaded(entry.FolderName)

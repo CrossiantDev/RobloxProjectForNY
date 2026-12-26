@@ -459,3 +459,10 @@
 - Play: StationWatcher PASS 177.6→23.13°/кадр, шов Run нога 22.06°, дубли Boss66ScreenCarrier 4→1 на фазах и после победы, Reboot2027→TrueFinale PASS 0 клиентских ошибок. Архив после 1-го патча FAIL 74.49° за 16.6 мс (Humanoid.AutoRotate при MoveTo), добавлен limitArchiveRigYaw; повторный замер НЕ ВЫПОЛНЕН (лимит Codex Acc3, Acc2 мост не переключил, тестер DeepSeek потерял инструменты). Studio в Edit.
 - НЕ ПРОВЕРЯЛИСЬ в Play: CRT после Aborted, FinaleController, ReactorCameraFeed — только ревью без блокеров. P2: carrier остаётся до Destroy после победы (один объект).
 - Остается: Play-замер Архива ≤12°/кадр, экран босса после Aborted, плавность маркеров CCTV, мобильные и кооп, визуал анимаций.
+
+## 2026-12-26 — итог полировки Архива / Archivist66 (база 4ccc2be/v436, без коммита/публикации)
+- MonsterAnimatorController: клиентский limitArchiveRigYaw убран (skinned MeshPart, 33 кости, клиентский PivotTo не авторитетен); сглаживание StationWatcher LastPose оставлено.
+- ArchiveMonsterService: hum.AutoRotate=false; Heartbeat в _activeTrove; updateArchivistYaw PivotTo по yaw к _faceTargetPos → MoveDirection → горизонтальной AssemblyLinearVelocity (>0.5) → _heardPos → сохранить yaw; лимит 540°/с; отмена _manualTurnSeq при входе в финнишер; fallback ≤540°/с для не-Archivist.
+- Play: старт 74,49°/кадр (4481°/с), клиентский лимит не сработал (54,76°/кадр), серверный патруль 5,18°/кадр (~300°/с), отклонение до 130° при MoveDirection=0 → velocity fallback. Финал: финишер сервер 607,5°/с PASS (клиент 1141°/с — кость/репликация, удар достигает); патруль 51,5 studs за 12с без дрожания; отклонение до 0,13с; НО скачок 54° за 12с (сервер 3160°/с, клиент 3435°/с) — вероятно служебный телепорт, не подтверждено. Клиент 0 ошибок; серверный DataStore отключён Studio API.
+- Ранее: StationWatcher PASS 177,6→23,13°/кадр, дубли экранов 4→1, CRT ростер 1 carrier валиден. Aborted/сброс TrueFinaleTransition в Play не проверялись.
+- Статика: stylua/selene 0/0/rojo sourcemap/git diff --check PASS. Остается: источник скачка 54°, мобильные и кооп, визуал.

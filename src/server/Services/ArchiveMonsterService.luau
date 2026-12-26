@@ -6,6 +6,7 @@ local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
@@ -71,7 +72,10 @@ local _lastAttackTime = 0
 local _directMoveBlockedUntil = 0
 local _animHandle: MonsterAnimHelper.AnimHandle? = nil
 local _manualTurnSeq = 0
+local _faceTargetPos: Vector3? = nil
 local MANUAL_TURN_DEGREES_PER_SECOND = 720
+local ARCHIVIST_YAW_DEGREES_PER_SECOND = 540
+local ARCHIVIST_YAW_RADIANS_PER_SECOND = math.rad(ARCHIVIST_YAW_DEGREES_PER_SECOND)
 
 local function rotationAngleBetween(a: CFrame, b: CFrame): number
 	local dot = a.XVector:Dot(b.XVector) + a.YVector:Dot(b.YVector) + a.ZVector:Dot(b.ZVector)
@@ -96,6 +100,7 @@ local function pivotWithLimitedTurn(mModel: Model, targetCf: CFrame)
 				or _monsterModel ~= mModel
 				or not _active
 				or _state ~= "Finisher"
+				or (_isArchivist66 and _faceTargetPos ~= nil)
 				or mModel.Parent == nil
 			then
 				return
@@ -108,6 +113,60 @@ local function pivotWithLimitedTurn(mModel: Model, targetCf: CFrame)
 			task.wait()
 		end
 	end)
+end
+
+-- Archivist66: AutoRotate отключён, yaw корня ведётся вручную не быстрее 540°/с
+-- (запас на дискретизацию/репликацию, чтобы фактически укладываться в 720°/с).
+-- Работает только на время активности монстра (_activeTrove очищается в Deactivate).
+local function updateArchivistYaw(dt: number)
+	if not _active or not _isArchivist66 or RoundClock.IsPaused() then
+		return
+	end
+	local mModel = _monsterModel
+	local mRoot = _monsterRoot
+	local hum = _monsterHumanoid
+	if mModel == nil or mRoot == nil or hum == nil or mRoot.Parent == nil then
+		return
+	end
+	local dir: Vector3? = nil
+	if _state == "Finisher" then
+		if _faceTargetPos ~= nil then
+			dir = Vector3.new(
+				_faceTargetPos.X - mRoot.Position.X,
+				0,
+				_faceTargetPos.Z - mRoot.Position.Z
+			)
+		end
+	elseif _state ~= "Stunned" then
+		local moveDir = hum.MoveDirection
+		local flatMove = Vector3.new(moveDir.X, 0, moveDir.Z)
+		local linearVelocity = mRoot.AssemblyLinearVelocity
+		local flatVelocity = Vector3.new(linearVelocity.X, 0, linearVelocity.Z)
+		if hum.WalkSpeed > 0 and flatMove.Magnitude > 0.05 then
+			dir = flatMove
+		elseif flatMove.Magnitude < 0.05 and flatVelocity.Magnitude > 0.5 then
+			dir = flatVelocity
+		elseif
+			_heardPos ~= nil
+			and (_state == "Patrol" or _state == "Investigate" or _state == "Hunt")
+		then
+			dir = Vector3.new(_heardPos.X - mRoot.Position.X, 0, _heardPos.Z - mRoot.Position.Z)
+		end
+	end
+	if dir == nil or dir.Magnitude < 0.05 then
+		return
+	end
+	local pivot = mModel:GetPivot()
+	local look = pivot.LookVector
+	local currentYaw = math.atan2(-look.X, -look.Z)
+	local targetYaw = math.atan2(-dir.X, -dir.Z)
+	local delta = (targetYaw - currentYaw + math.pi) % (2 * math.pi) - math.pi
+	if math.abs(delta) < 1e-4 then
+		return
+	end
+	local maxStep = ARCHIVIST_YAW_RADIANS_PER_SECOND * math.clamp(dt, 0, 0.1)
+	local step = math.clamp(delta, -maxStep, maxStep)
+	mModel:PivotTo(CFrame.new(pivot.Position) * CFrame.Angles(0, currentYaw + step, 0))
 end
 
 local function ensureArchivistAnimationsReplicated()
@@ -208,6 +267,9 @@ local function setState(nextState: ArchiveMonsterState)
 		return
 	end
 	_state = nextState
+	if nextState ~= "Finisher" then
+		_faceTargetPos = nil
+	end
 	if _monsterModel ~= nil then
 		_monsterModel:SetAttribute("State", nextState)
 	end
@@ -459,7 +521,14 @@ local function performInstakill(target: Player)
 			Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)
 		) * CFrame.Angles(math.rad(-16), 0, 0)
 	end
-	pivotWithLimitedTurn(mModel, targetCf)
+	_manualTurnSeq += 1
+	_faceTargetPos = nil
+	if _isArchivist66 and killPlayed then
+		-- Плавный доворот к жертве выполняет только updateArchivistYaw (<=540°/с).
+		_faceTargetPos = tRoot.Position
+	else
+		pivotWithLimitedTurn(mModel, targetCf)
+	end
 
 	RagdollService.Unragdoll(target)
 	tHum.WalkSpeed = 0
@@ -950,6 +1019,7 @@ function ArchiveMonsterService.Activate(
 	_stunUntil = 0
 	_lastAttackTime = 0
 	_directMoveBlockedUntil = 0
+	_faceTargetPos = nil
 
 	clone:SetAttribute("State", _state)
 	pcall(function()
@@ -962,6 +1032,10 @@ function ArchiveMonsterService.Activate(
 	loadArchiveAnimations(clone, hum)
 	setLocomotionTrack(if _isArchivist66 then nil else "Idle", 1.0)
 	updateAcousticVisuals(false)
+	if _isArchivist66 then
+		hum.AutoRotate = false
+		_activeTrove:Connect(RunService.Heartbeat, updateArchivistYaw)
+	end
 
 	ArchiveMonsterService.ResetToFarWaypoint()
 
@@ -1226,6 +1300,7 @@ function ArchiveMonsterService.Deactivate()
 	_active = false
 	_combatLock = false
 	_isArchivist66 = false
+	_faceTargetPos = nil
 	_heardPos = nil
 	_targetFilter = nil
 	_onPlayerKilled = nil
