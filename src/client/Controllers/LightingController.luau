@@ -180,11 +180,11 @@ local profiles = {
 		Lighting = {
 			EnvironmentSpecularScale = 0.30,
 			EnvironmentDiffuseScale = 0.16,
-			ExposureCompensation = -0.36,
+			ExposureCompensation = -0.26,
 			ColorShift_Top = rgb(32, 20, 14),
 			Brightness = 0.22,
-			Ambient = rgb(26, 18, 14),
-			OutdoorAmbient = rgb(34, 24, 18),
+			Ambient = rgb(43, 34, 30),
+			OutdoorAmbient = rgb(48, 38, 33),
 		},
 		Air = {
 			Density = 0.46,
@@ -193,17 +193,17 @@ local profiles = {
 			Decay = rgb(42, 26, 18),
 			Haze = 1.7,
 		},
-		Grade = { Saturation = -0.20, Contrast = 0.16, TintColor = rgb(255, 224, 196) },
+		Grade = { Saturation = -0.20, Contrast = 0.045, TintColor = rgb(255, 224, 196) },
 	},
 	ReactorSwitchgear = {
 		Lighting = {
 			EnvironmentSpecularScale = 0.28,
 			EnvironmentDiffuseScale = 0.12,
-			ExposureCompensation = -0.44,
+			ExposureCompensation = -0.34,
 			ColorShift_Top = rgb(14, 22, 24),
 			Brightness = 0.16,
-			Ambient = rgb(12, 17, 19),
-			OutdoorAmbient = rgb(14, 20, 22),
+			Ambient = rgb(28, 38, 42),
+			OutdoorAmbient = rgb(32, 42, 46),
 		},
 		Air = {
 			Density = 0.50,
@@ -212,7 +212,7 @@ local profiles = {
 			Decay = rgb(10, 16, 18),
 			Haze = 1.9,
 		},
-		Grade = { Saturation = -0.22, Contrast = 0.24, TintColor = rgb(216, 236, 242) },
+		Grade = { Saturation = -0.22, Contrast = 0.06, TintColor = rgb(216, 236, 242) },
 	},
 	ReactorUnderwater = {
 		Lighting = {

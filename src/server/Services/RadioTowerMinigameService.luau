@@ -1130,14 +1130,16 @@ local function spawnZoneMonster(zoneId: string, waypoints: { Vector3 })
 					beam.Attachment1 = a1
 					beam.FaceCamera = true
 					beam.Segments = 3
-					beam.Width0 = 0.55
+					beam.Width0 = 0.34
 					beam.Width1 = 6.2
-					beam.LightEmission = 0.75
+					beam.LightEmission = 0.52
 					beam.LightInfluence = 0.15
 					beam.Color = ColorSequence.new(Color3.fromRGB(255, 226, 168))
 					beam.Transparency = NumberSequence.new({
-						NumberSequenceKeypoint.new(0, 0.74),
-						NumberSequenceKeypoint.new(0.65, 0.90),
+						-- Three camera-facing cones overlap at the lenses.
+						NumberSequenceKeypoint.new(0, 0.96),
+						NumberSequenceKeypoint.new(0.12, 0.83),
+						NumberSequenceKeypoint.new(0.65, 0.93),
 						NumberSequenceKeypoint.new(1, 1),
 					})
 					beam.Parent = a0
