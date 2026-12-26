@@ -36,6 +36,10 @@ type RigEntry = {
 	ActionWeight: number,
 	StepSound: Sound?,
 	LastStepTime: number,
+	LastPose: { [string]: CFrame },
+	RawYaw: number?,
+	VisualYaw: number?,
+	LastPivot: CFrame?,
 }
 
 local MonsterAnimatorController = {}
@@ -44,6 +48,15 @@ local MAX_RENDER_DISTANCE = 220
 local LOCO_BLEND_SECONDS = 0.16
 local ACTION_FADE_IN_SECONDS = 0.08
 local ACTION_FADE_OUT_SECONDS = 0.14
+local POSE_STEP_LIMIT_DEGREES = 24
+local POSE_CATCHUP_DEGREES_PER_SECOND = 720
+local POSE_STEP_LIMIT_RADIANS = math.rad(POSE_STEP_LIMIT_DEGREES)
+local POSE_CATCHUP_RADIANS_PER_SECOND = math.rad(POSE_CATCHUP_DEGREES_PER_SECOND)
+local RIG_YAW_MAX_RADIANS_PER_SECOND = math.rad(720)
+local ARCHIVE_YAW_FOLDERS: { [string]: boolean } = {
+	Archivist66Animations = true,
+	ArchiveMonsterAnimations = true,
+}
 
 local ANIM_FOLDERS = {
 	"MonsterAnimations",
@@ -234,6 +247,11 @@ local function sampleTrack(keys: { BoneKey }, timePos: number): CFrame
 	return a.CF:Lerp(b.CF, alpha)
 end
 
+local function rotationAngleBetween(a: CFrame, b: CFrame): number
+	local dot = a.XVector:Dot(b.XVector) + a.YVector:Dot(b.YVector) + a.ZVector:Dot(b.ZVector)
+	return math.acos(math.clamp((dot - 1) * 0.5, -1, 1))
+end
+
 local function syncActionFromAttributes(entry: RigEntry)
 	local rawClip = entry.Model:GetAttribute("KfsActionClip")
 	local clipName = if typeof(rawClip) == "string" then rawClip else ""
@@ -329,6 +347,10 @@ local function trackModel(model: Model)
 		ActionWeight = 0,
 		StepSound = nil,
 		LastStepTime = 0,
+		LastPose = {},
+		RawYaw = nil,
+		VisualYaw = nil,
+		LastPivot = nil,
 	}
 
 	-- Поддержка стриминга на телефонах: кости могут догружаться с задержкой
@@ -441,6 +463,48 @@ local function inspectCandidate(inst: Instance)
 	end)
 end
 
+local function wrapAngle(angle: number): number
+	return (angle + math.pi) % (2 * math.pi) - math.pi
+end
+
+local function samePivot(a: CFrame, b: CFrame): boolean
+	return (a.Position - b.Position).Magnitude <= 0.001
+		and a.LookVector:Dot(b.LookVector) > 0.999999
+		and a.UpVector:Dot(b.UpVector) > 0.999999
+end
+
+-- Ограничивает только визуальный yaw корня Архива: Humanoid AutoRotate на сервере
+-- (hum:MoveTo в ArchiveMonsterService) может мгновенно развернуть HumanoidRootPart
+-- при смене точки пути. Работает в существующем RenderStepped, без нового цикла.
+local function limitArchiveRigYaw(entry: RigEntry, dt: number)
+	if not ARCHIVE_YAW_FOLDERS[entry.FolderName] then
+		return
+	end
+	local pivot = entry.Model:GetPivot()
+	if entry.LastPivot == nil or not samePivot(entry.LastPivot, pivot) then
+		local look = pivot.LookVector
+		entry.RawYaw = math.atan2(-look.X, -look.Z)
+		entry.LastPivot = pivot
+	end
+	local rawYaw = entry.RawYaw
+	if rawYaw == nil or dt <= 0 then
+		return
+	end
+	if entry.VisualYaw == nil then
+		entry.VisualYaw = rawYaw
+		return
+	end
+	local delta = wrapAngle(rawYaw - entry.VisualYaw)
+	if math.abs(delta) <= 1e-5 then
+		return
+	end
+	local maxStep = RIG_YAW_MAX_RADIANS_PER_SECOND * dt
+	entry.VisualYaw = wrapAngle(entry.VisualYaw + math.clamp(delta, -maxStep, maxStep))
+	local visual = CFrame.new(pivot.Position) * CFrame.Angles(0, entry.VisualYaw, 0)
+	entry.Model:PivotTo(visual)
+	entry.LastPivot = visual
+end
+
 local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 	local root = entry.Model.PrimaryPart or entry.Model:FindFirstChild("HumanoidRootPart")
 	if root ~= nil and root:IsA("BasePart") and camPos ~= nil then
@@ -455,6 +519,7 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 	then
 		return
 	end
+	limitArchiveRigYaw(entry, dt)
 	local clips = _clipCache[entry.FolderName]
 	if clips == nil then
 		ensureFolderLoaded(entry.FolderName)
@@ -588,6 +653,18 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 		if posScale ~= 1 and baseCf.Position.Magnitude > 1e-5 then
 			baseCf = CFrame.new(baseCf.Position * posScale) * baseCf.Rotation
 		end
+
+		-- Короткий догон только для резких скачков позы (стык цикла, смена/вход в клип):
+		-- плавная анимация ниже порога идёт без задержки и без отдельного Heartbeat.
+		local prevPose = entry.LastPose[boneName]
+		if prevPose ~= nil and dt > 0 then
+			local delta = rotationAngleBetween(prevPose, baseCf)
+			if delta > POSE_STEP_LIMIT_RADIANS then
+				local maxStep = POSE_CATCHUP_RADIANS_PER_SECOND * dt
+				baseCf = prevPose:Lerp(baseCf, math.min(1, maxStep / delta))
+			end
+		end
+		entry.LastPose[boneName] = baseCf
 
 		bone.Transform = baseCf
 	end

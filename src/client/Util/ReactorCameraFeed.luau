@@ -33,12 +33,15 @@ type ActorProxy = {
 	Torso: Part,
 	Head: Part,
 	Visible: boolean,
+	Target: CFrame?,
+	HeadOffset: number,
 }
 
 local MAX_PARTS = 140
 local MAX_DIST = 185
 local PAN_AMP = math.rad(16)
 local PAN_SPEED = 0.42
+local INTERP_RATE = 14
 local FOV = 74
 
 local ZONE_NAMES_SHORT: { [string]: string } = {
@@ -120,11 +123,17 @@ local function makeProxy(worldModel: WorldModel, name: string, color: Color3): A
 	head.Transparency = 1
 	head.Parent = worldModel
 
-	return { Torso = torso, Head = head, Visible = false }
+	return { Torso = torso, Head = head, Visible = false, Target = nil, HeadOffset = 0 }
 end
 
-local function setProxyPos(proxy: ActorProxy, cf: CFrame?, isMonster: boolean)
+local function applyProxyPos(proxy: ActorProxy, cf: CFrame)
+	proxy.Torso.CFrame = cf
+	proxy.Head.CFrame = cf * CFrame.new(0, proxy.HeadOffset, 0)
+end
+
+local function setProxyPos(proxy: ActorProxy, cf: CFrame?, isMonster: boolean, snap: boolean)
 	if cf == nil then
+		proxy.Target = nil
 		if proxy.Visible then
 			proxy.Visible = false
 			proxy.Torso.Transparency = 1
@@ -132,14 +141,20 @@ local function setProxyPos(proxy: ActorProxy, cf: CFrame?, isMonster: boolean)
 		end
 		return
 	end
+	local hOff = if isMonster then 2.8 else 1.8
+	proxy.HeadOffset = hOff
 	if not proxy.Visible then
 		proxy.Visible = true
 		proxy.Torso.Transparency = 0.08
 		proxy.Head.Transparency = 0.08
+		proxy.Target = cf
+		applyProxyPos(proxy, cf)
+		return
 	end
-	local hOff = if isMonster then 2.8 else 1.8
-	proxy.Torso.CFrame = cf
-	proxy.Head.CFrame = cf * CFrame.new(0, hOff, 0)
+	proxy.Target = cf
+	if snap then
+		applyProxyPos(proxy, cf)
+	end
 end
 
 local function playBeep(pitch: number)
@@ -264,11 +279,11 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 		return if m ~= nil and m:IsA("Model") then m else nil
 	end
 
-	local function syncActors()
+	local function syncActors(snap: boolean)
 		if activeZone == nil then
-			setProxyPos(monsterProxy, nil, true)
+			setProxyPos(monsterProxy, nil, true, snap)
 			for _, pr in pairs(playerProxies) do
-				setProxyPos(pr, nil, false)
+				setProxyPos(pr, nil, false, snap)
 			end
 			return
 		end
@@ -277,9 +292,9 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 			then (m.PrimaryPart or m:FindFirstChild("HumanoidRootPart"))
 			else nil
 		if mRoot ~= nil and mRoot:IsA("BasePart") then
-			setProxyPos(monsterProxy, mRoot.CFrame, true)
+			setProxyPos(monsterProxy, mRoot.CFrame, true, snap)
 		else
-			setProxyPos(monsterProxy, nil, true)
+			setProxyPos(monsterProxy, nil, true, snap)
 		end
 
 		local seen: { [Player]: boolean } = {}
@@ -293,12 +308,12 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 						pr = makeProxy(world, "P_" .. p.Name, Color3.fromRGB(98, 240, 224))
 						playerProxies[p] = pr
 					end
-					setProxyPos(pr, hrp.CFrame, false)
+					setProxyPos(pr, hrp.CFrame, false, snap)
 				end
 			else
 				local pr = playerProxies[p]
 				if pr ~= nil then
-					setProxyPos(pr, nil, false)
+					setProxyPos(pr, nil, false, snap)
 				end
 			end
 		end
@@ -311,6 +326,15 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 		end
 	end
 
+	local function stepProxies(proxy: ActorProxy, alpha: number)
+		local target = proxy.Target
+		if target == nil or not proxy.Visible then
+			return
+		end
+		local cf = proxy.Torso.CFrame:Lerp(target, alpha)
+		applyProxyPos(proxy, cf)
+	end
+
 	local actorTimer = 0
 	scope:Connect(RunService.RenderStepped, function(dt: number)
 		tAccum += dt
@@ -319,7 +343,12 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 		actorTimer += dt
 		if actorTimer >= 0.14 then
 			actorTimer = 0
-			syncActors()
+			syncActors(false)
+		end
+		local alpha = 1 - math.exp(-dt * INTERP_RATE)
+		stepProxies(monsterProxy, alpha)
+		for _, pr in pairs(playerProxies) do
+			stepProxies(pr, alpha)
 		end
 	end)
 
@@ -332,7 +361,7 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 			camIdx = 1
 			specs = if zoneName ~= nil then buildZoneCameras(zoneName) else {}
 			rebuildSnapshot()
-			syncActors()
+			syncActors(true)
 		end,
 		SetCamera = function(index: number)
 			if #specs == 0 then
@@ -379,6 +408,11 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 			return false, "ЧИСТО"
 		end,
 		Destroy = function()
+			monsterProxy.Target = nil
+			for _, pr in pairs(playerProxies) do
+				pr.Target = nil
+			end
+			table.clear(playerProxies)
 			scope:Clean()
 		end,
 	}

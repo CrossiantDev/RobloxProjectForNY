@@ -38,6 +38,7 @@ local _toastSeq = 0
 local _transitionFade: Frame? = nil
 local _snowAnchor: Part? = nil
 local _transitionSeq = 0
+local _fadeTween: Tween? = nil
 
 local function addCorner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
@@ -351,12 +352,25 @@ local function ensureSnowVfx()
 	_snowAnchor = anchor
 end
 
+local function cancelTransitionFade()
+	_transitionSeq += 1
+	if _fadeTween ~= nil then
+		_fadeTween:Cancel()
+		_fadeTween = nil
+	end
+	local frame = _transitionFade
+	if frame ~= nil then
+		frame.Visible = false
+		frame.BackgroundTransparency = 1
+	end
+end
+
 local function playTransitionFade()
 	local frame = _transitionFade
 	if frame == nil then
 		return
 	end
-	_transitionSeq += 1
+	cancelTransitionFade()
 	local seq = _transitionSeq
 	frame.Visible = true
 	frame.BackgroundTransparency = 1
@@ -365,6 +379,7 @@ local function playTransitionFade()
 		TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
 		{ BackgroundTransparency = 0 }
 	)
+	_fadeTween = inTween
 	inTween:Play()
 	task.delay(1.0, function()
 		if _transitionSeq ~= seq or frame.Parent == nil then
@@ -375,9 +390,13 @@ local function playTransitionFade()
 			TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
 			{ BackgroundTransparency = 1 }
 		)
+		_fadeTween = outTween
 		outTween:Play()
 		task.delay(0.9, function()
 			if _transitionSeq == seq and frame.Parent ~= nil then
+				if _fadeTween == outTween then
+					_fadeTween = nil
+				end
 				frame.Visible = false
 			end
 		end)
@@ -410,6 +429,11 @@ local function handleFinaleEvent(payload: unknown)
 		end
 	elseif data.Kind == "ResetTrueFinale" then
 		clearSnowVfx()
+		cancelTransitionFade()
+		_toastSeq += 1
+		if _toastLabel ~= nil then
+			_toastLabel.Visible = false
+		end
 		if _modal ~= nil then
 			_modal.Visible = false
 		end
@@ -480,6 +504,7 @@ end
 
 function FinaleController.Destroy()
 	clearSnowVfx()
+	cancelTransitionFade()
 	_trove:Clean()
 end
 

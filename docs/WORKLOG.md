@@ -452,3 +452,10 @@
 - Доказательства — телеметрия; кадры белый 3D-фон, визуальная плавность/пересвет, открытие подарка, кооп и мобильный тест не подтверждены.
 - P2 (статикой, не доказано): возможный остаточный VFX арены и сброс fade при Abort.
 - Детали: docs/reports/final-polish/status.md.
+
+## 2026-12-26 — дополнение после v436 (база 5e5e7fe/v436, Edit, без пересохранения плейса/публикации/коммита)
+- src: MonsterAnimatorController (StationWatcher >24°/720°/с, limitArchiveRigYaw ≤720°/с); ArchiveMonsterService (PivotTo 720°/с); Boss66Controller (очистка осиротевших CRT; основной Boss66ScreenCarrier в Workspace, clearVfx его не удаляет); FinaleController (cancelTransitionFade: _transitionSeq/твины/_toastSeq при ResetTrueFinale и перед новым переходом); ReactorCameraFeed (Target 0.14с + интерполяция RenderStepped, snap при смене зоны).
+- Проверки: stylua --check src/shared src/server src/client PASS; selene src/ 0/0; rojo sourcemap PASS; git diff --check -- src PASS.
+- Play: StationWatcher PASS 177.6→23.13°/кадр, шов Run нога 22.06°, дубли Boss66ScreenCarrier 4→1 на фазах и после победы, Reboot2027→TrueFinale PASS 0 клиентских ошибок. Архив после 1-го патча FAIL 74.49° за 16.6 мс (Humanoid.AutoRotate при MoveTo), добавлен limitArchiveRigYaw; повторный замер НЕ ВЫПОЛНЕН (лимит Codex Acc3, Acc2 мост не переключил, тестер DeepSeek потерял инструменты). Studio в Edit.
+- НЕ ПРОВЕРЯЛИСЬ в Play: CRT после Aborted, FinaleController, ReactorCameraFeed — только ревью без блокеров. P2: carrier остаётся до Destroy после победы (один объект).
+- Остается: Play-замер Архива ≤12°/кадр, экран босса после Aborted, плавность маркеров CCTV, мобильные и кооп, визуал анимаций.

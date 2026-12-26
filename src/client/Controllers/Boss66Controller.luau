@@ -255,11 +255,33 @@ local function updateCrtEntry(entry: CrtEntry, mode: string)
 	end
 end
 
+local function releaseCrtEntry(part: BasePart, entry: CrtEntry)
+	if _headCarrier == entry.Carrier then
+		_headCarrier = nil
+		_headBone = nil
+		_headBindOffset = nil
+	end
+	if _crtTrove ~= nil then
+		_crtTrove:Remove(entry.Surface)
+		if entry.Carrier ~= nil then
+			_crtTrove:Remove(entry.Carrier)
+		end
+	else
+		if entry.Surface.Parent ~= nil then
+			entry.Surface:Destroy()
+		end
+		if entry.Carrier ~= nil and entry.Carrier.Parent ~= nil then
+			entry.Carrier:Destroy()
+		end
+	end
+	_crtEntries[part] = nil
+end
+
 local function applyCrtMode(mode: string)
 	_screenMode = mode
 	for part, entry in pairs(_crtEntries) do
 		if part.Parent == nil or entry.Surface.Parent == nil then
-			_crtEntries[part] = nil
+			releaseCrtEntry(part, entry)
 		else
 			updateCrtEntry(entry, mode)
 		end
@@ -290,8 +312,12 @@ end
 
 local function attachCrtTo(part: BasePart)
 	local existing = _crtEntries[part]
-	if existing ~= nil and existing.Surface.Parent ~= nil then
-		return
+	if existing ~= nil then
+		local carrierAlive = existing.Carrier == nil or existing.Carrier.Parent ~= nil
+		if existing.Surface.Parent ~= nil and carrierAlive and part.Parent ~= nil then
+			return
+		end
+		releaseCrtEntry(part, existing)
 	end
 	if _crtTrove == nil then
 		_crtTrove = Trove.new()
@@ -319,7 +345,9 @@ local function attachCrtTo(part: BasePart)
 			c.Transparency = 1
 			c.Size = part.Size
 			c.CFrame = part.CFrame
-			c.Parent = ensureVfxFolder()
+			-- Постоянный носитель экрана не должен жить во временной VFX-папке:
+			-- clearVfx() при Aborted удаляет её целиком.
+			c.Parent = Workspace
 			_crtTrove:Add(c)
 			_headBone = headBone
 			_headBindOffset =
@@ -1535,7 +1563,7 @@ function Boss66Controller.Start()
 				_glitchIdx = (_glitchIdx % #lines) + 1
 				for part, entry in pairs(_crtEntries) do
 					if part.Parent == nil or entry.Surface.Parent == nil then
-						_crtEntries[part] = nil
+						releaseCrtEntry(part, entry)
 					else
 						if _screenMode == modes.Glitch then
 							entry.Status.Text = lines[_glitchIdx]

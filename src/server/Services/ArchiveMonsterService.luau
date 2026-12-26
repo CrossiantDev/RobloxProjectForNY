@@ -70,6 +70,45 @@ local _stunUntil = 0
 local _lastAttackTime = 0
 local _directMoveBlockedUntil = 0
 local _animHandle: MonsterAnimHelper.AnimHandle? = nil
+local _manualTurnSeq = 0
+local MANUAL_TURN_DEGREES_PER_SECOND = 720
+
+local function rotationAngleBetween(a: CFrame, b: CFrame): number
+	local dot = a.XVector:Dot(b.XVector) + a.YVector:Dot(b.YVector) + a.ZVector:Dot(b.ZVector)
+	return math.acos(math.clamp((dot - 1) * 0.5, -1, 1))
+end
+
+local function pivotWithLimitedTurn(mModel: Model, targetCf: CFrame)
+	_manualTurnSeq += 1
+	local seq = _manualTurnSeq
+	local startCf = mModel:GetPivot()
+	local angle = rotationAngleBetween(startCf, targetCf)
+	if angle <= math.rad(1) then
+		mModel:PivotTo(targetCf)
+		return
+	end
+	local duration = math.max(0.05, angle / math.rad(MANUAL_TURN_DEGREES_PER_SECOND))
+	task.spawn(function()
+		local startedAt = os.clock()
+		while true do
+			if
+				_manualTurnSeq ~= seq
+				or _monsterModel ~= mModel
+				or not _active
+				or _state ~= "Finisher"
+				or mModel.Parent == nil
+			then
+				return
+			end
+			local alpha = math.clamp((os.clock() - startedAt) / duration, 0, 1)
+			mModel:PivotTo(startCf:Lerp(targetCf, alpha))
+			if alpha >= 1 then
+				return
+			end
+			task.wait()
+		end
+	end)
+end
 
 local function ensureArchivistAnimationsReplicated()
 	if ReplicatedStorage:FindFirstChild("Archivist66Animations") ~= nil then
@@ -411,16 +450,16 @@ local function performInstakill(target: Player)
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
 	local victimPos = CombatGeometry.FinisherPosition(mRoot, tRoot, dirToVictim, 4.6)
-	mModel:PivotTo(CFrame.lookAt(monsterPos, monsterPos + dirToVictim))
+	local targetCf = CFrame.lookAt(monsterPos, monsterPos + dirToVictim)
 
 	-- Если у модели (например, сырого меша Tripo AI) нет костной анимации, делаем резкий выпад корпусом
 	if not killPlayed then
-		local lungeCf = CFrame.lookAt(
+		targetCf = CFrame.lookAt(
 			monsterPos + dirToVictim * 1.4,
 			Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)
 		) * CFrame.Angles(math.rad(-16), 0, 0)
-		mModel:PivotTo(lungeCf)
 	end
+	pivotWithLimitedTurn(mModel, targetCf)
 
 	RagdollService.Unragdoll(target)
 	tHum.WalkSpeed = 0
@@ -622,7 +661,7 @@ local function findFreeNearbyFloorPos(
 	return bestCandidate
 end
 
-local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Vector3?)
+local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, _avoidGoalPos: Vector3?)
 	_directMoveBlockedUntil = RoundClock.Now() + DIRECT_BLOCK_AFTER_STUCK
 	local startPos = mRoot.Position
 	local escapePos = findFreeNearbyFloorPos(startPos, 4.5, 9.5)
@@ -639,14 +678,8 @@ local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, avoidGoalPos: Ve
 
 	if distXZ(mRoot.Position, startPos) < 0.75 and _monsterModel ~= nil then
 		mRoot.AssemblyLinearVelocity = Vector3.zero
-		local lookTarget = if avoidGoalPos ~= nil
-			then Vector3.new(avoidGoalPos.X, escapePos.Y, avoidGoalPos.Z)
-			else escapePos + mRoot.CFrame.LookVector
-		if (lookTarget - escapePos).Magnitude > 0.1 then
-			_monsterModel:PivotTo(CFrame.lookAt(escapePos, lookTarget))
-		else
-			_monsterModel:PivotTo(CFrame.new(escapePos))
-		end
+		local keepRotation = _monsterModel:GetPivot().Rotation
+		_monsterModel:PivotTo(CFrame.new(escapePos) * keepRotation)
 		hum:MoveTo(escapePos)
 	end
 end
@@ -857,9 +890,11 @@ function ArchiveMonsterService.ResetToFarWaypoint()
 	table.sort(sorted, function(a: BasePart, b: BasePart): boolean
 		return distXZ(a.Position, northRef) < distXZ(b.Position, northRef)
 	end)
+	_manualTurnSeq += 1
 	local pool = math.max(1, math.min(8, #sorted))
 	local chosen = sorted[math.random(1, pool)]
-	mModel:PivotTo(CFrame.new(chosen.Position + Vector3.new(0, 4.3, 0)))
+	local keepRotation = mModel:GetPivot().Rotation
+	mModel:PivotTo(CFrame.new(chosen.Position + Vector3.new(0, 4.3, 0)) * keepRotation)
 end
 
 function ArchiveMonsterService.Activate(
@@ -1187,6 +1222,7 @@ function ArchiveMonsterService.Activate(
 end
 
 function ArchiveMonsterService.Deactivate()
+	_manualTurnSeq += 1
 	_active = false
 	_combatLock = false
 	_isArchivist66 = false

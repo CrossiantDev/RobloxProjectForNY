@@ -43,7 +43,8 @@ save_place Edit TeamCreate v436, без публикации и без комм�
 - Ревью — без блокеров.
 - stylua --check src/shared src/server src/client — PASS.
 - selene src/ — 0 ошибок / 0 предупреждений.
-- ojo sourcemap default.project.json -o sourcemap.json — выполнено.
+-
+ojo sourcemap default.project.json -o sourcemap.json — выполнено.
 - git diff --check -- src — PASS.
 
 ### Play
@@ -77,3 +78,27 @@ save_place Edit TeamCreate v436, без публикации и без комм�
 
 ### P2 (статикой, не доказано)
 - По коду возможны остаточные эффекты арены и незавершённое затухание при Abort. В Play не проверено.
+
+---
+
+# Дополнение после v436 — 26.12.2026 (база 5e5e7fe/v436)
+
+Edit: плейс НЕ пересохранён, Edit-сцена не менялась; публикации и коммита нет.
+
+### Правки src
+- MonsterAnimatorController: сглажен скачок позы StationWatcher >24° / 720°/с; limitArchiveRigYaw — Архив ≤720°/с.
+- ArchiveMonsterService: линейный доворот PivotTo 720°/с.
+- Boss66Controller: очистка осиротевших CRT-носителей; основной Boss66ScreenCarrier в Workspace, clearVfx его не удаляет.
+- FinaleController: cancelTransitionFade — сброс _transitionSeq/твинов/_toastSeq при ResetTrueFinale и перед новым переходом.
+- ReactorCameraFeed: Target раз в 0.14 с + интерполяция на RenderStepped, snap при смене зоны.
+
+### Проверки
+- stylua --check src/shared src/server src/client — PASS; selene src/ — 0 ошибок/предупреждений;
+ojo sourcemap — PASS; git diff --check -- src — PASS.
+- Play (3dModdeler/Animator до конца окна): StationWatcher PASS 177.6→23.13°/кадр; шов Run нога 22.06°; дубли Boss66ScreenCarrier 4→1 на всех фазах и после победы; повторно Reboot2027→TrueFinale PASS, 0 ошибок клиента.
+- Архив: первый патч — FAIL 74.49° за 16.6 мс (источник Humanoid.AutoRotate при MoveTo); добавлен limitArchiveRigYaw; повторный Play-замер НЕ ВЫПОЛНЕН (лимит Codex Acc3, новая сессия Acc2 мост не переключил, тестер на DeepSeek потерял инструменты в Play). Studio возвращён в Edit.
+- CRT-экран после Aborted, FinaleController, ReactorCameraFeed в Play НЕ ПРОВЕРЯЛИСЬ — только ревью кода без блокеров.
+
+### P2 и остаётся
+- P2: постоянный carrier остаётся в Workspace до Destroy после победы (один объект, не растёт).
+- Остаётся: Play-замер Архива ≤12°/кадр, экран босса после Aborted, плавность маркеров CCTV, мобильные и кооп-проверки, визуал анимаций.
