@@ -3,6 +3,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local Motion = require(script.Parent.ListenerMotion)
 local ListenerGrab = require(script.Parent.ListenerGrab)
@@ -121,6 +122,8 @@ function Listener.Start(scope: any)
 	local lastState = ""
 	local lastAge = 0
 	local blend = 1
+	local stepSound: Sound? = nil
+	local lastStepAt = 0
 	local function clear()
 		if old and old.Parent then
 			old.LocalTransparencyModifier = alpha
@@ -129,6 +132,11 @@ function Listener.Start(scope: any)
 			skin:Destroy()
 		end
 		skin, old, lastFrame, humanoid = nil, nil, nil, nil
+		if stepSound ~= nil then
+			stepSound:Destroy()
+			stepSound = nil
+		end
+		lastStepAt = 0
 		phase, clock, stride, run, aim, turn, speed = 0, 0, 0, 0, 0, 0, 0
 		lastState = ""
 		table.clear(pieces)
@@ -243,7 +251,37 @@ function Listener.Start(scope: any)
 		-- Integrate actual rendered distance. Never throw away a packet's
 		-- distance or restart the swing on Patrol ↔ Investigate ↔ Chase.
 		if walking and stride > 0.005 then
+			local prevPhase = phase
 			phase = (phase + advance / (Motion.strideLength(run) * math.max(stride, 0.65))) % 1
+			if stride > 0.2 and advance > 0 and phase ~= prevPhase then
+				local span = (phase - prevPhase) % 1
+				local function touched(mark: number): boolean
+					local d = (mark - prevPhase) % 1
+					return d > 0 and d <= span + 1e-6
+				end
+				if touched(0) or touched(0.5) then
+					local nowClk = os.clock()
+					if nowClk - lastStepAt >= 0.14 then
+						lastStepAt = nowClk
+						local spec = AudioConfig.Sfx.StepWatcher
+						if spec ~= nil then
+							local snd = stepSound
+							if snd == nil or snd.Parent ~= root then
+								snd = Instance.new("Sound")
+								snd.Name = "SyncedFootstep"
+								snd.SoundId = spec.SoundId
+								snd.Volume = spec.Volume
+								snd.RollOffMaxDistance = spec.RollOffMaxDistance or 85
+								snd.Parent = root
+								stepSound = snd
+							end
+							snd.PlaybackSpeed = 0.93 + math.random() * 0.14
+							snd.Volume = spec.Volume
+							snd:Play()
+						end
+					end
+				end
+			end
 		end
 		local wanted = if typeof(target) == "Vector3" then heading(base, target, aim) else 0
 		if state == "Chase" then

@@ -1903,6 +1903,9 @@ local function stepMonster(_dt: number, now: number)
 				"KfsStride",
 				if locoClip == "Run" then timing.RunStride else timing.WalkStride
 			)
+		elseif m.Model:GetAttribute("KfsAnimFolder") == "BoilerStalker66Animations" then
+			-- boiler_stalker/tracks/manifest.json: Walk 1.1 s * 4 studs/s, Run 0.65 s * 13 studs/s.
+			m.Model:SetAttribute("KfsStride", if locoClip == "Run" then 8.45 else 4.4)
 		end
 		local baseSpd = if m.IsBeacon
 			then (if locoClip == "Run" then 15.0 else 3.6)

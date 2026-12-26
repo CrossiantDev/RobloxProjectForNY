@@ -617,8 +617,8 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	-- --------------------------------------------------------- 4. TURBINE SYNC
 	local function turbineHint(assist: boolean?)
 		hint.Text = if assist
-			then "УСИЛЕНИЕ ХАБА! СЕКТОР 50 Гц РАСШИРЕН"
-			else "ПОДКАЧИВАЙ И ДЕРЖИ СТРЕЛКУ В 48–52 Гц!"
+			then "УСИЛЕНИЕ ХАБА! СЕКТОР 45,6–55,6 Гц РАСШИРЕН"
+			else "ПОДКАЧИВАЙ И ДЕРЖИ СТРЕЛКУ В 48–53,2 Гц!"
 	end
 
 	local function buildTurbineSync(info: RepairInfo)

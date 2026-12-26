@@ -1,6 +1,8 @@
 --!strict
 
+local AnimationClipProvider = game:GetService("AnimationClipProvider")
 local ContextActionService = game:GetService("ContextActionService")
+local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -51,6 +53,9 @@ local _crouchIdleTracks: { AnimationTrack } = {}
 local _crouchIdleCurrent = 1
 local _crouchIdleFadeConn: RBXScriptConnection? = nil
 local _crouchIdleFadeUntil = 0
+local _crouchIdleClosedId: string? = nil
+local _crouchIdleClosedSource: string? = nil
+local _crouchIdleClosePending = false
 local _crouchWalkTrack: AnimationTrack? = nil
 local _crouchMoveConn: RBXScriptConnection? = nil
 local _crouchCameraConn: RBXScriptConnection? = nil
@@ -177,6 +182,107 @@ local function startCrouchIdleLoop()
 	end)
 end
 
+local function closeCrouchIdleCycle(kfs: KeyframeSequence)
+	local frames = kfs:GetKeyframes()
+	table.sort(frames, function(a, b)
+		return a.Time < b.Time
+	end)
+	local length = 0
+	local tracks: { [string]: { { Time: number, CF: CFrame, Pose: Pose } } } = {}
+	for _, kf in ipairs(frames) do
+		if kf.Time > length then
+			length = kf.Time
+		end
+		for _, desc in ipairs(kf:GetDescendants()) do
+			if desc:IsA("Pose") and desc.Name ~= "HumanoidRootPart" then
+				local track = tracks[desc.Name]
+				if track == nil then
+					track = {}
+					tracks[desc.Name] = track
+				end
+				table.insert(track, { Time = kf.Time, CF = desc.CFrame, Pose = desc })
+			end
+		end
+	end
+	for _, keys in pairs(tracks) do
+		local n = #keys
+		if n < 5 then
+			continue
+		end
+		local first, last = keys[1], keys[n]
+		local _, angle = first.CF:ToObjectSpace(last.CF):ToAxisAngle()
+		local edge = (first.CF.Position - last.CF.Position).Magnitude
+		local _, before = keys[n - 1].CF:ToObjectSpace(last.CF):ToAxisAngle()
+		local _, after = first.CF:ToObjectSpace(keys[2].CF):ToAxisAngle()
+		if math.max(angle, before, after) < math.rad(3) and edge < 0.005 then
+			last.CF = first.CF
+			last.Pose.CFrame = first.CF
+			continue
+		end
+		local lo, hi = n - 1, 2
+		while lo > 2 and keys[lo].Time > length - 0.12 do
+			lo -= 1
+		end
+		while hi < lo and keys[hi].Time < 0.12 do
+			hi += 1
+		end
+		local a, b = keys[lo], keys[hi]
+		local span = math.max(length - a.Time + b.Time, 0.001)
+		for i, key in keys do
+			if i > lo or i < hi then
+				local t = if i > lo then key.Time else key.Time + length
+				key.CF = a.CF:Lerp(b.CF, math.clamp((t - a.Time) / span, 0, 1))
+			end
+			key.Pose.CFrame = key.CF
+		end
+	end
+end
+
+local function loadCrouchIdleTracks(animator: Animator, animationId: string): { AnimationTrack }
+	local anim = Instance.new("Animation")
+	anim.AnimationId = animationId
+	local tracks = {}
+	for _ = 1, 2 do
+		local ok, tr = pcall(function()
+			return animator:LoadAnimation(anim)
+		end)
+		if ok and tr ~= nil then
+			tr.Looped = false
+			tr.Priority = Enum.AnimationPriority.Action2
+			table.insert(tracks, tr)
+		end
+	end
+	anim:Destroy()
+	return tracks
+end
+
+local function applyClosedCrouchIdle(char: Model, animator: Animator)
+	if
+		_crouchIdleClosedId == nil
+		or not _crouchPoseApplied
+		or _crouchTracksChar ~= char
+		or animator.Parent == nil
+	then
+		return
+	end
+	local tracks = loadCrouchIdleTracks(animator, _crouchIdleClosedId)
+	if #tracks < 2 then
+		for _, tr in ipairs(tracks) do
+			tr:Destroy()
+		end
+		return
+	end
+	local walking = _crouchWalkTrack ~= nil and _crouchWalkTrack.IsPlaying
+	stopCrouchIdleLoop()
+	table.clear(_crouchIdleTracks)
+	for _, tr in ipairs(tracks) do
+		table.insert(_crouchIdleTracks, tr)
+	end
+	if not walking then
+		startCrouchIdleLoop()
+	end
+end
+
 local function ensureCrouchTracks(char: Model, hum: Humanoid)
 	if _crouchTracksChar == char and (#_crouchIdleTracks > 0 or _crouchWalkTrack ~= nil) then
 		return
@@ -199,14 +305,50 @@ local function ensureCrouchTracks(char: Model, hum: Humanoid)
 
 	local idleAnim = folder:FindFirstChild("CrouchIdle")
 	if idleAnim ~= nil and idleAnim:IsA("Animation") and idleAnim.AnimationId ~= "" then
-		for _ = 1, 2 do
-			local ok, tr = pcall(function()
-				return (animator :: Animator):LoadAnimation(idleAnim)
-			end)
-			if ok and tr ~= nil then
-				tr.Looped = false
-				tr.Priority = Enum.AnimationPriority.Action2
+		if _crouchIdleClosedId ~= nil then
+			for _, tr in ipairs(loadCrouchIdleTracks(animator :: Animator, _crouchIdleClosedId)) do
 				table.insert(_crouchIdleTracks, tr)
+			end
+		else
+			for _ = 1, 2 do
+				local ok, tr = pcall(function()
+					return (animator :: Animator):LoadAnimation(idleAnim)
+				end)
+				if ok and tr ~= nil then
+					tr.Looped = false
+					tr.Priority = Enum.AnimationPriority.Action2
+					table.insert(_crouchIdleTracks, tr)
+				end
+			end
+			local source = idleAnim.AnimationId
+			if not _crouchIdleClosePending and _crouchIdleClosedSource ~= source then
+				_crouchIdleClosePending = true
+				_crouchIdleClosedSource = source
+				local trackChar = char
+				local trackAnimator = animator :: Animator
+				task.spawn(function()
+					local okClip, kfs = pcall(function()
+						return KeyframeSequenceProvider:GetKeyframeSequenceAsync(source)
+					end)
+					local clipId: string? = nil
+					if okClip and kfs ~= nil then
+						local okReg, id = pcall(function()
+							closeCrouchIdleCycle(kfs)
+							return AnimationClipProvider:RegisterAnimationClip(kfs)
+						end)
+						if okReg and type(id) == "string" then
+							clipId = id
+						end
+					end
+					_crouchIdleClosePending = false
+					if clipId == nil then
+						return
+					end
+					_crouchIdleClosedId = clipId
+					if _crouchTracksChar == trackChar and trackAnimator.Parent ~= nil then
+						applyClosedCrouchIdle(trackChar, trackAnimator)
+					end
+				end)
 			end
 		end
 	end
