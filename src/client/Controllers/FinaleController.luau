@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
+local Boss66Config = require(ReplicatedStorage.Shared.Config.Boss66Config)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
@@ -34,6 +35,9 @@ local _placeholderText: TextLabel? = nil
 local _captionLabel: TextLabel? = nil
 local _toastLabel: TextLabel? = nil
 local _toastSeq = 0
+local _transitionFade: Frame? = nil
+local _snowAnchor: Part? = nil
+local _transitionSeq = 0
 
 local function addCorner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
@@ -221,8 +225,7 @@ local function buildGui(playerGui: PlayerGui)
 	phHint.Font = Enum.Font.Code
 	phHint.TextScaled = true
 	phHint.TextColor3 = PALETTE.Gold
-	phHint.Text =
-		"[Тестовая заглушка • картинка-открытка задаётся в StoryConfig.luau -> GiftImageId]"
+	phHint.Text = "СМЕНА №66 • 31 ДЕКАБРЯ 2026 → 2027"
 	phHint.Parent = ph
 	addTextConstraint(phHint, 9, 14)
 
@@ -279,6 +282,106 @@ local function buildGui(playerGui: PlayerGui)
 	addStroke(toast, PALETTE.Gold, 2)
 	addTextConstraint(toast, 10, 17)
 	_toastLabel = toast
+
+	local existingFade = playerGui:FindFirstChild("TrueFinaleFadeUI")
+	if existingFade ~= nil then
+		existingFade:Destroy()
+	end
+	local fadeGui = Instance.new("ScreenGui")
+	fadeGui.Name = "TrueFinaleFadeUI"
+	fadeGui.ResetOnSpawn = false
+	fadeGui.IgnoreGuiInset = true
+	fadeGui.DisplayOrder = 30
+	fadeGui.Parent = playerGui
+	_trove:Add(fadeGui)
+
+	local fadeFrame = Instance.new("Frame")
+	fadeFrame.Name = "TransitionFade"
+	fadeFrame.Visible = false
+	fadeFrame.Size = UDim2.fromScale(1, 1)
+	fadeFrame.BackgroundColor3 = Color3.fromRGB(255, 244, 214)
+	fadeFrame.BackgroundTransparency = 1
+	fadeFrame.BorderSizePixel = 0
+	fadeFrame.Parent = fadeGui
+	_transitionFade = fadeFrame
+end
+
+local function clearSnowVfx()
+	if _snowAnchor ~= nil and _snowAnchor.Parent ~= nil then
+		_snowAnchor:Destroy()
+	end
+	_snowAnchor = nil
+end
+
+local function ensureSnowVfx()
+	if _snowAnchor ~= nil and _snowAnchor.Parent ~= nil then
+		return
+	end
+	local anchor = Instance.new("Part")
+	anchor.Name = "TrueFinaleSnowVFX"
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.CastShadow = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(44, 1, 24)
+	anchor.Position = Boss66Config.TrueFinale.SnowOrigin
+	anchor.Parent = Workspace
+
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Color = ColorSequence.new(Color3.fromRGB(238, 246, 255))
+	emitter.LightEmission = 0.25
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.28),
+		NumberSequenceKeypoint.new(1, 0.14),
+	})
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.25),
+		NumberSequenceKeypoint.new(0.85, 0.3),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	emitter.Lifetime = NumberRange.new(5.5, 8.5)
+	emitter.Rate = 28
+	emitter.Speed = NumberRange.new(3.5, 6.5)
+	emitter.SpreadAngle = Vector2.new(18, 18)
+	emitter.EmissionDirection = Enum.NormalId.Bottom
+	emitter.Parent = anchor
+
+	_snowAnchor = anchor
+end
+
+local function playTransitionFade()
+	local frame = _transitionFade
+	if frame == nil then
+		return
+	end
+	_transitionSeq += 1
+	local seq = _transitionSeq
+	frame.Visible = true
+	frame.BackgroundTransparency = 1
+	local inTween = TweenService:Create(
+		frame,
+		TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+		{ BackgroundTransparency = 0 }
+	)
+	inTween:Play()
+	task.delay(1.0, function()
+		if _transitionSeq ~= seq or frame.Parent == nil then
+			return
+		end
+		local outTween = TweenService:Create(
+			frame,
+			TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+			{ BackgroundTransparency = 1 }
+		)
+		outTween:Play()
+		task.delay(0.9, function()
+			if _transitionSeq == seq and frame.Parent ~= nil then
+				frame.Visible = false
+			end
+		end)
+	end)
 end
 
 local function handleFinaleEvent(payload: unknown)
@@ -298,6 +401,18 @@ local function handleFinaleEvent(payload: unknown)
 		end
 	elseif data.Kind == "Toast" and typeof(data.Text) == "string" then
 		showToast(data.Text)
+	elseif data.Kind == "TrueFinaleTransition" then
+		playTransitionFade()
+	elseif data.Kind == "TrueCelebration" then
+		ensureSnowVfx()
+		if typeof(data.Text) == "string" then
+			showToast(data.Text)
+		end
+	elseif data.Kind == "ResetTrueFinale" then
+		clearSnowVfx()
+		if _modal ~= nil then
+			_modal.Visible = false
+		end
 	elseif data.Kind == "OpenGift" then
 		AudioController.PlaySfx("Victory", { VolumeScale = 0.7 })
 		local title = if typeof(data.GiftTitle) == "string"
@@ -364,6 +479,7 @@ function FinaleController.Start()
 end
 
 function FinaleController.Destroy()
+	clearSnowVfx()
 	_trove:Clean()
 end
 

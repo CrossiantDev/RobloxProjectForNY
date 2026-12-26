@@ -76,6 +76,7 @@ local ZONE_LABELS: { [string]: string } = {
 	Zone_Wing3_Archive = "АРХИВ",
 	Zone_Garage = "ГАРАЖ",
 	Zone_Finale = "ФИНАЛ",
+	Zone_TrueFinale = "НОВЫЙ 2027 ГОД",
 	Zone_Warehouse = "СКЛАД #66",
 	Zone_Cabin = "ДОМ #66",
 	Zone_ArchiveArena = "АРХИВ #66",

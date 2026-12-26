@@ -113,6 +113,7 @@ AudioConfig.ZoneToMusic = {
 	Zone_Garage = "RadioTower",
 	Zone_RadioTower = "RadioTower",
 	Zone_Finale = "Finale",
+	Zone_TrueFinale = "Finale",
 } :: { [string]: string }
 
 AudioConfig.Sfx = {

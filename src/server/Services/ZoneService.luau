@@ -22,6 +22,7 @@ local TRACKED_ZONES = {
 	"Zone_Wing3_Archive",
 	"Zone_Garage",
 	"Zone_Finale",
+	"Zone_TrueFinale",
 	"Zone_Warehouse",
 	"Zone_Cabin",
 	"Zone_ArchiveArena",

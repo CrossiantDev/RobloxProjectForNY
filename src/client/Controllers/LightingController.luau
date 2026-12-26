@@ -65,6 +65,7 @@ local zones = {
 	Zone_Cabin = "Cabin",
 	Zone_ArchiveArena = "Archive",
 	Zone_RadioTower = "RadioTower",
+	Zone_TrueFinale = "TrueFinale",
 }
 
 local profiles = {
@@ -232,6 +233,25 @@ local profiles = {
 		},
 		Grade = { Saturation = -0.12, Contrast = 0.20, TintColor = rgb(188, 232, 240) },
 	},
+	TrueFinale = {
+		Lighting = {
+			EnvironmentSpecularScale = 0.32,
+			EnvironmentDiffuseScale = 0.16,
+			ExposureCompensation = -0.52,
+			ColorShift_Top = rgb(36, 28, 20),
+			Brightness = 0.18,
+			Ambient = rgb(26, 20, 16),
+			OutdoorAmbient = rgb(22, 32, 50),
+		},
+		Air = {
+			Density = 0.22,
+			Offset = 0.24,
+			Color = rgb(88, 114, 150),
+			Decay = rgb(24, 34, 58),
+			Haze = 0.78,
+		},
+		Grade = { Saturation = 0.04, Contrast = 0.12, TintColor = rgb(255, 242, 224) },
+	},
 }
 
 local function isCoolingSonarActive(): boolean
@@ -392,6 +412,10 @@ end
 
 local function evaluateZoneDarkness()
 	local player = Players.LocalPlayer
+	local currentZone = player:GetAttribute("CurrentZone")
+	if Workspace:GetAttribute("TrueFinaleActive") == true or currentZone == "Zone_TrueFinale" then
+		return applyStage("TrueFinale")
+	end
 	if player:GetAttribute("InElevator") or Workspace:GetAttribute("FinaleActive") then
 		return applyStage(nil)
 	end
@@ -601,6 +625,7 @@ function LightingController.Start()
 		Workspace:GetAttributeChangedSignal("ReactorCoolingSonarUntil"),
 		evaluateZoneDarkness
 	)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("TrueFinaleActive"), evaluateZoneDarkness)
 	_trove:Add(task.spawn(function()
 		while true do
 			task.wait(0.4)

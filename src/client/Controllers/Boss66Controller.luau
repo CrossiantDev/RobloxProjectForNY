@@ -865,12 +865,12 @@ local function applyFestiveAtmosphere()
 				then
 					desc.Enabled = true
 					desc.Color = PALETTE.FestiveGold
-					desc.Brightness = math.max(desc.Brightness, 2.2)
+					desc.Brightness = math.min(math.max(desc.Brightness, 1.0), 1.2)
 				elseif desc.Color.R > 0.7 and desc.Color.G < 0.35 then
 					TweenService:Create(
 						desc,
 						TweenInfo.new(1.2),
-						{ Color = PALETTE.FestiveGold, Brightness = 1.6 }
+						{ Color = PALETTE.FestiveGold, Brightness = 0.85 }
 					):Play()
 				end
 			end
@@ -940,6 +940,19 @@ end
 
 local function updateHud()
 	if _bossBarFrame == nil then
+		return
+	end
+	if Workspace:GetAttribute("TrueFinaleActive") == true then
+		_bossBarFrame.Visible = false
+		if _bannerLabel ~= nil then
+			_bannerLabel.Visible = false
+		end
+		if _relayPanel ~= nil then
+			_relayPanel.Visible = false
+		end
+		if _antivirusBtn ~= nil then
+			_antivirusBtn.Visible = false
+		end
 		return
 	end
 	local showBar = _active or _completed
@@ -1481,6 +1494,7 @@ function Boss66Controller.Start()
 	end)
 
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("IsDowned"), updateHud)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("TrueFinaleActive"), updateHud)
 
 	local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.Boss66StateChanged)
 	if stateEvt ~= nil then

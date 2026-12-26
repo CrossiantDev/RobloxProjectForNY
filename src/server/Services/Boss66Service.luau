@@ -1560,6 +1560,7 @@ function Boss66Service.Abort()
 	Workspace:SetAttribute("Boss66Active", false)
 	Workspace:SetAttribute("Boss66Phase", 0)
 	Workspace:SetAttribute("Boss66Defeated", false)
+	Workspace:SetAttribute("TrueFinaleActive", false)
 	local participants = table.clone(_participants)
 	_participants = {}
 	resetPhaseProgress()
@@ -1653,6 +1654,7 @@ function Boss66Service.Init()
 	Workspace:SetAttribute("Boss66Defeated", false)
 	Workspace:SetAttribute("Boss66Phase", 0)
 	Workspace:SetAttribute("Boss66ArenaActive", false)
+	Workspace:SetAttribute("TrueFinaleActive", false)
 	ensureBoss66AnimFolders()
 end
 

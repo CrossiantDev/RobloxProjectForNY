@@ -22,6 +22,19 @@ Boss66Config.Coordinates = {
 	RealGiftRigEndY = -47.5,
 }
 
+Boss66Config.TrueFinale = {
+	RoomName = "TrueFinaleRoom",
+	ZoneName = "Zone_TrueFinale",
+	Center = Vector3.new(-420, 40, -78),
+	FloorY = 40,
+	GiftSlotPrefix = "TrueGiftSlot_",
+	SummaryBoardName = "TrueSummaryBoard",
+	SpawnPrefix = "TrueSpawn_",
+	FireworkOrigin = Vector3.new(-420, 52, -118),
+	SnowOrigin = Vector3.new(-420, 62, -112),
+	TransitionFadeSeconds = 0.65,
+}
+
 Boss66Config.Scene = {
 	MapName = "Map",
 	FinaleRoomName = "Finale_NewYearRoom",

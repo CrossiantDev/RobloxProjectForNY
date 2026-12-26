@@ -404,3 +404,30 @@
   - `Play`: `TriggerTrap` открыл все `5/5` частей левой и правой створок (`CanCollide = false`), перевёл в `BossArena66`, `BossAmbience` (`v=0.36`), `PA=4(play=4,eq=4,rev=4)`, `CORNER=false`, `WRAP=false`, `GUIS=7` (`ArenaWallScreen_1..6:Front`, `Boss66ScreenCarrier:Back`). Все 4 рига атак заспавнились с `KfsAnimFolder`. После `Boss66Defeated=true` и `MatchStateChanged { Phase = "Finale" }` музыка переключилась на `Finale` (`v=0.45`), снег из люка и зелёный статус `Happy2027` включились.
   - Консоль: `0` Luau-ошибок, `0` новых ошибок аудио/текстур (только предупреждение DataStore в Studio и `203785492` из плагина `Rojo.rbxm`).
 - **Замечания на будущую полировку:** при `Reboot2027` свет в центре арены ярковат (`Brightness = 2.2` на перекрашенных лампах); многопользовательский тест на 3 реальных смартфонах пока не проводился.
+
+## 2026-12-26 — Настоящая финальная комната «Новый 2027 год» (`TrueFinaleRoom`, плейс v428)
+
+- **Сохранение плейса:** TeamCreate `v428` (`placeId: 101400960448860`, режим `Edit`, без публикации). Промежуточный чекпоинт сборки — `v427`.
+- **3D-пакеты в Open Cloud (`4/4 Approved`, 51 678 треугольников суммарно):**
+  - `TrueFinaleRoom_A`: `97624035596671`
+  - `TrueFinaleRoom_B`: `81811327627830`
+  - `TrueFinaleRoom_C`: `115504286554820`
+  - `TrueFinaleRoom_D`: `105186023742078`
+- **Сцена (`Workspace.Map.TrueFinaleRoom`):** собрана в точке `(-420, 40, -78)` с выравниванием `180°` по Y (`err = 0.000`, `PackageLink` сняты только с этих 4 новых импортов), добавлены 10 коллайдеров, 7 источников света (1 с тенями), маркеры `TrueSpawn_1..4`, `TrueGiftSlot_1..4`, `TrueSummaryBoard` и зона `Workspace.Zones.Zone_TrueFinale`. Для `FrostBorder` и `Garland_Tinsel` настроены `SurfaceAppearance` с `AlphaMode = Transparency`, статичные `TrueGift_1..3` скрыты.
+- **Изменённые файлы в `src/` (9 файлов):**
+  - `src/shared/Config/Boss66Config.luau` — добавлен блок настроек `Boss66Config.TrueFinale`.
+  - `src/shared/Config/AudioConfig.luau` — привязка `Zone_TrueFinale = "Finale"`.
+  - `src/server/Services/ZoneService.luau` — добавлена зона `Zone_TrueFinale` в `TRACKED_ZONES`.
+  - `src/server/Services/FinaleService.luau` — спавн `TrueSummaryBoard` и динамических подарков на `TrueGiftSlot_1..4`, салюты за окном и `teleportTeamToTrueFinale()` при `StartTrueCelebration()`.
+  - `src/server/Services/Boss66Service.luau` — сброс `TrueFinaleActive = false` в `Init()` и `Abort()`.
+  - `src/client/Controllers/HudController.luau` — название зоны `НОВЫЙ 2027 ГОД`.
+  - `src/client/Controllers/LightingController.luau` — профиль `TrueFinale` с приоритетом по `TrueFinaleActive` и финальной экспозицией (`ExposureCompensation = -0.52`, `Brightness = 0.18`, `Ambient = (26,20,16)`, `EnvironmentDiffuseScale = 0.16`, `Saturation = 0.04`, `Contrast = 0.12`).
+  - `src/client/Controllers/Boss66Controller.luau` — приглушена подсветка `Reboot2027`, скрывается полоса босса при `TrueFinaleActive = true`.
+  - `src/client/Controllers/FinaleController.luau` — золотистый переход `TransitionFade`, снег за окном `TrueFinaleSnowVFX` и обновлённый футер карточки подарка (`СМЕНА №66 • 31 ДЕКАБРЯ 2026 → 2027`).
+- **Настройка света в Edit (v428):** `CenterWarm = 0.78`, `SouthWarm = 0.55`, `TreeWarm = 0.85`, `TorchiereLamp = 0.72`, `BoardFill = 0.35`, `Lantern_L/R = 1.25`; цвет плафона `Torchiere_Shade` приглушён с `(255,187,88)` до `(205,148,74)`.
+- **Проверки и плейтест:**
+  - `stylua --check`, `selene src/` (`0` ошибок, `0` предупреждений), `rojo sourcemap` — пройдены.
+  - `Play`: `TrueFinaleActive = true`, `Boss66ArenaActive = false`, зона `Zone_TrueFinale`, точные параметры света (`EXP=-0.520`, `BRI=0.180`, `AMB=(26,20,16)`, `EDS=0.160`), читаемая `TrueSummaryBoard`, динамический подарок с промптом, салюты и снег за чистым панорамным окном, карточка подарка.
+  - Консоль: `0` Luau-ошибок и `0` новых ошибок ассетов (предупреждение `127560224143684` исчезло); остались только стандартные сообщения Studio про DataStore, TopbarPlus и `203785492` из плагина `Rojo.rbxm`.
+- **Превью для телефона:** `true_finale_review.html` (3 кадра из Studio Play с встроенным base64).
+- **Следующий шаг:** авторские диалоги, финальная полировка всей игры и многопользовательский прогон на смартфонах.
