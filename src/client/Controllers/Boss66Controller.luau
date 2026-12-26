@@ -12,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 
 local Boss66Config = require(ReplicatedStorage.Shared.Config.Boss66Config)
 local DialogueConfig = require(ReplicatedStorage.Shared.Config.DialogueConfig)
+local Motion = require(ReplicatedStorage.Shared.Util.Boss66Motion)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
@@ -497,7 +498,12 @@ local function ensureBossRigIdle(clearAction: boolean?)
 	end
 end
 
-local function playBossRigAnim(clipName: string, looped: boolean, holdEnd: boolean?)
+local function playBossRigAnim(
+	clipName: string,
+	looped: boolean,
+	holdEnd: boolean?,
+	startedAt: number?
+)
 	local rig = getBossRigModel()
 	if rig == nil then
 		return
@@ -507,6 +513,8 @@ local function playBossRigAnim(clipName: string, looped: boolean, holdEnd: boole
 	rig:SetAttribute("KfsActionHoldEnd", holdEnd == true)
 	rig:SetAttribute("KfsActionLoop", looped)
 	rig:SetAttribute("KfsActionSpeed", 1)
+	rig:SetAttribute("KfsActionStartedAt", startedAt or Workspace:GetServerTimeNow())
+	rig:SetAttribute("KfsPauseBase", Workspace:GetAttribute("RoundPausedSeconds") or 0)
 	rig:SetAttribute("KfsActionClip", clipName)
 	rig:SetAttribute("KfsActionSeq", _bossActionSeq)
 end
@@ -515,7 +523,8 @@ local function trySpawnAttackRig(
 	rigName: string,
 	actionName: string,
 	mountCF: CFrame,
-	duration: number
+	duration: number,
+	startedAt: number?
 ): boolean
 	local assets = ReplicatedStorage:FindFirstChild("Assets")
 	local folder = if assets ~= nil then assets:FindFirstChild("Boss66AttackRigs") else nil
@@ -531,10 +540,12 @@ local function trySpawnAttackRig(
 	clone:SetAttribute("KfsActionLoop", false)
 	clone:SetAttribute("KfsActionHoldEnd", false)
 	clone:SetAttribute("KfsActionSpeed", 1)
+	clone:SetAttribute("KfsActionStartedAt", startedAt or Workspace:GetServerTimeNow())
+	clone:SetAttribute("KfsPauseBase", Workspace:GetAttribute("RoundPausedSeconds") or 0)
 	clone:SetAttribute("KfsActionClip", actionName)
 	clone:SetAttribute("KfsActionSeq", 1)
 	clone.Parent = ensureVfxFolder()
-	task.delay(duration + 0.35, function()
+	task.delay(math.max(0.1, duration) + 0.2, function()
 		if clone.Parent ~= nil then
 			clone:Destroy()
 		end
@@ -542,53 +553,162 @@ local function trySpawnAttackRig(
 	return true
 end
 
-local function showScanSweepVfx(
-	duration: number,
-	sourcePositions: { Vector3 }?,
-	turretNames: { string }?
-)
-	local origins: { Vector3 } = if sourcePositions ~= nil and #sourcePositions > 0
-		then sourcePositions
+local function showScanSweepVfx(data: { [string]: any })
+	local origins: { Vector3 } = if typeof(data.SourcePositions) == "table"
+			and #data.SourcePositions > 0
+		then data.SourcePositions
 		else { getBossOrigin() }
-	local center = Boss66Config.Coordinates.BossArena
-	local floorY = Boss66Config.Coordinates.BossArenaFloorY + 3.0
+	local turretNames: { string }? = if typeof(data.TurretNames) == "table"
+		then data.TurretNames
+		else nil
+	local clipDuration = tonumber(data.ClipDuration) or 4
+	local startedAt = tonumber(data.StartedAt) or Workspace:GetServerTimeNow()
+	local sweepStart = tonumber(data.SweepStart) or 1
+	local sweepEnd = tonumber(data.SweepEnd) or 3.2
+	local retract = tonumber(data.Retract) or 3.6
+	local pauseBase = tonumber(data.PauseBase) or Workspace:GetAttribute("RoundPausedSeconds") or 0
+	local function elapsed(): number
+		local paused =
+			math.max(0, (tonumber(Workspace:GetAttribute("RoundPausedSeconds")) or 0) - pauseBase)
+		return math.max(0, Workspace:GetServerTimeNow() - startedAt - paused)
+	end
 	if turretNames ~= nil then
 		for i, _ in ipairs(turretNames) do
 			local tPos = origins[i + 1] or origins[1]
-			local mountPos = Vector3.new(tPos.X, tPos.Y - 4.36, tPos.Z)
 			trySpawnAttackRig(
 				"CeilingTurret66",
 				"DeployAndSweep",
-				CFrame.lookAt(mountPos, Vector3.new(center.X, mountPos.Y, center.Z)),
-				duration + 1.4
+				Motion.Turret(tPos),
+				clipDuration,
+				startedAt
 			)
 		end
 	end
+	local beams = {}
 	for idx, origin in ipairs(origins) do
-		local length = 72
-		local startSide = if idx % 2 == 0 then 36 else -36
-		local endSide = -startSide
-		local beam = spawnTempPart(
-			Vector3.new(2.2, 1.4, length),
-			CFrame.lookAt(origin, Vector3.new(center.X + startSide, floorY, center.Z + 14))
-				* CFrame.new(0, 0, -length * 0.5),
-			PALETTE.AlertRed,
-			0.45
+		local part =
+			spawnTempPart(Vector3.new(0.55, 0.55, 72), CFrame.new(origin), PALETTE.AlertRed, 0.45)
+		part.Transparency = 1
+		table.insert(beams, { part = part, origin = origin, turret = idx - 1 })
+	end
+	task.spawn(function()
+		while true do
+			local e = elapsed()
+			if e >= retract or not _active then
+				break
+			end
+			local visible = e >= sweepStart and e <= sweepEnd
+			for _, beam in ipairs(beams) do
+				local part: BasePart = beam.part
+				if part.Parent ~= nil then
+					if visible then
+						local origin, dir
+						if beam.turret > 0 then
+							local tPos = origins[beam.turret + 1] or origins[1]
+							origin, dir = Motion.OpticRay(Motion.Turret(tPos), e)
+						else
+							local center = Boss66Config.Coordinates.BossArena
+							origin = beam.origin
+							local delta = Vector3.new(center.X, origin.Y, center.Z) - origin
+							dir = if delta.Magnitude > 0.01
+								then delta.Unit
+								else Vector3.new(0, 0, -1)
+						end
+						part.Transparency = 0.42
+						part.CFrame = CFrame.lookAt(origin, origin + dir) * CFrame.new(0, 0, -36)
+					else
+						part.Transparency = 1
+					end
+				end
+			end
+			RunService.RenderStepped:Wait()
+		end
+		for _, beam in ipairs(beams) do
+			if beam.part.Parent ~= nil then
+				beam.part:Destroy()
+			end
+		end
+	end)
+	task.delay(sweepStart, function()
+		if _active then
+			AudioController.PlaySfx(
+				"BossTurretSweep",
+				{ Position = origins[1], VolumeScale = 0.92 }
+			)
+		end
+	end)
+end
+
+local function showWallBladeTelegraph(data: { [string]: any })
+	local cfg = Boss66Config.Attacks.WallBlade
+	local duration = tonumber(data.Duration) or cfg.TelegraphSeconds
+	local clipDuration = tonumber(data.ClipDuration) or cfg.DurationSeconds
+	local startedAt = tonumber(data.StartedAt)
+	local source = if typeof(data.SourcePosition) == "Vector3"
+		then data.SourcePosition
+		else getBossOrigin()
+	local working = if typeof(data.WorkingPosition) == "Vector3"
+		then data.WorkingPosition
+		else Vector3.new(
+			source.X,
+			Boss66Config.Coordinates.BossArenaFloorY + cfg.WorkingHeight,
+			source.Z
 		)
-		local endCF = CFrame.lookAt(origin, Vector3.new(center.X + endSide, floorY, center.Z + 14))
-			* CFrame.new(0, 0, -length * 0.5)
+	local forward = if typeof(data.Forward) == "Vector3"
+		then Vector3.new(data.Forward.X, 0, data.Forward.Z)
+		else Vector3.new(0, 0, 1)
+	if forward.Magnitude < 0.01 then
+		forward = Vector3.new(0, 0, 1)
+	end
+	forward = forward.Unit
+	local radius = tonumber(data.Radius) or cfg.Range
+	local half = math.rad(tonumber(data.ArcHalfAngleDeg) or cfg.ArcHalfAngleDeg)
+	local right = Vector3.new(-forward.Z, 0, forward.X)
+	local floorY = Boss66Config.Coordinates.BossArenaFloorY + 0.5
+	local origin = Vector3.new(working.X, floorY, working.Z)
+	AudioController.PlaySfx("BossHatchOpen", { Position = source, VolumeScale = 0.85 })
+	trySpawnAttackRig(
+		"WallBlade66",
+		"WallLungeSwipe",
+		CFrame.lookAt(
+			Vector3.new(working.X, working.Y, working.Z),
+			Vector3.new(working.X, working.Y, working.Z) + forward
+		),
+		clipDuration,
+		startedAt
+	)
+	local segments = 12
+	for i = 0, segments do
+		local angle = -half + (2 * half) * (i / segments)
+		local dir = (forward * math.cos(angle) + right * math.sin(angle)).Unit
+		local beam = spawnTempPart(
+			Vector3.new(0.55, 0.22, radius),
+			CFrame.lookAt(origin, origin + dir) * CFrame.new(0, 0, -radius * 0.5),
+			PALETTE.WarnYellow,
+			0.7
+		)
 		TweenService:Create(
 			beam,
-			TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
-			{ CFrame = endCF }
+			TweenInfo.new(duration, Enum.EasingStyle.Linear),
+			{ Color = PALETTE.AlertRed, Transparency = 0.46 }
 		):Play()
-		task.delay(duration + 0.15, function()
+		task.delay(duration + 0.2, function()
 			if beam.Parent ~= nil then
 				beam:Destroy()
 			end
 		end)
 	end
-	AudioController.PlaySfx("BossTurretSweep", { Position = origins[1], VolumeScale = 0.92 })
+	local arc = spawnTempPart(
+		Vector3.new(0.65, 0.22, 0.65),
+		CFrame.new(origin + forward * radius),
+		PALETTE.AlertRed,
+		0.5
+	)
+	task.delay(duration + 0.2, function()
+		if arc.Parent ~= nil then
+			arc:Destroy()
+		end
+	end)
 end
 
 local function triggerCameraShake(intensity: number, duration: number)
@@ -734,13 +854,21 @@ local function showFloorHammerImpact(pos: Vector3, radius: number)
 	end)
 end
 
-local function showWallBladeSwipeFlash(sourcePos: Vector3, forward: Vector3, range: number)
+local function showWallBladeSwipeFlash(
+	sourcePos: Vector3,
+	forward: Vector3,
+	range: number,
+	workingPos: Vector3?
+)
 	triggerCameraShake(0.65, 0.22)
 	AudioController.PlaySfx("BossBladeSwipe", {
 		Position = sourcePos,
 		VolumeScale = 0.92,
 	})
-	local arcY = Boss66Config.Coordinates.BossArenaFloorY + 3.2
+	local arcY = Boss66Config.Coordinates.BossArenaFloorY + 4.5
+	if workingPos ~= nil then
+		arcY = workingPos.Y
+	end
 	local origin = Vector3.new(sourcePos.X, arcY, sourcePos.Z)
 	local slash = spawnTempPart(
 		Vector3.new(range * 1.4, 0.5, 2.2),
@@ -799,43 +927,76 @@ end
 local function showSectorSurgeTelegraph(
 	segmentIndex: number,
 	segmentName: string?,
-	duration: number
+	duration: number,
+	data: { [string]: any }?
 )
+	local floorY = Boss66Config.Coordinates.BossArenaFloorY + 0.55
+	local surge = Boss66Config.Attacks.SectorSurge
+	local frame = Motion.SurgeFrame(segmentIndex)
+	local inner = surge.InnerRadius
+	local outer = surge.OuterRadius
+	local half = math.rad(surge.HalfAngle)
+	local created = {}
+	for i = 0, 10 do
+		local angle = -half + (2 * half) * (i / 10)
+		for _, r in ipairs({
+			inner + (outer - inner) * 0.33,
+			inner + (outer - inner) * 0.68,
+			outer - 0.8,
+		}) do
+			local localPos = Vector3.new(r * math.sin(angle), 0, -r * math.cos(angle))
+			local world = frame:PointToWorldSpace(localPos)
+			local cf = CFrame.new(Vector3.new(world.X, floorY, world.Z))
+				* CFrame.Angles(0, math.atan2(math.sin(angle), math.cos(angle)), 0)
+			local bar = spawnTempPart(
+				Vector3.new(2.0, 0.25, 2.0),
+				cf,
+				if data ~= nil then PALETTE.Amber else PALETTE.WarnYellow,
+				0.58
+			)
+			table.insert(created, bar)
+		end
+	end
+	if data ~= nil and typeof(data.SocketPosition) == "Vector3" then
+		local sPos = data.SocketPosition :: Vector3
+		local marker = spawnTempPart(
+			Vector3.new(1.8, 6, 1.8),
+			CFrame.new(sPos + Vector3.new(0, 3, 0)),
+			PALETTE.SparkBlue,
+			0.4
+		)
+		table.insert(created, marker)
+	end
+	for _, part in ipairs(created) do
+		TweenService:Create(
+			part,
+			TweenInfo.new(duration, Enum.EasingStyle.Linear),
+			{ Color = PALETTE.AlertRed, Transparency = 0.3 }
+		):Play()
+		task.delay(duration + 0.15, function()
+			if part.Parent ~= nil then
+				part:Destroy()
+			end
+		end)
+	end
+	if #created == 0 then
+		return
+	end
 	local seg = resolveSegmentPart(segmentIndex, segmentName)
-	local marker: Part
 	if seg ~= nil then
-		marker = spawnTempPart(
+		local marker = spawnTempPart(
 			Vector3.new(seg.Size.X, 0.35, seg.Size.Z),
 			seg.CFrame + Vector3.new(0, seg.Size.Y * 0.5 + 0.25, 0),
 			PALETTE.Amber,
 			0.62
 		)
-	else
-		local center = Boss66Config.Coordinates.BossArena
-		local angle = ((segmentIndex - 0.5) / 3) * math.pi * 2
-		local pos = Vector3.new(
-			center.X + math.cos(angle) * 24,
-			Boss66Config.Coordinates.BossArenaFloorY + 0.4,
-			center.Z + math.sin(angle) * 24
-		)
-		marker = spawnTempPart(
-			Vector3.new(0.35, 32, 32),
-			CFrame.new(pos) * CFrame.Angles(0, 0, math.pi * 0.5),
-			PALETTE.Amber,
-			0.65
-		)
-		marker.Shape = Enum.PartType.Cylinder
+		table.insert(created, marker)
+		task.delay(duration + 0.15, function()
+			if marker.Parent ~= nil then
+				marker:Destroy()
+			end
+		end)
 	end
-	TweenService:Create(
-		marker,
-		TweenInfo.new(duration, Enum.EasingStyle.Linear),
-		{ Color = PALETTE.AlertRed, Transparency = 0.28 }
-	):Play()
-	task.delay(duration + 0.1, function()
-		if marker.Parent ~= nil then
-			marker:Destroy()
-		end
-	end)
 end
 
 local function showSectorSurgeDischarge(segmentIndex: number, segmentName: string?)
@@ -1368,24 +1529,16 @@ local function handleStateEvent(payload: unknown)
 		local attack = data.Attack
 		local dur = if typeof(data.Duration) == "number" then data.Duration else 1.4
 		if attack == "ScanSweep" then
-			playBossRigAnim("ScanSweep", false)
-			local srcPositions: { Vector3 }? = if typeof(data.SourcePositions) == "table"
-				then data.SourcePositions :: { Vector3 }
-				else nil
-			local tNames: { string }? = if typeof(data.TurretNames) == "table"
-				then data.TurretNames :: { string }
-				else nil
-			showScanSweepVfx(dur, srcPositions, tNames)
+			playBossRigAnim("ScanSweep", false, false, data.StartedAt)
+			showScanSweepVfx(data)
+		elseif attack == "WallBlade" and typeof(data.Position) == "Vector3" then
+			showWallBladeTelegraph(data)
 		elseif
-			(
-				attack == "TentacleSlam"
-				or attack == "FloorHammer"
-				or attack == "WallBlade"
-				or attack == "ClawGrabThrow"
-			) and typeof(data.Position) == "Vector3"
+			(attack == "TentacleSlam" or attack == "FloorHammer" or attack == "ClawGrabThrow")
+			and typeof(data.Position) == "Vector3"
 		then
 			if attack == "ClawGrabThrow" then
-				playBossRigAnim("ClawGrabThrow", false)
+				playBossRigAnim("ClawGrabThrow", false, false, data.StartedAt)
 			end
 			local radius = if typeof(data.Radius) == "number" then data.Radius else 11.5
 			local srcType = if typeof(data.SourceType) == "string" then data.SourceType else nil
@@ -1394,7 +1547,7 @@ local function handleStateEvent(payload: unknown)
 				else nil
 			showTentacleSlamTelegraph(data.Position, radius, dur, srcType, srcPos)
 		elseif attack == "SectorSurge" and typeof(data.SegmentIndex) == "number" then
-			playBossRigAnim("SectorSurge", false)
+			playBossRigAnim("SectorSurge", false, false, data.StartedAt)
 			if typeof(data.SocketPosition) == "Vector3" then
 				local sPos = data.SocketPosition :: Vector3
 				local mountPos =
@@ -1408,7 +1561,8 @@ local function handleStateEvent(payload: unknown)
 					"SurgePylon66",
 					"RiseAndDischarge",
 					CFrame.new(mountPos),
-					dur + 1.0
+					math.max(dur + 1.0, 2.8),
+					data.StartedAt
 				)
 				if not spawned then
 					local pylon = spawnTempPart(
@@ -1436,7 +1590,8 @@ local function handleStateEvent(payload: unknown)
 			showSectorSurgeTelegraph(
 				data.SegmentIndex,
 				if typeof(data.SegmentName) == "string" then data.SegmentName else nil,
-				dur
+				dur,
+				data
 			)
 		end
 	elseif ev == "FloorHammerImpact" and typeof(data.Position) == "Vector3" then
@@ -1448,7 +1603,10 @@ local function handleStateEvent(payload: unknown)
 			else getBossOrigin()
 		local fwd = if typeof(data.Forward) == "Vector3" then data.Forward else Vector3.new(0, 0, 1)
 		local rng = if typeof(data.Radius) == "number" then data.Radius else 13.5
-		showWallBladeSwipeFlash(sPos, fwd, rng)
+		local working = if typeof(data.WorkingPosition) == "Vector3"
+			then data.WorkingPosition
+			else nil
+		showWallBladeSwipeFlash(sPos, fwd, rng, working)
 	elseif ev == "ClawGrabbed" then
 		triggerCameraShake(0.7, 0.25)
 		AudioController.PlaySfx("BossClawGrab", { Position = getBossOrigin(), VolumeScale = 0.95 })
@@ -1490,6 +1648,18 @@ local function handleStateEvent(payload: unknown)
 	elseif ev == "Aborted" then
 		clearVfx()
 		ensureBossRigIdle(true)
+		detachCrt()
+		local seenCarrier = false
+		for _, desc in ipairs(Workspace:GetDescendants()) do
+			if desc.Name == "Boss66ScreenCarrier" then
+				if seenCarrier then
+					desc:Destroy()
+				else
+					seenCarrier = true
+				end
+			end
+		end
+		tryBindCrt()
 		applyCrtMode(modes.Smug)
 	end
 

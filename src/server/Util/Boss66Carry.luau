@@ -83,10 +83,14 @@ function Carry.Release(hold: Hold, restorePosition: boolean)
 end
 
 function Carry.Cancel(player: Player?)
+	local targets: { Hold } = {}
 	for owner, hold in held do
 		if player == nil or owner == player then
-			Carry.Release(hold, true)
+			table.insert(targets, hold)
 		end
+	end
+	for _, hold in targets do
+		Carry.Release(hold, true)
 	end
 end
 

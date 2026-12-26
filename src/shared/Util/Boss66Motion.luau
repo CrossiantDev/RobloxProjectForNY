@@ -7,10 +7,25 @@ local floorY = Config.Coordinates.BossArenaFloorY
 local blade = Config.Attacks.WallBlade
 local scan = Config.Attacks.ScanSweep
 local surge = Config.Attacks.SectorSurge
+type CurvePoint = { number }
+type Curve = { CurvePoint }
 
 local function smooth(t: number): number
 	t = math.clamp(t, 0, 1)
 	return t * t * (3 - 2 * t)
+end
+
+local function curve(t: number, points: { CurvePoint }): number
+	if t <= points[1][1] then
+		return points[1][2]
+	end
+	for index = 2, #points do
+		local a, b = points[index - 1], points[index]
+		if t <= b[1] then
+			return a[2] + (b[2] - a[2]) * smooth((t - a[1]) / (b[1] - a[1]))
+		end
+	end
+	return points[#points][2]
 end
 
 local function face(origin: Vector3, target: Vector3): CFrame
@@ -85,28 +100,48 @@ function Motion.Turret(source: Vector3): CFrame
 	return face(source - Vector3.yAxis * scan.AdapterDrop, center)
 end
 
--- Same deployed linkage as attacks/power.py. Used for the server cover ray
--- at SweepEnd and as a visual fallback when the Focus bone is unavailable.
+-- Matches attacks/power.py and the baked CeilingTurret66 GLB. The rig root
+-- uses (right, forward, up) as local X/Y/Z; Pitch/Yaw curves are in frames.
+local DEPLOY = { { 0, 0 }, { 6, 0.23 }, { 20, 1.76 }, { 25, 1.69 }, { 108, 1.69 }, { 120, 0 } }
+local YAW = { { 0, 0 }, { 27, -54 }, { 30, -53 }, { 96, 53 }, { 99, 54 }, { 114, 0 } }
+local PITCH = { { 0, 0 }, { 12, 0 }, { 30, -41 }, { 60, -55 }, { 96, -43 }, { 108, 0 } }
+local FOCUS = { { 0, 0 }, { 17, 0 }, { 30, 0.238 }, { 96, 0.238 }, { 104, 0 } }
+local TURRET_BASIS = CFrame.fromMatrix(
+	Vector3.zero,
+	Vector3.new(1, 0, 0),
+	Vector3.new(0, 0, -1),
+	Vector3.new(0, 1, 0)
+)
+
 function Motion.Optic(mount: CFrame, seconds: number): CFrame
-	local yaw = -53
-		+ 106
-			* smooth((seconds - scan.TelegraphSeconds) / (scan.SweepEnd - scan.TelegraphSeconds))
-	local pitch = -41 - 14 * smooth(seconds - 1) + 12 * smooth((seconds - 2) / 1.2)
-	return mount
-		* CFrame.new(0, scan.OpticBind.Y - 1.69, 0)
-		* CFrame.Angles(0, math.rad(yaw), 0)
+	local frame = seconds * 30
+	local deployed = curve(frame, DEPLOY)
+	local yaw = curve(frame, YAW)
+	local pitch = curve(frame, PITCH)
+	local extension = curve(frame, FOCUS)
+	local orient = TURRET_BASIS
+		* CFrame.Angles(0, 0, math.rad(yaw))
 		* CFrame.Angles(math.rad(pitch), 0, 0)
-		* CFrame.new(0, 0, scan.OpticBind.Z - 0.238)
+	local pivot = Vector3.new(0, -2.465 - deployed, 0)
+	local centerOffset = orient:VectorToWorldSpace(Vector3.new(0, 1.22 + extension, 0))
+	return mount * CFrame.new(pivot + centerOffset) * orient
+end
+
+function Motion.OpticRay(mount: CFrame, seconds: number): (Vector3, Vector3)
+	local focus = Motion.Optic(mount, seconds)
+	return focus:PointToWorldSpace(Vector3.new(0, scan.LensOffset, 0)), focus.YVector
 end
 
 -- The character stays within the clear 8x8 shaft until the head has passed
 -- the ceiling, then fans out over the mats to clear the central switchboard.
-function Motion.Fall(start: Vector3, landing: Vector3, fraction: number): Vector3
+function Motion.Fall(start: Vector3, landing: Vector3, fraction: number, slot: Vector3?): Vector3
 	local t = math.clamp(fraction, 0, 1)
 	local y = start.Y + (landing.Y - start.Y) * t * t
+	local entry = smooth(t / Config.Trap.EntryFraction)
+	local entryXZ = start:Lerp(slot or start, entry)
 	local clearY = Config.Coordinates.BossArenaCeilingY - 4
 	local spread = smooth((clearY - y) / (clearY - landing.Y))
-	local flat = start:Lerp(landing, spread)
+	local flat = entryXZ:Lerp(landing, spread)
 	return Vector3.new(flat.X, y, flat.Z)
 end
 

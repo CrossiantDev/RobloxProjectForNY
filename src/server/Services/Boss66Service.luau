@@ -5,7 +5,6 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
@@ -134,7 +133,7 @@ local function getTeamPlayers(): { Player }
 end
 
 local function isParticipantAlive(player: Player): boolean
-	if player.Parent ~= Players or ReviveService.IsDowned(player) then
+	if player.Parent ~= Players or Carry.Has(player) or ReviveService.IsDowned(player) then
 		return false
 	end
 	local char = player.Character
@@ -768,24 +767,6 @@ local function isPlayerCovered(player: Player, bossPos: Vector3): boolean
 	return false
 end
 
-local function getArenaSector(position: Vector3): number
-	local center = Boss66Config.Coordinates.BossArena
-	local angle = math.atan2(position.Z - center.Z, position.X - center.X)
-	if angle < 0 then
-		angle += math.pi * 2
-	end
-	local sector = math.floor(angle / (math.pi * 2 / 3)) + 1
-	return math.clamp(sector, 1, 3)
-end
-
-local function isOnFloorSegment(position: Vector3, segment: BasePart): boolean
-	local relative = segment.CFrame:PointToObjectSpace(position)
-	local half = segment.Size * 0.5
-	return math.abs(relative.X) <= half.X + 2
-		and math.abs(relative.Z) <= half.Z + 2
-		and math.abs(relative.Y) <= 8
-end
-
 local function resolveMountPos(def: Boss66Config.AttackMountDef): Vector3
 	local inst = findBasePart(def.Name)
 	if inst ~= nil then
@@ -815,34 +796,44 @@ local function doScanSweep(phaseIndex: number, trove: any)
 	local cfg = Boss66Config.Attacks.ScanSweep
 	local bossPos = getBossOrigin()
 	local epoch = _attackEpoch
+	local simStart = RoundClock.Now()
+	local startedAt = RoundClock.ToServerTime(simStart)
 	local turrets = Boss66Config.AttackMounts.TurretMounts
 	local turretNames: { string } = {}
 	local sourcePositions: { Vector3 } = { bossPos }
+	local rayOrigins: { Vector3 } = { bossPos }
+	local function addTurret(def: Boss66Config.AttackMountDef?)
+		if def == nil then
+			return
+		end
+		local mountPos = resolveMountPos(def)
+		table.insert(turretNames, def.Name)
+		table.insert(sourcePositions, mountPos)
+		-- Cover is evaluated from the actual lens front at SweepEnd (frame 96).
+		local origin = Motion.OpticRay(Motion.Turret(mountPos), cfg.SweepEnd)
+		table.insert(rayOrigins, origin)
+	end
 	if phaseIndex == 1 then
-		local t1 = turrets[1]
-		if t1 ~= nil then
-			table.insert(turretNames, t1.Name)
-			table.insert(sourcePositions, resolveMountPos(t1))
-		end
+		addTurret(turrets[1])
 	elseif phaseIndex >= 3 then
-		for _, idx in ipairs({ 1, 3 }) do
-			local t = turrets[idx]
-			if t ~= nil then
-				table.insert(turretNames, t.Name)
-				table.insert(sourcePositions, resolveMountPos(t))
-			end
-		end
+		addTurret(turrets[1])
+		addTurret(turrets[3])
 	end
 	sendState({
 		Event = "Telegraph",
 		Attack = "ScanSweep",
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
+		ClipDuration = cfg.DurationSeconds,
+		SweepStart = cfg.TelegraphSeconds,
+		SweepEnd = cfg.SweepEnd,
+		Retract = cfg.Retract,
+		StartedAt = startedAt,
 		Phase = phaseIndex,
 		TurretNames = turretNames,
 		SourcePositions = sourcePositions,
 	})
-	RoundClock.Wait(cfg.TelegraphSeconds)
+	RoundClock.Wait(math.max(0, simStart + cfg.SweepEnd - RoundClock.Now()))
 	if
 		not _active
 		or _phase ~= phaseIndex
@@ -855,8 +846,8 @@ local function doScanSweep(phaseIndex: number, trove: any)
 	local exposed: { string } = {}
 	for _, player in ipairs(getAliveParticipants()) do
 		local coveredFromAll = true
-		for _, srcPos in ipairs(sourcePositions) do
-			if not isPlayerCovered(player, srcPos) then
+		for _, origin in ipairs(rayOrigins) do
+			if not isPlayerCovered(player, origin) then
 				coveredFromAll = false
 				break
 			end
@@ -872,6 +863,7 @@ local function doScanSweep(phaseIndex: number, trove: any)
 		ExposedCount = #exposed,
 		Phase = phaseIndex,
 		TurretNames = turretNames,
+		StartedAt = RoundClock.ToServerTime(simStart + cfg.SweepEnd),
 	})
 end
 
@@ -884,10 +876,24 @@ local function applyImpulseToPlayer(player: Player, velocity: Vector3)
 	end
 end
 
+local function makeFallbackClawPath(cfg: any): (number) -> Vector3
+	local base = CFrame.new(cfg.FallbackPivot)
+	local grab = base:PointToWorldSpace(cfg.FallbackGrab)
+	local release = base:PointToWorldSpace(cfg.FallbackRelease)
+	return function(t: number): Vector3
+		local u =
+			math.clamp((t - cfg.TelegraphSeconds) / (cfg.ThrowAt - cfg.TelegraphSeconds), 0, 1)
+		u = u * u * (3 - 2 * u)
+		return grab:Lerp(release, u)
+	end
+end
+
 local function doClawGrabThrow(phaseIndex: number, trove: any, targetPos: Vector3)
 	local cfg = Boss66Config.Attacks.ClawGrabThrow
 	local epoch = _attackEpoch
 	local bossOrigin = getBossOrigin()
+	local simStart = RoundClock.Now()
+	local startedAt = RoundClock.ToServerTime(simStart)
 	sendState({
 		Event = "Telegraph",
 		Attack = "ClawGrabThrow",
@@ -895,12 +901,16 @@ local function doClawGrabThrow(phaseIndex: number, trove: any, targetPos: Vector
 		Radius = cfg.GrabRadius,
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
+		ClipDuration = cfg.DurationSeconds,
+		GrabAt = cfg.TelegraphSeconds,
+		ThrowAt = cfg.ThrowAt,
+		StartedAt = startedAt,
 		Phase = phaseIndex,
 		SourceType = "BossArms",
 		SourceName = Boss66Config.Scene.BossRig,
 		SourcePosition = bossOrigin,
 	})
-	RoundClock.Wait(cfg.TelegraphSeconds)
+	RoundClock.Wait(math.max(0, simStart + cfg.TelegraphSeconds - RoundClock.Now()))
 	if
 		not _active
 		or _phase ~= phaseIndex
@@ -925,63 +935,94 @@ local function doClawGrabThrow(phaseIndex: number, trove: any, targetPos: Vector
 		end
 	end
 	if grabbed == nil then
+		RoundClock.Wait(math.max(0, simStart + cfg.ThrowAt - RoundClock.Now()))
+		if trove ~= _cycleTrove or epoch ~= _attackEpoch or not _active then
+			return
+		end
 		sendState({
 			Event = "ClawThrown",
 			Position = targetPos,
 			Hits = {},
 			Phase = phaseIndex,
+			StartedAt = RoundClock.ToServerTime(simStart + cfg.ThrowAt),
 		})
 		return
 	end
 	local victim = grabbed
-	local vChar = victim.Character
-	local vRoot = if vChar ~= nil then vChar:FindFirstChild("HumanoidRootPart") else nil
-	local vHum = if vChar ~= nil then vChar:FindFirstChildOfClass("Humanoid") else nil
-	if vRoot ~= nil and vRoot:IsA("BasePart") then
-		vRoot.Anchored = true
-		local liftPos = Vector3.new(
-			bossOrigin.X + (if math.random() > 0.5 then 8 else -8),
-			Boss66Config.Coordinates.BossArenaFloorY + 14,
-			bossOrigin.Z + 12
-		)
-		vRoot.CFrame = CFrame.new(liftPos)
+	local rig = findFirst(Boss66Config.Scene.BossRig)
+	local path = Claw.GetPath(rig) or makeFallbackClawPath(cfg)
+	local hold = Carry.Begin(victim)
+	if hold == nil then
+		return
 	end
-	if vHum ~= nil then
-		vHum.PlatformStand = true
+	local function clawTime(): number
+		return math.clamp(RoundClock.Now() - simStart, cfg.TelegraphSeconds, cfg.ThrowAt)
 	end
+	hold.Root.CFrame = CFrame.new(path(clawTime())) * hold.Start.Rotation
 	sendState({
 		Event = "ClawGrabbed",
 		VictimName = victim.DisplayName,
 		VictimUserId = victim.UserId,
 		Position = targetPos,
-		Duration = cfg.HoldSeconds,
+		Duration = cfg.ThrowAt - cfg.TelegraphSeconds,
+		StartedAt = startedAt,
 		Phase = phaseIndex,
 	})
-	RoundClock.Wait(cfg.HoldSeconds)
-	-- Always unanchor victim cleanly even if phase changed or stunned
-	if vRoot ~= nil and vRoot.Parent ~= nil and vRoot:IsA("BasePart") then
-		vRoot.Anchored = false
+	while true do
+		local nowSim = RoundClock.Now()
+		local t = math.min(nowSim - simStart, cfg.ThrowAt)
+		if
+			not _active
+			or _phase ~= phaseIndex
+			or _stunned
+			or epoch ~= _attackEpoch
+			or trove ~= _cycleTrove
+			or not Carry.Valid(hold)
+		then
+			Carry.Release(hold, true)
+			return
+		end
+		hold.Root.CFrame = CFrame.new(path(t)) * hold.Start.Rotation
+		if t >= cfg.ThrowAt - 1e-4 then
+			break
+		end
+		RoundClock.Wait(math.min(0.02, math.max(0, simStart + cfg.ThrowAt - nowSim)))
 	end
-	if vHum ~= nil and vHum.Parent ~= nil then
-		vHum.PlatformStand = false
-	end
-	if victim.Parent ~= Players then
+	if not Carry.Valid(hold) then
+		Carry.Release(hold, true)
 		return
 	end
+	local releasePos = path(cfg.ThrowAt)
+	local previousPos = path(cfg.ThrowAt - 1 / 30)
+	hold.Root.CFrame = CFrame.new(releasePos) * hold.Start.Rotation
 	local center = Boss66Config.Coordinates.BossArena
-	local throwDir = Vector3.new((if math.random() > 0.5 then 1 else -1) * 0.65, 0, 1).Unit
-	local launchPos = if vRoot ~= nil and vRoot.Parent ~= nil then vRoot.Position else center
+	local inward = Vector3.new(center.X - releasePos.X, 0, center.Z - releasePos.Z)
+	inward = if inward.Magnitude > 0.1 then inward.Unit else Vector3.new(0, 0, 1)
+	local tangent = releasePos - previousPos
+	local direction = Vector3.new(tangent.X, 0, tangent.Z)
+	direction = if direction.Magnitude > 0.05 then direction.Unit else inward
+	if direction:Dot(inward) < cfg.InwardBias then
+		local blended = direction * 0.25 + inward * 0.75
+		direction = if blended.Magnitude > 0.05 then blended.Unit else inward
+	end
+	Carry.Release(hold, false)
 	applyImpulseToPlayer(
 		victim,
-		Vector3.new(throwDir.X * cfg.ThrowHorizontal, cfg.ThrowUp, throwDir.Z * cfg.ThrowHorizontal)
+		Vector3.new(
+			direction.X * cfg.ThrowHorizontal,
+			cfg.ThrowUp,
+			direction.Z * cfg.ThrowHorizontal
+		)
 	)
 	ReviveService.DownPlayer(victim)
 	sendState({
 		Event = "ClawThrown",
 		VictimName = victim.DisplayName,
-		Position = launchPos,
+		Position = releasePos,
+		Direction = direction,
 		Hits = { victim.DisplayName },
 		Phase = phaseIndex,
+		StartedAt = RoundClock.ToServerTime(simStart + cfg.ThrowAt),
 	})
 end
 
@@ -994,19 +1035,25 @@ local function doFloorHammer(
 	local cfg = Boss66Config.Attacks.FloorHammer
 	local epoch = _attackEpoch
 	local sourcePos = resolveMountPos(mount)
+	local simStart = RoundClock.Now()
+	local startedAt = RoundClock.ToServerTime(simStart)
+	local mountCF, impactPos = Motion.Hammer(sourcePos, targetPos)
 	sendState({
 		Event = "Telegraph",
 		Attack = "FloorHammer",
-		Position = targetPos,
+		Position = impactPos,
+		Facing = mountCF.LookVector,
 		Radius = cfg.Radius,
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
+		ClipDuration = cfg.DurationSeconds,
+		StartedAt = startedAt,
 		Phase = phaseIndex,
 		SourceType = "FloorHatch",
 		SourceName = mount.Name,
 		SourcePosition = sourcePos,
 	})
-	RoundClock.Wait(cfg.TelegraphSeconds)
+	RoundClock.Wait(math.max(0, simStart + cfg.TelegraphSeconds - RoundClock.Now()))
 	if
 		not _active
 		or _phase ~= phaseIndex
@@ -1021,10 +1068,10 @@ local function doFloorHammer(
 		local char = player.Character
 		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
 		if root ~= nil and root:IsA("BasePart") then
-			local delta = root.Position - targetPos
+			local delta = root.Position - impactPos
 			local flat = Vector3.new(delta.X, 0, delta.Z)
 			if flat.Magnitude <= cfg.Radius then
-				local dir = if flat.Magnitude > 0.2 then flat.Unit else Vector3.new(1, 0, 0)
+				local dir = if flat.Magnitude > 0.2 then flat.Unit else mountCF.LookVector
 				applyImpulseToPlayer(
 					player,
 					Vector3.new(
@@ -1040,10 +1087,12 @@ local function doFloorHammer(
 	end
 	sendState({
 		Event = "FloorHammerImpact",
-		Position = targetPos,
+		Position = impactPos,
+		Facing = mountCF.LookVector,
 		Radius = cfg.Radius,
 		Hits = hits,
 		Phase = phaseIndex,
+		StartedAt = RoundClock.ToServerTime(simStart + cfg.TelegraphSeconds),
 		SourceType = "FloorHatch",
 		SourceName = mount.Name,
 		SourcePosition = sourcePos,
@@ -1059,10 +1108,13 @@ local function doWallBlade(
 	local cfg = Boss66Config.Attacks.WallBlade
 	local epoch = _attackEpoch
 	local sourcePos = resolveMountPos(mount)
-	local center = Boss66Config.Coordinates.BossArena
-	local rawFwd = Vector3.new(center.X - sourcePos.X, 0, center.Z - sourcePos.Z)
-	local forward = if rawFwd.Magnitude > 0.1 then rawFwd.Unit else Vector3.new(0, 0, 1)
-	local cosHalf = math.cos(math.rad(cfg.ArcHalfAngleDeg))
+	local simStart = RoundClock.Now()
+	local startedAt = RoundClock.ToServerTime(simStart)
+	-- At Impact (1.4 s) the carriage has lowered to floor+4.5 (-45.5), while
+	-- the warning uses the same origin, forward and sector projected on the floor.
+	local workingCF = Motion.BladeMount(sourcePos, cfg.TelegraphSeconds)
+	local forward = Vector3.new(workingCF.LookVector.X, 0, workingCF.LookVector.Z)
+	forward = if forward.Magnitude > 0.01 then forward.Unit else Vector3.new(0, 0, 1)
 	sendState({
 		Event = "Telegraph",
 		Attack = "WallBlade",
@@ -1070,14 +1122,17 @@ local function doWallBlade(
 		Radius = cfg.Range,
 		Forward = forward,
 		ArcHalfAngleDeg = cfg.ArcHalfAngleDeg,
+		WorkingPosition = workingCF.Position,
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
+		ClipDuration = cfg.DurationSeconds,
+		StartedAt = startedAt,
 		Phase = phaseIndex,
 		SourceType = "WallHatch",
 		SourceName = mount.Name,
 		SourcePosition = sourcePos,
 	})
-	RoundClock.Wait(cfg.TelegraphSeconds)
+	RoundClock.Wait(math.max(0, simStart + cfg.TelegraphSeconds - RoundClock.Now()))
 	if
 		not _active
 		or _phase ~= phaseIndex
@@ -1092,23 +1147,17 @@ local function doWallBlade(
 	for _, player in ipairs(getAliveParticipants()) do
 		local char = player.Character
 		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-		if root ~= nil and root:IsA("BasePart") then
-			local flat =
-				Vector3.new(root.Position.X - sourcePos.X, 0, root.Position.Z - sourcePos.Z)
-			if flat.Magnitude <= cfg.Range and flat.Magnitude > 0.1 then
-				if flat.Unit:Dot(forward) >= cosHalf then
-					applyImpulseToPlayer(
-						player,
-						Vector3.new(
-							swipeDir.X * cfg.SwipeKnockback + forward.X * 18,
-							cfg.SwipeUp,
-							swipeDir.Z * cfg.SwipeKnockback + forward.Z * 18
-						)
-					)
-					table.insert(hits, player.DisplayName)
-					ReviveService.DownPlayer(player)
-				end
-			end
+		if root ~= nil and root:IsA("BasePart") and Motion.InBlade(workingCF, root.Position) then
+			applyImpulseToPlayer(
+				player,
+				Vector3.new(
+					swipeDir.X * cfg.SwipeKnockback + forward.X * 18,
+					cfg.SwipeUp,
+					swipeDir.Z * cfg.SwipeKnockback + forward.Z * 18
+				)
+			)
+			table.insert(hits, player.DisplayName)
+			ReviveService.DownPlayer(player)
 		end
 	end
 	sendState({
@@ -1117,8 +1166,10 @@ local function doWallBlade(
 		Radius = cfg.Range,
 		Forward = forward,
 		ArcHalfAngleDeg = cfg.ArcHalfAngleDeg,
+		WorkingPosition = workingCF.Position,
 		Hits = hits,
 		Phase = phaseIndex,
+		StartedAt = RoundClock.ToServerTime(simStart + cfg.TelegraphSeconds),
 		SourceType = "WallHatch",
 		SourceName = mount.Name,
 		SourcePosition = sourcePos,
@@ -1157,7 +1208,6 @@ local function doSectorSurge(phaseIndex: number, trove: any)
 	local epoch = _attackEpoch
 	local segmentIndex = math.random(1, 3)
 	local segmentName = Boss66Config.Scene.FloorSegments[segmentIndex]
-	local segment = findBasePart(segmentName)
 	local socketDef = Boss66Config.AttackMounts.SurgeSockets[segmentIndex]
 	local socketName = if socketDef ~= nil
 		then socketDef.Name
@@ -1165,6 +1215,9 @@ local function doSectorSurge(phaseIndex: number, trove: any)
 	local socketPos = if socketDef ~= nil
 		then resolveMountPos(socketDef)
 		else Boss66Config.Coordinates.BossArena
+	local simStart = RoundClock.Now()
+	local startedAt = RoundClock.ToServerTime(simStart)
+	local frame = Motion.SurgeFrame(segmentIndex)
 	sendState({
 		Event = "Telegraph",
 		Attack = "SectorSurge",
@@ -1174,9 +1227,13 @@ local function doSectorSurge(phaseIndex: number, trove: any)
 		SocketPosition = socketPos,
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
+		ClipDuration = cfg.DurationSeconds,
+		PylonDuration = cfg.PylonDuration,
+		Peak = cfg.Peak,
+		StartedAt = startedAt,
 		Phase = phaseIndex,
 	})
-	RoundClock.Wait(cfg.TelegraphSeconds)
+	RoundClock.Wait(math.max(0, simStart + cfg.TelegraphSeconds - RoundClock.Now()))
 	if
 		not _active
 		or _phase ~= phaseIndex
@@ -1190,17 +1247,9 @@ local function doSectorSurge(phaseIndex: number, trove: any)
 	for _, player in ipairs(getAliveParticipants()) do
 		local char = player.Character
 		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-		if root ~= nil and root:IsA("BasePart") then
-			local onSegment = false
-			if segment ~= nil then
-				onSegment = isOnFloorSegment(root.Position, segment)
-			else
-				onSegment = getArenaSector(root.Position) == segmentIndex
-			end
-			if onSegment then
-				table.insert(hits, player.DisplayName)
-				ReviveService.DownPlayer(player)
-			end
+		if root ~= nil and root:IsA("BasePart") and Motion.InSurge(frame, root.Position) then
+			table.insert(hits, player.DisplayName)
+			ReviveService.DownPlayer(player)
 		end
 	end
 	sendState({
@@ -1211,6 +1260,7 @@ local function doSectorSurge(phaseIndex: number, trove: any)
 		SocketPosition = socketPos,
 		Hits = hits,
 		Phase = phaseIndex,
+		StartedAt = RoundClock.ToServerTime(simStart + cfg.TelegraphSeconds),
 	})
 end
 
@@ -1454,45 +1504,107 @@ end
 
 local function getArenaLandingPositions(count: number): { Vector3 }
 	local center = Boss66Config.Coordinates.BossArena
-	local landingY = Boss66Config.Coordinates.BossArenaFloorY
-		+ Boss66Config.Trap.LandedHeightAboveFloor
+	local trap = Boss66Config.Trap
+	local landingY = Boss66Config.Coordinates.BossArenaFloorY + trap.MatHeight + trap.RootHeight
 	local positions: { Vector3 } = {}
-	local radius = 8
 	for index = 1, count do
 		local angle = ((index - 1) / math.max(1, count)) * math.pi * 2
 		table.insert(
 			positions,
 			Vector3.new(
-				center.X + math.cos(angle) * radius,
+				center.X + math.cos(angle) * trap.LandingRadius,
 				landingY,
-				center.Z + math.sin(angle) * radius
+				center.Z + math.sin(angle) * trap.LandingRadius
 			)
 		)
 	end
 	return positions
 end
 
-local function transferPlayersToArena()
+local function getShaftSlots(count: number): { Vector3 }
+	local center = Boss66Config.Coordinates.BossArena
+	local offset = Boss66Config.Trap.ShaftSlotOffset
+	local quadrants = {
+		Vector2.new(1, 1),
+		Vector2.new(-1, 1),
+		Vector2.new(-1, -1),
+		Vector2.new(1, -1),
+	}
+	local slots: { Vector3 } = {}
+	for index = 1, count do
+		local q = quadrants[((index - 1) % #quadrants) + 1]
+		table.insert(slots, Vector3.new(center.X + q.X * offset, 0, center.Z + q.Y * offset))
+	end
+	return slots
+end
+
+local function startTeamFall(): (any, number)
 	_participants = getTeamPlayers()
 	local positions = getArenaLandingPositions(#_participants)
+	local slots = getShaftSlots(#_participants)
+	local falls = {}
+	local simStart = RoundClock.Now()
 	for index, player in ipairs(_participants) do
-		local char = player.Character
-		if char ~= nil then
-			local root = char:FindFirstChild("HumanoidRootPart")
-			if root ~= nil and root:IsA("BasePart") then
-				root.Anchored = false
-				root.AssemblyLinearVelocity = Vector3.zero
-				root.AssemblyAngularVelocity = Vector3.zero
-			end
-			local hum = char:FindFirstChildOfClass("Humanoid")
-			char:PivotTo(CFrame.new(positions[index]))
-			if hum ~= nil then
-				hum.PlatformStand = false
-				hum.Health = hum.MaxHealth
-			end
+		local hold = Carry.Begin(player)
+		if hold ~= nil then
+			table.insert(falls, {
+				Hold = hold,
+				Start = hold.Start.Position,
+				Rotation = hold.Start.Rotation,
+				Landing = positions[index],
+				Slot = slots[index],
+			})
 		end
 	end
 	Workspace:SetAttribute("Boss66ArenaActive", true)
+	sendState({
+		Event = "PlayersFalling",
+		Duration = Boss66Config.Trap.FallSeconds,
+		StartedAt = RoundClock.ToServerTime(simStart),
+	})
+	return falls, simStart
+end
+
+local function runTeamFall(trove: any, falls: { any }, simStart: number): boolean
+	local duration = Boss66Config.Trap.FallSeconds
+	while true do
+		if trove ~= _cycleTrove or not _trapTriggered then
+			return false
+		end
+		local elapsed = RoundClock.Now() - simStart
+		local fraction = math.clamp(elapsed / duration, 0, 1)
+		for _, fall in ipairs(falls) do
+			if Carry.Valid(fall.Hold) then
+				local pos = Motion.Fall(fall.Start, fall.Landing, fraction, fall.Slot)
+				fall.Hold.Root.CFrame = CFrame.new(pos) * fall.Rotation
+			else
+				Carry.Release(fall.Hold, false)
+			end
+		end
+		if elapsed >= duration then
+			break
+		end
+		RoundClock.Wait(math.min(0.016, math.max(0, simStart + duration - RoundClock.Now())))
+	end
+	if trove ~= _cycleTrove or not _trapTriggered then
+		return false
+	end
+	for _, fall in ipairs(falls) do
+		if Carry.Valid(fall.Hold) then
+			local root = fall.Hold.Root
+			root.CFrame = CFrame.new(fall.Landing) * fall.Rotation
+			Carry.Release(fall.Hold, false)
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			local hum = fall.Hold.Humanoid
+			if hum.Parent == fall.Hold.Character then
+				hum.Health = hum.MaxHealth
+			end
+		else
+			Carry.Release(fall.Hold, false)
+		end
+	end
+	return true
 end
 
 local function evacuateParticipantsToRoom(participants: { Player })
@@ -1587,14 +1699,8 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 		end
 		sendState({ Event = "VirusReveal", Line = Boss66Config.Texts.VirusReveal })
 		openTrapdoors(trove)
-		RoundClock.Wait(Boss66Config.Trap.DoorsOpenSeconds)
-		if trove ~= _cycleTrove or not _trapTriggered then
-			return
-		end
-		transferPlayersToArena()
-		sendState({ Event = "PlayersFalling", Duration = Boss66Config.Trap.FallSeconds })
-		RoundClock.Wait(Boss66Config.Trap.FallSeconds)
-		if trove ~= _cycleTrove or not _trapTriggered then
+		local falls, fallStart = startTeamFall()
+		if not runTeamFall(trove, falls, fallStart) then
 			return
 		end
 		sendState({ Event = "PlayersLanded" })
@@ -1640,7 +1746,14 @@ function Boss66Service.Abort()
 	restoreTrapdoors()
 	evacuateParticipantsToRoom(participants)
 	refreshPrompts()
-	sendState({ Event = "Aborted", Active = false })
+	if FinaleService.CancelTrueCelebration ~= nil then
+		FinaleService.CancelTrueCelebration()
+	end
+	sendState({
+		Event = "Aborted",
+		Active = false,
+		ScreenMode = Boss66Config.Texts.ScreenModes.Smug,
+	})
 end
 
 local function handleClientAction(player: Player, payload: unknown)
@@ -1740,6 +1853,7 @@ function Boss66Service.Start()
 		_serviceTrove:Connect(actionEvt.OnServerEvent, handleClientAction)
 	end
 	_serviceTrove:Connect(Players.PlayerRemoving, function(player: Player)
+		Carry.Cancel(player)
 		_actionCooldown[player] = nil
 		_nodeCooldown[player] = nil
 		_relayDebounce[player] = nil
@@ -1748,6 +1862,11 @@ function Boss66Service.Start()
 			if _participants[index] == player then
 				table.remove(_participants, index)
 			end
+		end
+	end)
+	_serviceTrove:Connect(GameStateService.PhaseChanged, function(phase: string)
+		if phase ~= "Finale" and (_trapTriggered or _active or _completed) then
+			Boss66Service.Abort()
 		end
 	end)
 	wireScenePrompts()

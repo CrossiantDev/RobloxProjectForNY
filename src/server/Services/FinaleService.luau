@@ -925,6 +925,13 @@ local function stopFinaleCelebration()
 	end
 end
 
+function FinaleService.CancelTrueCelebration()
+	if not _trueCelebrationActive and _trueFinaleTrove == nil then
+		return
+	end
+	stopFinaleCelebration()
+end
+
 function FinaleService.Init()
 	if _initialized then
 		return

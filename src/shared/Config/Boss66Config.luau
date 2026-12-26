@@ -192,7 +192,7 @@ Boss66Config.Attacks = {
 		Retract = 3.6,
 		DurationSeconds = 4,
 		AdapterDrop = 4.36,
-		OpticBind = Vector3.new(0, -2.465, -1.434),
+		LensOffset = 0.214,
 	},
 	TentacleSlam = {
 		TelegraphSeconds = 1.4,
@@ -235,6 +235,11 @@ Boss66Config.Attacks = {
 		GrabRadius = 9.5,
 		ThrowHorizontal = 76,
 		ThrowUp = 34,
+		-- Sources: assets/boss66/model/manifest.json and ClawGrabThrow.json.
+		FallbackPivot = Vector3.new(-17, -8, -100),
+		FallbackGrab = Vector3.new(10.88, -40.5444, -17),
+		FallbackRelease = Vector3.new(7.9329, -21.7983, -18.7823),
+		InwardBias = 0.15,
 	},
 	SectorSurge = {
 		Peak = 1.5,
@@ -268,6 +273,8 @@ Boss66Config.Trap = {
 	ShaftSlotOffset = 1.85,
 	LandingRadius = 8,
 	MatHeight = 0.2,
+	RootHeight = 3,
+	EntryFraction = 0.12,
 	PromptCooldownSeconds = 1.0,
 }
 
