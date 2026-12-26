@@ -476,11 +476,15 @@ local function ensureGiftBox(roleKey: FriendKey): BasePart?
 	if existing ~= nil and existing.Parent ~= nil then
 		return existing
 	end
-	local inter = Workspace:FindFirstChild("Interactables")
-	local oldBox = if inter ~= nil then inter:FindFirstChild(ROLE_TO_BOX[roleKey]) else nil
-	if oldBox ~= nil and oldBox:IsA("BasePart") then
-		_boxes[roleKey] = oldBox
-		return oldBox
+	local map = Workspace:FindFirstChild("Map")
+	local hasBossArena = map ~= nil and map:FindFirstChild(Boss66Config.Scene.ArenaName) ~= nil
+	if not hasBossArena then
+		local inter = Workspace:FindFirstChild("Interactables")
+		local oldBox = if inter ~= nil then inter:FindFirstChild(ROLE_TO_BOX[roleKey]) else nil
+		if oldBox ~= nil and oldBox:IsA("BasePart") then
+			_boxes[roleKey] = oldBox
+			return oldBox
+		end
 	end
 	local slotIndex = 1
 	for index, key in ipairs(ROLE_KEYS) do

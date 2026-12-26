@@ -54,6 +54,11 @@ local ANIM_FOLDERS = {
 	"Beacon66Animations",
 	"CoolantEel66Animations",
 	"BoilerStalker66Animations",
+	"DezhurnyBoss66Animations",
+	"FloorHammer66Animations",
+	"WallBlade66Animations",
+	"CeilingTurret66Animations",
+	"SurgePylon66Animations",
 }
 
 local MIXAMO_FLIP_FOLDERS: { [string]: boolean } = {
@@ -363,6 +368,12 @@ local function trackModel(model: Model)
 	)
 	table.insert(
 		entry.Conns,
+		model:GetAttributeChangedSignal("KfsActionLoop"):Connect(function()
+			syncActionFromAttributes(entry)
+		end)
+	)
+	table.insert(
+		entry.Conns,
 		model:GetAttributeChangedSignal("KfsActionSeq"):Connect(function()
 			syncActionFromAttributes(entry)
 		end)
@@ -393,6 +404,12 @@ local function inspectCandidate(inst: Instance)
 	end
 	if typeof(inst:GetAttribute("KfsAnimFolder")) == "string" then
 		trackModel(inst)
+		return
+	end
+	local shouldWatchAttr = inst.Parent == Workspace
+		or inst.Name == "DezhurnyBoss66"
+		or (inst.Parent ~= nil and inst.Parent.Name == "Boss66ClientVFX")
+	if not shouldWatchAttr then
 		return
 	end
 	local attrConn: RBXScriptConnection? = nil
@@ -522,7 +539,10 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 		if entry.ActionLoop then
 			entry.ActionTime = entry.ActionTime % actionClip.Length
 			entry.ActionWeight = math.min(1, entry.ActionWeight + dt / ACTION_FADE_IN_SECONDS)
-		elseif entry.ActionClip == "CrawlWindow" then
+		elseif
+			entry.ActionClip == "CrawlWindow"
+			or entry.Model:GetAttribute("KfsActionHoldEnd") == true
+		then
 			entry.ActionTime = math.min(entry.ActionTime, actionClip.Length)
 			entry.ActionWeight = 1
 		elseif entry.ActionTime >= actionClip.Length then
@@ -588,21 +608,21 @@ function MonsterAnimatorController.Start()
 		end
 	end)
 
-	for _, child in ipairs(Workspace:GetChildren()) do
-		inspectCandidate(child)
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		inspectCandidate(desc)
 	end
 
 	table.insert(
 		_watchConns,
-		Workspace.ChildAdded:Connect(function(child: Instance)
-			inspectCandidate(child)
+		Workspace.DescendantAdded:Connect(function(desc: Instance)
+			inspectCandidate(desc)
 		end)
 	)
 	table.insert(
 		_watchConns,
-		Workspace.ChildRemoved:Connect(function(child: Instance)
-			if child:IsA("Model") then
-				untrackModel(child)
+		Workspace.DescendantRemoving:Connect(function(desc: Instance)
+			if desc:IsA("Model") and _rigs[desc] ~= nil then
+				untrackModel(desc)
 			end
 		end)
 	)

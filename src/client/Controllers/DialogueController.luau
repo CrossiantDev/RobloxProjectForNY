@@ -146,12 +146,20 @@ local function ensureVoiceAtlasSounds()
 	end
 end
 
+local function isBossPaOnlyMode(): boolean
+	return (
+		Workspace:GetAttribute("Boss66Active") == true
+		or Workspace:GetAttribute("Boss66ArenaActive") == true
+	) and Workspace:GetAttribute("Boss66Defeated") ~= true
+end
+
 local function stopActiveVoice()
 	_voiceSeq += 1
 	if _voiceWatchConn ~= nil then
 		_voiceWatchConn:Disconnect()
 		_voiceWatchConn = nil
 	end
+	AudioController.StopBossPaSound()
 	for _, snd in pairs(_atlasSounds) do
 		if snd.IsPlaying then
 			snd:Stop()
@@ -171,18 +179,28 @@ local function playVoiceClip(voiceRef: string?): number
 	end
 
 	local seq = _voiceSeq
+	local paOnly = isBossPaOnlyMode()
 	local spec = VoiceAtlasConfig.Clips[voiceRef]
 	if spec ~= nil then
 		local assetId = VoiceAtlasConfig.AtlasSoundIds[spec.Atlas]
 		if assetId == nil or assetId == "" then
 			return 0
 		end
+		local clipDur = math.max(0.2, spec.End - spec.Start)
+		if paOnly then
+			AudioController.PlayBossPaSound(
+				assetId,
+				spec.Start,
+				spec.End,
+				VoiceAtlasConfig.VoiceVolume
+			)
+			return clipDur
+		end
 		ensureVoiceAtlasSounds()
 		local atlasSound = _atlasSounds[spec.Atlas]
 		if atlasSound == nil then
 			return 0
 		end
-		local clipDur = math.max(0.2, spec.End - spec.Start)
 
 		local function startAtOffset()
 			if _voiceSeq ~= seq or atlasSound.Parent == nil then
@@ -241,6 +259,10 @@ local function playVoiceClip(voiceRef: string?): number
 	end
 
 	if string.sub(voiceRef, 1, 13) == "rbxassetid://" then
+		if paOnly then
+			AudioController.PlayBossPaSound(voiceRef, 0, nil, VoiceAtlasConfig.VoiceVolume)
+			return 3.0
+		end
 		local snd = Instance.new("Sound")
 		snd.Name = "DialogueVoice"
 		snd.SoundId = voiceRef
@@ -817,6 +839,13 @@ local function openTree(treeId: string, anchor: BasePart?)
 	if tree == nil then
 		return
 	end
+	if isBossPaOnlyMode() then
+		local firstNode = tree.Nodes[tree.StartNodeId]
+		if firstNode ~= nil then
+			playVoiceClip(firstNode.VoiceId or firstNode.SoundId)
+		end
+		return
+	end
 	_pendingAutoCloseSeq += 1
 	_activeTree = tree
 	_activeAnchor = anchor
@@ -833,6 +862,10 @@ local function openPoke(
 	anchor: BasePart?,
 	voiceId: string?
 )
+	if isBossPaOnlyMode() then
+		playVoiceClip(voiceId)
+		return
+	end
 	_pendingAutoCloseSeq += 1
 	_activeTree = nil
 	_currentNode = nil
@@ -873,6 +906,10 @@ local function openQuickQuip(
 	durationSec: number?,
 	voiceId: string?
 )
+	if isBossPaOnlyMode() then
+		playVoiceClip(voiceId)
+		return
+	end
 	if _cornerFrame == nil or _cornerBody == nil or _cornerSpeaker == nil then
 		return
 	end
@@ -1533,6 +1570,18 @@ function DialogueController.Start()
 		end)
 	end
 
+	local function onBossModeChanged()
+		if isBossPaOnlyMode() then
+			closeDialogue()
+			_cornerSeq += 1
+			if _cornerFrame ~= nil then
+				_cornerFrame.Visible = false
+			end
+		end
+	end
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66Active"), onBossModeChanged)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66ArenaActive"), onBossModeChanged)
+
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
 	if evt ~= nil then
 		_trove:Connect(evt.OnClientEvent, function(payload: unknown)
@@ -1566,6 +1615,10 @@ function DialogueController.Start()
 					closeDialogue()
 				end
 			elseif data.Mode == "LargeVoice" and typeof(data.Text) == "string" then
+				if isBossPaOnlyMode() then
+					playVoiceClip(data.VoiceId)
+					return
+				end
 				_activeTree = nil
 				_currentNode = nil
 				_activeAnchor = nil

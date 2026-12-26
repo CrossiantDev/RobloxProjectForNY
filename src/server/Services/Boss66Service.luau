@@ -5,6 +5,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -46,7 +47,12 @@ local _promptNodes: { [number]: ProximityPrompt } = {}
 local _promptRelays: { [number]: ProximityPrompt } = {}
 local _promptLever: ProximityPrompt? = nil
 local _connectedPrompts: { [ProximityPrompt]: boolean } = {}
-local _doorRestore: { [BasePart]: CFrame } = {}
+type DoorRestoreState = {
+	CFrame: CFrame,
+	CanCollide: boolean,
+}
+
+local _doorRestore: { [BasePart]: DoorRestoreState } = {}
 
 local _onVictory: (() -> ())? = nil
 
@@ -1336,27 +1342,45 @@ local function openTrapdoors(trove: any)
 		Enum.EasingDirection.Out
 	)
 	for _, name in ipairs(Boss66Config.Scene.Trapdoors) do
-		local door = findBasePart(name)
-		if door ~= nil then
-			local original = _doorRestore[door]
-			if original == nil then
-				original = door.CFrame
-				_doorRestore[door] = original
-			end
+		local host = findFirst(name)
+		if host ~= nil then
 			local offset = if name == "TrapdoorLeft"
 				then Vector3.new(-slide, 0, 0)
 				else Vector3.new(slide, 0, 0)
-			local tween = TweenService:Create(door, tweenInfo, { CFrame = original + offset })
-			trove:Add(tween)
-			tween:Play()
+			local parts: { BasePart } = {}
+			if host:IsA("BasePart") then
+				table.insert(parts, host)
+			else
+				for _, desc in ipairs(host:GetDescendants()) do
+					if desc:IsA("BasePart") then
+						table.insert(parts, desc)
+					end
+				end
+			end
+			for _, part in ipairs(parts) do
+				local saved = _doorRestore[part]
+				if saved == nil then
+					saved = {
+						CFrame = part.CFrame,
+						CanCollide = part.CanCollide,
+					}
+					_doorRestore[part] = saved
+				end
+				part.CanCollide = false
+				local tween =
+					TweenService:Create(part, tweenInfo, { CFrame = saved.CFrame + offset })
+				trove:Add(tween)
+				tween:Play()
+			end
 		end
 	end
 end
 
 local function restoreTrapdoors()
-	for door, original in pairs(_doorRestore) do
+	for door, saved in pairs(_doorRestore) do
 		if door.Parent ~= nil then
-			door.CFrame = original
+			door.CFrame = saved.CFrame
+			door.CanCollide = saved.CanCollide
 		end
 	end
 	table.clear(_doorRestore)
@@ -1591,6 +1615,35 @@ local function handleClientAction(player: Player, payload: unknown)
 	end
 end
 
+local BOSS66_ANIM_FOLDERS = {
+	"DezhurnyBoss66Animations",
+	"FloorHammer66Animations",
+	"WallBlade66Animations",
+	"CeilingTurret66Animations",
+	"SurgePylon66Animations",
+}
+
+local function ensureBoss66AnimFolders()
+	local ssAssets = ServerStorage:FindFirstChild("Assets")
+	for _, folderName in ipairs(BOSS66_ANIM_FOLDERS) do
+		if ReplicatedStorage:FindFirstChild(folderName) == nil and ssAssets ~= nil then
+			local src = ssAssets:FindFirstChild(folderName)
+			if src ~= nil then
+				local clone = src:Clone()
+				clone.Parent = ReplicatedStorage
+			end
+		end
+	end
+	local map = Workspace:FindFirstChild(Boss66Config.Scene.MapName)
+	local arena = if map ~= nil then map:FindFirstChild(Boss66Config.Scene.ArenaName) else nil
+	local rig = if arena ~= nil then arena:FindFirstChild(Boss66Config.Scene.BossRig) else nil
+	if rig ~= nil and rig:IsA("Model") then
+		rig:SetAttribute("KfsAnimFolder", "DezhurnyBoss66Animations")
+		rig:SetAttribute("KfsLocoClip", "Idle")
+		rig:SetAttribute("KfsLocoSpeed", 1)
+	end
+end
+
 function Boss66Service.Init()
 	if _initialized then
 		return
@@ -1600,6 +1653,7 @@ function Boss66Service.Init()
 	Workspace:SetAttribute("Boss66Defeated", false)
 	Workspace:SetAttribute("Boss66Phase", 0)
 	Workspace:SetAttribute("Boss66ArenaActive", false)
+	ensureBoss66AnimFolders()
 end
 
 function Boss66Service.Start()

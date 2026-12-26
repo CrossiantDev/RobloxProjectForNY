@@ -285,11 +285,7 @@ local function isBossOrWallScreen(inst: Instance): boolean
 	if name == Boss66Config.Scene.BossScreenPart then
 		return true
 	end
-	local prefix = Boss66Config.Scene.ArenaWallScreenPrefix
-	if string.sub(name, 1, #prefix) == prefix then
-		return true
-	end
-	return false
+	return string.match(name, "^ArenaWallScreen_%d+$") ~= nil
 end
 
 local function attachCrtTo(part: BasePart)
@@ -326,7 +322,8 @@ local function attachCrtTo(part: BasePart)
 			c.Parent = ensureVfxFolder()
 			_crtTrove:Add(c)
 			_headBone = headBone
-			_headBindOffset = headBone.WorldCFrame:ToObjectSpace(part.CFrame)
+			_headBindOffset =
+				headBone.WorldCFrame:ToObjectSpace(part.CFrame * CFrame.new(0, 0, 0.12))
 			_headCarrier = c
 			adornee = c
 			carrier = c
@@ -336,7 +333,7 @@ local function attachCrtTo(part: BasePart)
 	local sg = Instance.new("SurfaceGui")
 	sg.Name = "Boss66ScreenGui"
 	sg.Adornee = adornee
-	sg.Face = Enum.NormalId.Front
+	sg.Face = if isPrimary then Enum.NormalId.Back else Enum.NormalId.Front
 	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 	sg.PixelsPerStud = if isPrimary then 36 else 24
 	sg.LightInfluence = 0.05
@@ -445,6 +442,47 @@ local function spawnTempPart(
 	return p
 end
 
+local _bossActionSeq = 0
+
+local function getBossRigModel(): Model?
+	local map = Workspace:FindFirstChild(Boss66Config.Scene.MapName)
+	local arena = if map ~= nil then map:FindFirstChild(Boss66Config.Scene.ArenaName) else nil
+	local rig = if arena ~= nil then arena:FindFirstChild(Boss66Config.Scene.BossRig) else nil
+	if rig ~= nil and rig:IsA("Model") then
+		return rig
+	end
+	return nil
+end
+
+local function ensureBossRigIdle(clearAction: boolean?)
+	local rig = getBossRigModel()
+	if rig == nil then
+		return
+	end
+	rig:SetAttribute("KfsAnimFolder", "DezhurnyBoss66Animations")
+	rig:SetAttribute("KfsLocoClip", "Idle")
+	rig:SetAttribute("KfsLocoSpeed", 1)
+	if clearAction then
+		rig:SetAttribute("KfsActionClip", "")
+		rig:SetAttribute("KfsActionLoop", false)
+		rig:SetAttribute("KfsActionHoldEnd", false)
+	end
+end
+
+local function playBossRigAnim(clipName: string, looped: boolean, holdEnd: boolean?)
+	local rig = getBossRigModel()
+	if rig == nil then
+		return
+	end
+	ensureBossRigIdle(false)
+	_bossActionSeq += 1
+	rig:SetAttribute("KfsActionHoldEnd", holdEnd == true)
+	rig:SetAttribute("KfsActionLoop", looped)
+	rig:SetAttribute("KfsActionSpeed", 1)
+	rig:SetAttribute("KfsActionClip", clipName)
+	rig:SetAttribute("KfsActionSeq", _bossActionSeq)
+end
+
 local function trySpawnAttackRig(
 	rigName: string,
 	actionName: string,
@@ -459,20 +497,15 @@ local function trySpawnAttackRig(
 	end
 	local clone = template:Clone()
 	clone:PivotTo(mountCF)
+	clone:SetAttribute("KfsAnimFolder", rigName .. "Animations")
+	clone:SetAttribute("KfsLocoClip", "")
+	clone:SetAttribute("KfsLocoSpeed", 1)
+	clone:SetAttribute("KfsActionLoop", false)
+	clone:SetAttribute("KfsActionHoldEnd", false)
+	clone:SetAttribute("KfsActionSpeed", 1)
+	clone:SetAttribute("KfsActionClip", actionName)
+	clone:SetAttribute("KfsActionSeq", 1)
 	clone.Parent = ensureVfxFolder()
-	local animController = clone:FindFirstChildOfClass("AnimationController")
-	local animator = if animController ~= nil
-		then animController:FindFirstChildOfClass("Animator")
-		else nil
-	local anims = if assets ~= nil then assets:FindFirstChild(rigName .. "Animations") else nil
-	local animObj = if anims ~= nil then anims:FindFirstChild(actionName) else nil
-	if animator ~= nil and animObj ~= nil and animObj:IsA("Animation") then
-		pcall(function()
-			local track = animator:LoadAnimation(animObj)
-			track.Looped = false
-			track:Play(0.05)
-		end)
-	end
 	task.delay(duration + 0.35, function()
 		if clone.Parent ~= nil then
 			clone:Destroy()
@@ -494,10 +527,11 @@ local function showScanSweepVfx(
 	if turretNames ~= nil then
 		for i, _ in ipairs(turretNames) do
 			local tPos = origins[i + 1] or origins[1]
+			local mountPos = Vector3.new(tPos.X, tPos.Y - 4.36, tPos.Z)
 			trySpawnAttackRig(
 				"CeilingTurret66",
 				"DeployAndSweep",
-				CFrame.lookAt(tPos, Vector3.new(center.X, floorY, center.Z)),
+				CFrame.lookAt(mountPos, Vector3.new(center.X, mountPos.Y, center.Z)),
 				duration + 1.4
 			)
 		end
@@ -526,7 +560,7 @@ local function showScanSweepVfx(
 			end
 		end)
 	end
-	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.25 })
+	AudioController.PlaySfx("BossTurretSweep", { Position = origins[1], VolumeScale = 0.92 })
 end
 
 local function triggerCameraShake(intensity: number, duration: number)
@@ -561,9 +595,17 @@ local function showTentacleSlamTelegraph(
 	if sourceType == "FloorHatch" or sourceType == "WallHatch" then
 		local rigName = if sourceType == "WallHatch" then "WallBlade66" else "FloorHammer66"
 		local actionName = if sourceType == "WallHatch" then "WallLungeSwipe" else "EmergeAndSlam"
-		local spawnCF = if sourceType == "WallHatch"
-			then CFrame.lookAt(origin, Vector3.new(pos.X, origin.Y, pos.Z))
-			else CFrame.new(origin.X, Boss66Config.Coordinates.BossArenaFloorY, origin.Z)
+		local floorY = Boss66Config.Coordinates.BossArenaFloorY
+		local center = Boss66Config.Coordinates.BossArena
+		local spawnCF: CFrame
+		if sourceType == "WallHatch" then
+			local mountPos = Vector3.new(origin.X, floorY + 4.5, origin.Z)
+			spawnCF = CFrame.lookAt(mountPos, Vector3.new(center.X, mountPos.Y, center.Z))
+		else
+			local mountPos = Vector3.new(origin.X, floorY + 0.163, origin.Z)
+			spawnCF = CFrame.lookAt(mountPos, Vector3.new(pos.X, mountPos.Y, pos.Z))
+		end
+		AudioController.PlaySfx("BossHatchOpen", { Position = origin, VolumeScale = 0.85 })
 		local spawned = trySpawnAttackRig(rigName, actionName, spawnCF, duration + 1.8)
 		if not spawned then
 			-- Grounded fallback: glowing hatch rim + rising hammer/blade sweep toward target
@@ -640,10 +682,9 @@ end
 
 local function showFloorHammerImpact(pos: Vector3, radius: number)
 	triggerCameraShake(1.15, 0.38)
-	AudioController.PlaySfx("FirecrackerBlast", {
+	AudioController.PlaySfx("BossHammerSlam", {
 		Position = pos,
-		VolumeScale = 0.72,
-		PlaybackSpeed = 0.48,
+		VolumeScale = 0.95,
 	})
 	local ring = spawnTempPart(
 		Vector3.new(0.5, 2, 2),
@@ -667,10 +708,9 @@ end
 
 local function showWallBladeSwipeFlash(sourcePos: Vector3, forward: Vector3, range: number)
 	triggerCameraShake(0.65, 0.22)
-	AudioController.PlaySfx("BreakerSnap", {
+	AudioController.PlaySfx("BossBladeSwipe", {
 		Position = sourcePos,
-		VolumeScale = 0.65,
-		PlaybackSpeed = 0.75,
+		VolumeScale = 0.92,
 	})
 	local arcY = Boss66Config.Coordinates.BossArenaFloorY + 3.2
 	local origin = Vector3.new(sourcePos.X, arcY, sourcePos.Z)
@@ -794,7 +834,7 @@ local function showSectorSurgeDischarge(segmentIndex: number, segmentName: strin
 	if seg == nil then
 		bolt.Shape = Enum.PartType.Cylinder
 	end
-	AudioController.PlaySfx("BreakerSnap", { Position = pos, VolumeScale = 0.6 })
+	AudioController.PlaySfx("BossSurgeDischarge", { Position = pos, VolumeScale = 0.95 })
 	TweenService:Create(
 		bolt,
 		TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
@@ -1104,7 +1144,7 @@ local function buildGui(playerGui: PlayerGui)
 	banner.Visible = false
 	banner.AnchorPoint = Vector2.new(0.5, 0)
 	banner.Position = UDim2.fromScale(0.5, 0.145)
-	banner.Size = UDim2.fromScale(0.72, 0.08)
+	banner.Size = UDim2.fromScale(0.52, 0.075)
 	banner.BackgroundColor3 = PALETTE.FrameBg
 	banner.BackgroundTransparency = 0.14
 	banner.Font = Enum.Font.GothamBold
@@ -1116,6 +1156,9 @@ local function buildGui(playerGui: PlayerGui)
 	addCorner(banner, 8)
 	addStroke(banner, PALETTE.AlertRed, 2)
 	addTextConstraint(banner, 10, 16)
+	local bannerSize = Instance.new("UISizeConstraint")
+	bannerSize.MaxSize = Vector2.new(520, 60)
+	bannerSize.Parent = banner
 	_bannerLabel = banner
 
 	-- Phase 2 tactile relay panel (positioned above jump button, right-center)
@@ -1263,17 +1306,14 @@ local function handleStateEvent(payload: unknown)
 		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.55 })
 	elseif ev == "VirusReveal" then
 		applyCrtMode(modes.Glitch)
-		showBanner(tostring(data.Line or Boss66Config.Texts.VirusReveal), PALETTE.AlertRed, 5.0)
-		AudioController.PlaySfx("MetalDoorOpen", { VolumeScale = 0.65 })
+		AudioController.PlaySfx("BossTrapOpen", { VolumeScale = 0.95 })
 	elseif ev == "PlayersFalling" then
 		AudioController.PlaySfx("MonsterGrowl", { VolumeScale = 0.35 })
 	elseif ev == "FightStart" or ev == "PhaseChanged" then
 		tryBindCrt()
+		ensureBossRigIdle(true)
 		local mode = if _phase == 1 then modes.Angry else modes.Glitch
 		applyCrtMode(mode)
-		if typeof(data.Line) == "string" then
-			showBanner(data.Line, PALETTE.Amber, 5.5)
-		end
 	elseif ev == "NodeActivated" then
 		AudioController.PlaySfx("TurbineSyncLock", { VolumeScale = 0.55 })
 		if typeof(data.Line) == "string" then
@@ -1287,6 +1327,7 @@ local function handleStateEvent(payload: unknown)
 		local attack = data.Attack
 		local dur = if typeof(data.Duration) == "number" then data.Duration else 1.4
 		if attack == "ScanSweep" then
+			playBossRigAnim("ScanSweep", false)
 			local srcPositions: { Vector3 }? = if typeof(data.SourcePositions) == "table"
 				then data.SourcePositions :: { Vector3 }
 				else nil
@@ -1302,6 +1343,9 @@ local function handleStateEvent(payload: unknown)
 				or attack == "ClawGrabThrow"
 			) and typeof(data.Position) == "Vector3"
 		then
+			if attack == "ClawGrabThrow" then
+				playBossRigAnim("ClawGrabThrow", false)
+			end
 			local radius = if typeof(data.Radius) == "number" then data.Radius else 11.5
 			local srcType = if typeof(data.SourceType) == "string" then data.SourceType else nil
 			local srcPos = if typeof(data.SourcePosition) == "Vector3"
@@ -1309,12 +1353,20 @@ local function handleStateEvent(payload: unknown)
 				else nil
 			showTentacleSlamTelegraph(data.Position, radius, dur, srcType, srcPos)
 		elseif attack == "SectorSurge" and typeof(data.SegmentIndex) == "number" then
+			playBossRigAnim("SectorSurge", false)
 			if typeof(data.SocketPosition) == "Vector3" then
 				local sPos = data.SocketPosition :: Vector3
+				local mountPos =
+					Vector3.new(sPos.X, Boss66Config.Coordinates.BossArenaFloorY, sPos.Z)
+				AudioController.PlaySfx("BossHatchOpen", { Position = mountPos, VolumeScale = 0.8 })
+				AudioController.PlaySfx(
+					"BossSurgeCharge",
+					{ Position = mountPos, VolumeScale = 0.9 }
+				)
 				local spawned = trySpawnAttackRig(
 					"SurgePylon66",
 					"RiseAndDischarge",
-					CFrame.new(sPos),
+					CFrame.new(mountPos),
 					dur + 1.0
 				)
 				if not spawned then
@@ -1358,7 +1410,7 @@ local function handleStateEvent(payload: unknown)
 		showWallBladeSwipeFlash(sPos, fwd, rng)
 	elseif ev == "ClawGrabbed" then
 		triggerCameraShake(0.7, 0.25)
-		AudioController.PlaySfx("MetalDoorOpen", { VolumeScale = 0.65, PlaybackSpeed = 1.25 })
+		AudioController.PlaySfx("BossClawGrab", { Position = getBossOrigin(), VolumeScale = 0.95 })
 		if typeof(data.VictimName) == "string" then
 			showBanner(
 				"ЗАХВАТ! Дежурный схватил " .. data.VictimName .. "!",
@@ -1368,7 +1420,7 @@ local function handleStateEvent(payload: unknown)
 		end
 	elseif ev == "ClawThrown" then
 		triggerCameraShake(0.95, 0.3)
-		AudioController.PlaySfx("MonsterGrowl", { VolumeScale = 0.5 })
+		AudioController.PlaySfx("BossClawThrow", { Position = getBossOrigin(), VolumeScale = 0.95 })
 	elseif ev == "TentacleSlamImpact" and typeof(data.Position) == "Vector3" then
 		local radius = if typeof(data.Radius) == "number" then data.Radius else 11
 		showTentacleSlamImpact(data.Position, radius)
@@ -1379,28 +1431,24 @@ local function handleStateEvent(payload: unknown)
 		)
 	elseif ev == "OverloadStunStart" then
 		applyCrtMode(modes.Overloaded)
-		AudioController.PlaySfx("FirecrackerBlast", { VolumeScale = 0.6, PlaybackSpeed = 0.75 })
-		if typeof(data.Line) == "string" then
-			showBanner(data.Line, PALETTE.WarnYellow, 3.8)
-		end
+		playBossRigAnim("OverloadStun", true)
+		AudioController.PlaySfx("BossOverload", { Position = getBossOrigin(), VolumeScale = 0.95 })
 	elseif ev == "PhaseReset" or ev == "Phase3WindowExpired" then
 		if typeof(data.Line) == "string" then
 			showBanner(data.Line, PALETTE.AlertRed, 4.0)
 		end
 	elseif ev == "DefeatShutdown" then
 		applyCrtMode(modes.Overloaded)
-		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.65 })
+		playBossRigAnim("DefeatShutdown", false, true)
+		AudioController.PlaySfx("BossShutdown", { Position = getBossOrigin(), VolumeScale = 0.95 })
 	elseif ev == "Reboot2027" then
 		applyCrtMode(modes.Happy2027)
+		ensureBossRigIdle(true)
 		applyFestiveAtmosphere()
 		AudioController.PlaySfx("LiftArriveChime", { VolumeScale = 0.7 })
-		showBanner(
-			tostring(data.Line or Boss66Config.Texts.RebootApology),
-			PALETTE.FestiveGold,
-			7.0
-		)
 	elseif ev == "Aborted" then
 		clearVfx()
+		ensureBossRigIdle(true)
 		applyCrtMode(modes.Smug)
 	end
 
@@ -1424,6 +1472,7 @@ function Boss66Controller.Start()
 
 	buildGui(playerGui)
 	tryBindCrt()
+	ensureBossRigIdle(false)
 
 	_trove:Connect(Workspace.DescendantAdded, function(inst: Instance)
 		if isBossOrWallScreen(inst) then

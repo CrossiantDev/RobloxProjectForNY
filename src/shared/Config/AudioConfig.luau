@@ -94,6 +94,12 @@ AudioConfig.Music = {
 		Volume = 0.45,
 		Looped = true,
 	},
+	BossAmbience = {
+		Id = "BossAmbience",
+		SoundId = "rbxassetid://81845312761474",
+		Volume = 0.36,
+		Looped = true,
+	},
 } :: { [string]: MusicTrackSpec }
 
 AudioConfig.ZoneToMusic = {
@@ -471,6 +477,83 @@ AudioConfig.Sfx = {
 		Volume = 0.86,
 		PlaybackSpeed = 1,
 		RollOffMaxDistance = 120,
+	},
+	BossTrapOpen = {
+		Id = "BossTrapOpen",
+		SoundId = "rbxassetid://122132826741326",
+		Volume = 0.92,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 160,
+	},
+	BossHatchOpen = {
+		Id = "BossHatchOpen",
+		SoundId = "rbxassetid://83653210198987",
+		Volume = 0.86,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 140,
+	},
+	BossHammerSlam = {
+		Id = "BossHammerSlam",
+		SoundId = "rbxassetid://135451379408408",
+		Volume = 0.95,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 180,
+	},
+	BossBladeSwipe = {
+		Id = "BossBladeSwipe",
+		SoundId = "rbxassetid://140281437069225",
+		Volume = 0.92,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 155,
+	},
+	BossClawGrab = {
+		Id = "BossClawGrab",
+		SoundId = "rbxassetid://77739875046610",
+		Volume = 0.92,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 155,
+	},
+	BossClawThrow = {
+		Id = "BossClawThrow",
+		SoundId = "rbxassetid://78237694006808",
+		Volume = 0.94,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 165,
+	},
+	BossTurretSweep = {
+		Id = "BossTurretSweep",
+		SoundId = "rbxassetid://95692212806473",
+		Volume = 0.9,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 175,
+	},
+	BossSurgeCharge = {
+		Id = "BossSurgeCharge",
+		SoundId = "rbxassetid://80932729732106",
+		Volume = 0.9,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 160,
+	},
+	BossSurgeDischarge = {
+		Id = "BossSurgeDischarge",
+		SoundId = "rbxassetid://123007569321941",
+		Volume = 0.95,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 180,
+	},
+	BossOverload = {
+		Id = "BossOverload",
+		SoundId = "rbxassetid://75644686191800",
+		Volume = 0.95,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 180,
+	},
+	BossShutdown = {
+		Id = "BossShutdown",
+		SoundId = "rbxassetid://129030769823191",
+		Volume = 0.95,
+		PlaybackSpeed = 1,
+		RollOffMaxDistance = 180,
 	},
 } :: { [string]: SfxSpec }
 

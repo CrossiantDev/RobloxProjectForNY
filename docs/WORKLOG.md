@@ -374,3 +374,33 @@
   - Наклонные доски за правым окном чердака Дома — штатный наружный декор `StormBoard`.
 - **Повторная проверка (Edit v406):** сняты новые кадры `Hub` и `Boiler` — просвет полностью закрыт, оба пульта в Хабе разнесены и читаются. Посадку оператора за смещённым `ReactorDispatchDesk` нужно дополнительно проверить в Play.
 - **Кандидаты на переделку в Blender:** `Finale_NewYearRoom` (`~30×16×32` studs, кубичная ёлка и голая коробка) и `DispatcherRoom` склада (`WarehouseMinigameService.luau:L3087`, старый блочный интерьер с неоном).
+
+## 2026-12-26 — Полная интеграция босса «Дежурный №66» (плейс v423)
+
+- **Сохранение плейса:** TeamCreate `v423` (`placeId: 101400960448860`, режим `Edit`). Чекпоинт после восстановления материалов — `v419`.
+- **3D-ассеты в Open Cloud (`11/11 Approved`):**
+  - `DezhurnyBoss66`: `119430548540213`, `FloorHammer66`: `114914589451296`, `WallBlade66`: `113679253484148`, `CeilingTurret66`: `87193722844125`, `SurgePylon66`: `125870666606569`
+  - `FinaleTrapRoom_A/B/C`: `79655214241400` / `137302863833949` / `134216820221436`
+  - `BossArena66_A/B/C`: `77175141529460` / `104680045326523` / `123135615092576`
+- **Сцена и материалы:**
+  - Восстановлены цвета и материалы для `29/29` мешей без `SurfaceAppearance` в `Finale_NewYearRoom` и `447/447` в `BossArena66` (сверка с GLB, без пропусков и дублей).
+  - Приглушены 12 боковых табличек `CRT_Enclosure_*.001/.011` (`Neon` → `SmoothPlastic`).
+  - Старые коробки `GiftBox_Host`, `GiftBox_Friend1..3` из `Workspace.Interactables` перенесены в `ServerStorage.BeforeBoss66Finale`.
+  - В `ReplicatedStorage` и `ServerStorage.Assets` присутствуют все 5 папок анимаций (10 клипов: `DezhurnyBoss66Animations`=6, `FloorHammer66Animations`=1, `WallBlade66Animations`=1, `CeilingTurret66Animations`=1, `SurgePylon66Animations`=1).
+- **Аудио в Open Cloud (`12/12 Approved`, `PreloadAsync BAD=0`, остаток ElevenLabs `12,653` кредита):**
+  - Интершум без музыки (`flowmusic.app`, `Intershum`, 60,2 с): `BossAmbience` — `rbxassetid://81845312761474`.
+  - Механические SFX (`elevenlabs.io/app/sound-effects`, все 12 SHA-256 уникальны):
+    `BossTrapOpen` `122132826741326`, `BossHatchOpen` `83653210198987`, `BossHammerSlam` `135451379408408`, `BossBladeSwipe` `140281437069225`, `BossClawGrab` `77739875046610`, `BossClawThrow` `78237694006808`, `BossTurretSweep` `95692212806473`, `BossSurgeCharge` `80932729732106`, `BossSurgeDischarge` `123007569321941`, `BossOverload` `75644686191800`, `BossShutdown` `129030769823191`.
+- **Изменённые файлы в `src/` (7 файлов):**
+  - `src/shared/Config/AudioConfig.luau` — добавлены `BossAmbience` и 11 механических SFX.
+  - `src/client/Controllers/MonsterAnimatorController.luau` — подключены 5 папок анимаций босса/атак, `KfsActionHoldEnd`, `KfsActionLoop` и поиск моделей по `Workspace:GetDescendants()`.
+  - `src/client/Controllers/AudioController.luau` — приоритет `BossAmbience` над `Finale` во время боя и пространственная озвучка речи Дежурного через 4 потолочных динамика `BossSpeaker_1..4` (`EqualizerSoundEffect` + `ReverbSoundEffect`). Исправлен поиск через `GetDescendants()`, так как динамики лежат внутри `BossSpeakerModel_1..4`.
+  - `src/client/Controllers/DialogueController.luau` — скрыты всплывающие окна и угловые плашки во время боя, голос маршрутизируется в `AudioController.PlayBossPaSound`.
+  - `src/client/Controllers/Boss66Controller.luau` — исправлен `Face = Back` на `Boss66ScreenCarrier`, фильтр `ArenaWallScreen_%d+` (ровно 7 экранов), управление 6 анимациями босса и 4 ригами атак с точными координатами крепления, подключены все 11 SFX, убраны текстовые баннеры для реплик в бою, ширина `BossBanner` сужена до `0.52` (макс. `520px`).
+  - `src/server/Services/Boss66Service.luau` — `openTrapdoors`/`restoreTrapdoors` двигают все 5 частей каждой створки и отключают `CanCollide`; `Init()` гарантирует наличие 5 папок анимаций в `ReplicatedStorage` и ставит `Idle` на `DezhurnyBoss66`.
+  - `src/server/Services/FinaleService.luau` — при наличии `BossArena66` пропускается поиск старых `Workspace.Interactables.GiftBox_*`, подарки спавнятся на `GiftSlot_1..3` / `RealGiftRig`.
+- **Результаты проверок и плейтеста:**
+  - `stylua --check`, `selene src/` (`0` ошибок, `0` предупреждений), `rojo sourcemap` — пройдены.
+  - `Play`: `TriggerTrap` открыл все `5/5` частей левой и правой створок (`CanCollide = false`), перевёл в `BossArena66`, `BossAmbience` (`v=0.36`), `PA=4(play=4,eq=4,rev=4)`, `CORNER=false`, `WRAP=false`, `GUIS=7` (`ArenaWallScreen_1..6:Front`, `Boss66ScreenCarrier:Back`). Все 4 рига атак заспавнились с `KfsAnimFolder`. После `Boss66Defeated=true` и `MatchStateChanged { Phase = "Finale" }` музыка переключилась на `Finale` (`v=0.45`), снег из люка и зелёный статус `Happy2027` включились.
+  - Консоль: `0` Luau-ошибок, `0` новых ошибок аудио/текстур (только предупреждение DataStore в Studio и `203785492` из плагина `Rojo.rbxm`).
+- **Замечания на будущую полировку:** при `Reboot2027` свет в центре арены ярковат (`Brightness = 2.2` на перекрашенных лампах); многопользовательский тест на 3 реальных смартфонах пока не проводился.

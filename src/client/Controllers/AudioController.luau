@@ -3,6 +3,7 @@
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
@@ -33,6 +34,12 @@ local _chaseOverrideUntil = 0
 local _zoneTrackId = "Lobby"
 local _trackOverride: string? = nil
 local _isFinale = false
+local _isBossArena = false
+local _isBossActive = false
+local _isBossDefeated = false
+local _bossPaSeq = 0
+local _bossPaSounds: { Sound } = {}
+local _bossPaWatchConn: RBXScriptConnection? = nil
 local _lastRadarBeepAt = 0
 local _radioPressureOverride: number? = nil
 local _radioStingerOverride = false
@@ -244,6 +251,13 @@ local function applyRadioTowerMix()
 end
 
 local function updateDesiredMusic()
+	if (_isBossArena or _isBossActive) and not _isBossDefeated then
+		_radioPressureOverride = nil
+		_radioStingerOverride = false
+		_trackOverride = nil
+		crossfadeTo("BossAmbience")
+		return
+	end
 	if _isFinale then
 		_radioPressureOverride = nil
 		_radioStingerOverride = false
@@ -357,6 +371,153 @@ function AudioController.PlaySfx(sfxId: string, opts: PlaySfxOptions?)
 	end
 end
 
+function AudioController.StopBossPaSound()
+	_bossPaSeq += 1
+	if _bossPaWatchConn ~= nil then
+		_bossPaWatchConn:Disconnect()
+		_bossPaWatchConn = nil
+	end
+	for _, snd in ipairs(_bossPaSounds) do
+		if snd.Parent ~= nil then
+			snd:Stop()
+			snd:Destroy()
+		end
+	end
+	table.clear(_bossPaSounds)
+end
+
+local function findBossSpeakers(): { BasePart }
+	local speakers: { BasePart } = {}
+	local map = Workspace:FindFirstChild("Map")
+	local arena = if map ~= nil then map:FindFirstChild("BossArena66") else nil
+	local folder = if arena ~= nil then arena:FindFirstChild("PASpeakers") else nil
+	if folder ~= nil then
+		for _, child in ipairs(folder:GetDescendants()) do
+			if child:IsA("BasePart") and string.sub(child.Name, 1, 12) == "BossSpeaker_" then
+				table.insert(speakers, child)
+			end
+		end
+	end
+	return speakers
+end
+
+function AudioController.PlayBossPaSound(
+	soundId: string,
+	timePos: number?,
+	endTime: number?,
+	volume: number?
+)
+	AudioController.StopBossPaSound()
+	if soundId == "" then
+		return
+	end
+
+	local seq = _bossPaSeq
+	local voiceGroup = SoundService:FindFirstChild("Voice")
+	local speakers = findBossSpeakers()
+	local targetVol = if volume ~= nil then volume else 0.92
+	local startPos = if timePos ~= nil and timePos > 0 then timePos else 0
+	local created: { Sound } = {}
+
+	local function createPaSound(parent: Instance, isSpatial: boolean): Sound
+		local snd = Instance.new("Sound")
+		snd.Name = "BossPaVoice"
+		snd.SoundId = soundId
+		snd.Looped = false
+		snd.Volume = targetVol
+		if voiceGroup ~= nil and voiceGroup:IsA("SoundGroup") then
+			snd.SoundGroup = voiceGroup
+		end
+		if isSpatial then
+			snd.RollOffMode = Enum.RollOffMode.InverseTapered
+			snd.RollOffMinDistance = 18
+			snd.RollOffMaxDistance = 145
+		end
+		local eq = Instance.new("EqualizerSoundEffect")
+		eq.LowGain = -14
+		eq.MidGain = 4
+		eq.HighGain = -6
+		eq.Parent = snd
+		local reverb = Instance.new("ReverbSoundEffect")
+		reverb.DecayTime = 1.5
+		reverb.WetLevel = -10
+		reverb.Parent = snd
+		snd.Parent = parent
+		return snd
+	end
+
+	if #speakers > 0 then
+		for _, spk in ipairs(speakers) do
+			table.insert(created, createPaSound(spk, true))
+		end
+	else
+		local fallbackParent: Instance = if voiceGroup ~= nil then voiceGroup else SoundService
+		table.insert(created, createPaSound(fallbackParent, false))
+	end
+
+	_bossPaSounds = created
+
+	local function startAll()
+		if _bossPaSeq ~= seq then
+			return
+		end
+		local startedAt = os.clock()
+		local clipDur = if endTime ~= nil and endTime > startPos then (endTime - startPos) else nil
+		for _, snd in ipairs(created) do
+			if snd.Parent ~= nil then
+				snd:Stop()
+				snd.TimePosition = startPos
+				snd:Play()
+			end
+		end
+
+		_bossPaWatchConn = RunService.Heartbeat:Connect(function()
+			if _bossPaSeq ~= seq then
+				if _bossPaWatchConn ~= nil then
+					_bossPaWatchConn:Disconnect()
+					_bossPaWatchConn = nil
+				end
+				return
+			end
+			local lead = created[1]
+			local elapsed = os.clock() - startedAt
+			local pastEnd = (endTime ~= nil and lead ~= nil and lead.TimePosition >= endTime)
+				or (clipDur ~= nil and elapsed >= clipDur + 0.25)
+			local anyPlaying = false
+			for _, snd in ipairs(created) do
+				if snd.Parent ~= nil and snd.IsPlaying then
+					anyPlaying = true
+					break
+				end
+			end
+			if pastEnd or not anyPlaying then
+				AudioController.StopBossPaSound()
+			end
+		end)
+	end
+
+	local lead = created[1]
+	if lead ~= nil and lead.IsLoaded then
+		startAll()
+	else
+		task.spawn(function()
+			local waitStart = os.clock()
+			while
+				_bossPaSeq == seq
+				and lead ~= nil
+				and lead.Parent ~= nil
+				and not lead.IsLoaded
+				and (os.clock() - waitStart) < 2.5
+			do
+				task.wait(0.05)
+			end
+			if _bossPaSeq == seq and lead ~= nil and lead.Parent ~= nil then
+				startAll()
+			end
+		end)
+	end
+end
+
 function AudioController.PlayRadarPulse(distance: number)
 	local now = os.clock()
 	local interval = math.clamp(distance / 45, 0.35, 1.8)
@@ -407,6 +568,17 @@ function AudioController.Start()
 		AudioController.SetZoneMusic(if typeof(zoneVal) == "string" then zoneVal else nil)
 	end)
 
+	local function syncBossAttrs()
+		_isBossArena = Workspace:GetAttribute("Boss66ArenaActive") == true
+		_isBossActive = Workspace:GetAttribute("Boss66Active") == true
+		_isBossDefeated = Workspace:GetAttribute("Boss66Defeated") == true
+		updateDesiredMusic()
+	end
+	syncBossAttrs()
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66ArenaActive"), syncBossAttrs)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66Active"), syncBossAttrs)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66Defeated"), syncBossAttrs)
+
 	local matchEvent = RemoteNames.GetEvent(RemoteNames.Events.MatchStateChanged)
 	if matchEvent ~= nil then
 		_trove:Connect(matchEvent.OnClientEvent, function(payload: unknown)
@@ -425,6 +597,7 @@ function AudioController.Start()
 end
 
 function AudioController.Destroy()
+	AudioController.StopBossPaSound()
 	_trove:Clean()
 end
 
