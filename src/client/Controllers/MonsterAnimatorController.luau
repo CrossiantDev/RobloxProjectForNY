@@ -14,6 +14,7 @@ type BoneKey = {
 type ParsedClip = {
 	Length: number,
 	BoneTracks: { [string]: { BoneKey } },
+	Steps: { number }?,
 }
 
 type RigEntry = {
@@ -22,10 +23,7 @@ type RigEntry = {
 	Bones: { [string]: Bone },
 	Conns: { RBXScriptConnection },
 	LocoClip: string,
-	PrevLocoClip: string,
 	LocoTime: number,
-	PrevLocoTime: number,
-	LocoBlend: number,
 	LocoSpeed: number,
 	ActionClip: string,
 	ActionSeq: number,
@@ -33,7 +31,10 @@ type RigEntry = {
 	ActionSpeed: number,
 	ActionTime: number,
 	ActionActive: boolean,
-	ActionWeight: number,
+	BlendFrom: { [string]: CFrame }?,
+	BlendTime: number,
+	BlendDuration: number,
+	LastPosition: Vector3?,
 	StepSound: Sound?,
 	LastStepTime: number,
 	LastPose: { [string]: CFrame },
@@ -45,10 +46,6 @@ local MAX_RENDER_DISTANCE = 220
 local LOCO_BLEND_SECONDS = 0.16
 local ACTION_FADE_IN_SECONDS = 0.08
 local ACTION_FADE_OUT_SECONDS = 0.14
-local POSE_STEP_LIMIT_DEGREES = 24
-local POSE_CATCHUP_DEGREES_PER_SECOND = 720
-local POSE_STEP_LIMIT_RADIANS = math.rad(POSE_STEP_LIMIT_DEGREES)
-local POSE_CATCHUP_RADIANS_PER_SECOND = math.rad(POSE_CATCHUP_DEGREES_PER_SECOND)
 
 local ANIM_FOLDERS = {
 	"MonsterAnimations",
@@ -106,13 +103,13 @@ local STEP_SYNC: {
 		},
 		BoilerStalker66Animations = {
 			SfxKey = "StepBoiler",
-			WalkPhases = { 0.08, 0.58 },
-			RunPhases = { 0.06, 0.56 },
+			WalkPhases = { 0, 0.5 },
+			RunPhases = { 0, 0.5 },
 		},
 		Beacon66Animations = {
 			SfxKey = "StepBeacon",
-			WalkPhases = { 0.02, 0.55 }, -- F0/84 и F46/84 из beacon66/README.md
-			RunPhases = { 0.02, 0.51 }, -- F0/39 и F20/39
+			WalkPhases = { 0, 46 / 84 },
+			RunPhases = { 0, 20 / 39 },
 		},
 	}
 
@@ -126,7 +123,7 @@ local _rigs: { [Model]: RigEntry } = {}
 local _watchConns: { RBXScriptConnection } = {}
 local _renderConn: RBXScriptConnection? = nil
 
-local function parseKeyframeSequence(kfs: KeyframeSequence, flipRootHips: boolean): ParsedClip
+local function parseKeyframeSequence(kfs: KeyframeSequence, folder: string): ParsedClip
 	local rawFrames = kfs:GetKeyframes()
 	table.sort(rawFrames, function(a: Keyframe, b: Keyframe): boolean
 		return a.Time < b.Time
@@ -134,11 +131,20 @@ local function parseKeyframeSequence(kfs: KeyframeSequence, flipRootHips: boolea
 
 	local length = 0
 	local boneTracks: { [string]: { BoneKey } } = {}
+	local steps = {}
+	-- These two Studio imports have a +Z bind (Skull.Z=3.50, Head.Z=0.88).
+	-- The server already turns the mesh. Change local basis, never turn the root twice.
+	local rebase = folder == "CoolantEel66Animations" or folder == "BoilerStalker66Animations"
 
 	for _, kf in ipairs(rawFrames) do
 		local t = kf.Time
 		if t > length then
 			length = t
+		end
+		for _, marker in kf:GetMarkers() do
+			if marker.Name == "LeftStep" or marker.Name == "RightStep" then
+				table.insert(steps, t)
+			end
 		end
 		for _, desc in ipairs(kf:GetDescendants()) do
 			if desc:IsA("Pose") and desc.Weight > 0 and desc.Name ~= "HumanoidRootPart" then
@@ -148,7 +154,9 @@ local function parseKeyframeSequence(kfs: KeyframeSequence, flipRootHips: boolea
 					boneTracks[desc.Name] = track
 				end
 				local cf = desc.CFrame
-				if flipRootHips and desc.Name == ROOT_HIP_BONE then
+				if rebase then
+					cf = FLIP_Y_180 * cf * FLIP_Y_180:Inverse()
+				elseif MIXAMO_FLIP_FOLDERS[folder] and desc.Name == ROOT_HIP_BONE then
 					cf = FLIP_Y_180 * cf
 				end
 				table.insert(track, {
@@ -159,10 +167,49 @@ local function parseKeyframeSequence(kfs: KeyframeSequence, flipRootHips: boolea
 		end
 	end
 
+	for i, t in steps do
+		steps[i] = t / math.max(length, 0.04)
+	end
 	return {
 		Length = math.max(length, 0.04),
 		BoneTracks = boneTracks,
+		Steps = if #steps >= 2 then steps else nil,
 	}
+end
+
+-- Legacy Mixamo cycles contain a duplicate end sample in a different pose.
+-- Fit a short bridge through the two sides of the seam once, in clip time.
+local function closeLegacyCycle(clip: ParsedClip)
+	for _, keys in clip.BoneTracks do
+		local n = #keys
+		if n < 5 then
+			continue
+		end
+		local first, last = keys[1], keys[n]
+		local _, angle = first.CF:ToObjectSpace(last.CF):ToAxisAngle()
+		local edge = (first.CF.Position - last.CF.Position).Magnitude
+		local _, before = keys[n - 1].CF:ToObjectSpace(last.CF):ToAxisAngle()
+		local _, after = first.CF:ToObjectSpace(keys[2].CF):ToAxisAngle()
+		if math.max(angle, before, after) < math.rad(3) and edge < 0.005 then
+			last.CF = first.CF
+			continue
+		end
+		local lo, hi = n - 1, 2
+		while lo > 2 and keys[lo].Time > clip.Length - 0.12 do
+			lo -= 1
+		end
+		while hi < lo and keys[hi].Time < 0.12 do
+			hi += 1
+		end
+		local a, b = keys[lo], keys[hi]
+		local span = clip.Length - a.Time + b.Time
+		for i, key in keys do
+			if i > lo or i < hi then
+				local t = if i > lo then key.Time else key.Time + clip.Length
+				key.CF = a.CF:Lerp(b.CF, math.clamp((t - a.Time) / span, 0, 1))
+			end
+		end
+	end
 end
 
 local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
@@ -177,7 +224,6 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 		return {}
 	end
 
-	local flipRootHips = MIXAMO_FLIP_FOLDERS[folderName] == true
 	local map: { [string]: ParsedClip } = {}
 	local folder = ReplicatedStorage:FindFirstChild(folderName)
 	if folder == nil then
@@ -195,7 +241,14 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 	end
 	for _, child in ipairs(folder:GetChildren()) do
 		if child:IsA("KeyframeSequence") then
-			map[child.Name] = parseKeyframeSequence(child, flipRootHips)
+			local clip = parseKeyframeSequence(child, folderName)
+			if
+				(folderName == "MonsterAnimations" or folderName == "CabinMonsterAnimations")
+				and (child.Name == "Walk" or child.Name == "Run")
+			then
+				closeLegacyCycle(clip)
+			end
+			map[child.Name] = clip
 		end
 	end
 	if next(map) == nil then
@@ -239,9 +292,12 @@ local function sampleTrack(keys: { BoneKey }, timePos: number): CFrame
 	return a.CF:Lerp(b.CF, alpha)
 end
 
-local function rotationAngleBetween(a: CFrame, b: CFrame): number
-	local dot = a.XVector:Dot(b.XVector) + a.YVector:Dot(b.YVector) + a.ZVector:Dot(b.ZVector)
-	return math.acos(math.clamp((dot - 1) * 0.5, -1, 1))
+local function transition(entry: RigEntry, duration: number)
+	if next(entry.LastPose) then
+		entry.BlendFrom = table.clone(entry.LastPose)
+		entry.BlendDuration = duration
+		entry.BlendTime = 0
+	end
 end
 
 local function syncActionFromAttributes(entry: RigEntry)
@@ -254,19 +310,23 @@ local function syncActionFromAttributes(entry: RigEntry)
 	local rawSpd = entry.Model:GetAttribute("KfsActionSpeed")
 	local spd = if typeof(rawSpd) == "number" and rawSpd > 0 then rawSpd else 1
 
-	entry.ActionLoop = isLoop
-	entry.ActionSpeed = spd
-
 	if clipName == "" then
-		if entry.ActionClip == "CrawlWindow" then
-			entry.ActionWeight = 0
-			entry.ActionClip = ""
+		if entry.ActionActive then
+			transition(entry, ACTION_FADE_OUT_SECONDS)
+			if entry.ActionClip == "CrawlWindow" and entry.BlendFrom then
+				-- The server has transferred the baked displacement to the model pivot.
+				entry.BlendFrom.Root = CFrame.identity
+			end
 		end
 		entry.ActionActive = false
+		entry.ActionClip = ""
 		return
 	end
 
+	entry.ActionLoop = isLoop
+	entry.ActionSpeed = spd
 	if seq ~= entry.ActionSeq or clipName ~= entry.ActionClip then
+		transition(entry, ACTION_FADE_IN_SECONDS)
 		entry.ActionSeq = seq
 		entry.ActionClip = clipName
 		entry.ActionTime = 0
@@ -278,15 +338,24 @@ local function syncLocoFromAttributes(entry: RigEntry)
 	local rawClip = entry.Model:GetAttribute("KfsLocoClip")
 	local clipName = if typeof(rawClip) == "string" then rawClip else ""
 	local rawSpd = entry.Model:GetAttribute("KfsLocoSpeed")
-	local spd = if typeof(rawSpd) == "number" and rawSpd > 0 then rawSpd else 1
+	local spd = if typeof(rawSpd) == "number" and rawSpd >= 0 then rawSpd else 1
 	entry.LocoSpeed = spd
 
 	if clipName ~= entry.LocoClip then
-		entry.PrevLocoClip = entry.LocoClip
-		entry.PrevLocoTime = entry.LocoTime
+		if not entry.ActionActive then
+			transition(entry, LOCO_BLEND_SECONDS)
+		end
+		local clips = _clipCache[entry.FolderName]
+		local old = clips and clips[entry.LocoClip]
+		local new = clips and clips[clipName]
+		local keepPhase = (entry.LocoClip == "Walk" or entry.LocoClip == "Run")
+			and (clipName == "Walk" or clipName == "Run")
+		entry.LocoTime = if old
+				and new
+				and keepPhase
+			then entry.LocoTime / old.Length * new.Length
+			else 0
 		entry.LocoClip = clipName
-		entry.LocoTime = 0
-		entry.LocoBlend = if entry.PrevLocoClip ~= "" then 0 else 1
 	end
 end
 
@@ -297,6 +366,9 @@ local function untrackModel(model: Model)
 	end
 	for _, conn in ipairs(entry.Conns) do
 		conn:Disconnect()
+	end
+	if entry.StepSound then
+		entry.StepSound:Destroy()
 	end
 	_rigs[model] = nil
 end
@@ -325,10 +397,7 @@ local function trackModel(model: Model)
 		Bones = bones,
 		Conns = {},
 		LocoClip = "",
-		PrevLocoClip = "",
 		LocoTime = 0,
-		PrevLocoTime = 0,
-		LocoBlend = 1,
 		LocoSpeed = 1,
 		ActionClip = "",
 		ActionSeq = 0,
@@ -336,7 +405,10 @@ local function trackModel(model: Model)
 		ActionSpeed = 1,
 		ActionTime = 0,
 		ActionActive = false,
-		ActionWeight = 0,
+		BlendFrom = nil,
+		BlendTime = 0,
+		BlendDuration = 0,
+		LastPosition = nil,
 		StepSound = nil,
 		LastStepTime = 0,
 		LastPose = {},
@@ -452,20 +524,20 @@ local function inspectCandidate(inst: Instance)
 	end)
 end
 
-local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
+local function updateRig(
+	entry: RigEntry,
+	dt: number,
+	camPos: Vector3?,
+	now: number,
+	pausedSeconds: number
+)
 	local root = entry.Model.PrimaryPart or entry.Model:FindFirstChild("HumanoidRootPart")
-	if root ~= nil and root:IsA("BasePart") and camPos ~= nil then
-		if (root.Position - camPos).Magnitude > MAX_RENDER_DISTANCE then
-			return
-		end
-	end
-
-	if
-		entry.FolderName == "Linekeeper66Animations"
-		and Workspace:GetAttribute("Paused") == true
-	then
-		return
-	end
+	local position = if root and root:IsA("BasePart") then root.Position else nil
+	local visible = (
+		not position
+		or not camPos
+		or (position - camPos).Magnitude <= MAX_RENDER_DISTANCE
+	) and entry.Model:GetAttribute("ListenerVisualActive") ~= true
 	local clips = _clipCache[entry.FolderName]
 	if clips == nil then
 		ensureFolderLoaded(entry.FolderName)
@@ -473,26 +545,40 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 	end
 
 	local currClip = if entry.LocoClip ~= "" then clips[entry.LocoClip] else nil
-	local prevClip = if entry.PrevLocoClip ~= "" then clips[entry.PrevLocoClip] else nil
 	local actionClip = if entry.ActionClip ~= "" then clips[entry.ActionClip] else nil
-
+	local from = entry.LastPosition
+	entry.LastPosition = position
 	if currClip ~= nil then
 		local prevPhase = entry.LocoTime / math.max(currClip.Length, 1e-4)
-		entry.LocoTime = (entry.LocoTime + dt * entry.LocoSpeed) % currClip.Length
+		local advance = dt * entry.LocoSpeed
+		local stride = entry.Model:GetAttribute("KfsStride")
+		if typeof(stride) == "number" and stride > 0 and position and from then
+			local delta = position - from
+			local distance = Vector3.new(delta.X, 0, delta.Z).Magnitude
+			advance = if distance < 4 then distance * currClip.Length / stride else 0
+		end
+		if entry.ActionActive and entry.ActionClip == "RunStart" then
+			advance = 0
+			entry.LocoTime = 0
+		end
+		entry.LocoTime = (entry.LocoTime + advance) % currClip.Length
 		local nextPhase = entry.LocoTime / math.max(currClip.Length, 1e-4)
 
 		-- Фазовая синхронизация одиночных one-shot шагов точно в момент касания пола
 		local stepCfg = STEP_SYNC[entry.FolderName]
 		local isMovingLoco = (entry.LocoClip == "Walk" or entry.LocoClip == "Run")
 		if
-			stepCfg ~= nil
+			visible
+			and stepCfg ~= nil
 			and isMovingLoco
 			and entry.LocoSpeed > 0.08
-			and entry.ActionWeight < 0.35
+			and not entry.ActionActive
+			and advance < currClip.Length * 0.5
 			and root ~= nil
 			and root:IsA("BasePart")
 		then
-			local phases = if entry.LocoClip == "Run" then stepCfg.RunPhases else stepCfg.WalkPhases
+			local phases = currClip.Steps
+				or (if entry.LocoClip == "Run" then stepCfg.RunPhases else stepCfg.WalkPhases)
 			local crossed = false
 			for _, ph in ipairs(phases) do
 				if nextPhase >= prevPhase then
@@ -537,62 +623,60 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 			end
 		end
 	end
-	if prevClip ~= nil and entry.LocoBlend < 1 then
-		entry.PrevLocoTime = (entry.PrevLocoTime + dt * entry.LocoSpeed) % prevClip.Length
-		entry.LocoBlend = math.min(1, entry.LocoBlend + dt / LOCO_BLEND_SECONDS)
-		if entry.LocoBlend >= 1 then
-			entry.PrevLocoClip = ""
-		end
-	end
-
 	if entry.ActionActive and actionClip ~= nil then
-		entry.ActionTime += dt * entry.ActionSpeed
+		local started = entry.Model:GetAttribute("KfsActionStartedAt")
+		local pauseBase = entry.Model:GetAttribute("KfsPauseBase")
+		if typeof(started) == "number" then
+			local paused = if typeof(pauseBase) == "number"
+				then math.max(0, pausedSeconds - pauseBase)
+				else 0
+			entry.ActionTime = math.max(0, now - started - paused) * entry.ActionSpeed
+		else
+			entry.ActionTime += dt * entry.ActionSpeed
+		end
 		if entry.ActionLoop then
 			entry.ActionTime = entry.ActionTime % actionClip.Length
-			entry.ActionWeight = math.min(1, entry.ActionWeight + dt / ACTION_FADE_IN_SECONDS)
 		elseif
 			entry.ActionClip == "CrawlWindow"
 			or entry.Model:GetAttribute("KfsActionHoldEnd") == true
 		then
 			entry.ActionTime = math.min(entry.ActionTime, actionClip.Length)
-			entry.ActionWeight = 1
 		elseif entry.ActionTime >= actionClip.Length then
-			entry.ActionTime = actionClip.Length
 			entry.ActionActive = false
-			entry.ActionWeight = math.max(0, entry.ActionWeight - dt / ACTION_FADE_OUT_SECONDS)
-		else
-			entry.ActionWeight = math.min(1, entry.ActionWeight + dt / ACTION_FADE_IN_SECONDS)
+			if entry.ActionClip == "RunStart" then
+				entry.LocoTime = 0
+			end
+			transition(entry, ACTION_FADE_OUT_SECONDS)
 		end
-	elseif entry.ActionWeight > 0 then
-		entry.ActionWeight = math.max(0, entry.ActionWeight - dt / ACTION_FADE_OUT_SECONDS)
 	end
 
-	local blendPrev = prevClip ~= nil and entry.LocoBlend < 1
-	local actW = if actionClip ~= nil then entry.ActionWeight else 0
+	if not visible then
+		entry.BlendFrom = nil
+		table.clear(entry.LastPose)
+		return
+	end
+	local blend = 1
+	if entry.BlendFrom then
+		entry.BlendTime += dt
+		local u = math.min(1, entry.BlendTime / entry.BlendDuration)
+		blend = u * u * (3 - 2 * u)
+		if u >= 1 then
+			entry.BlendFrom = nil
+		end
+	end
 	local posScale = if SCALE_POSITION_FOLDERS[entry.FolderName] then entry.Model:GetScale() else 1
 
 	for boneName, bone in pairs(entry.Bones) do
 		local baseCf = CFrame.identity
-		if currClip ~= nil then
+		local actTrack = if entry.ActionActive and actionClip
+			then actionClip.BoneTracks[boneName]
+			else nil
+		if actTrack then
+			baseCf = sampleTrack(actTrack, entry.ActionTime)
+		elseif currClip ~= nil then
 			local track = currClip.BoneTracks[boneName]
 			if track ~= nil then
 				baseCf = sampleTrack(track, entry.LocoTime)
-			end
-		end
-
-		if blendPrev and prevClip ~= nil then
-			local prevTrack = prevClip.BoneTracks[boneName]
-			if prevTrack ~= nil then
-				local prevCf = sampleTrack(prevTrack, entry.PrevLocoTime)
-				baseCf = prevCf:Lerp(baseCf, entry.LocoBlend)
-			end
-		end
-
-		if actW > 0 and actionClip ~= nil then
-			local actTrack = actionClip.BoneTracks[boneName]
-			if actTrack ~= nil then
-				local actCf = sampleTrack(actTrack, entry.ActionTime)
-				baseCf = baseCf:Lerp(actCf, actW)
 			end
 		end
 
@@ -600,15 +684,9 @@ local function updateRig(entry: RigEntry, dt: number, camPos: Vector3?)
 			baseCf = CFrame.new(baseCf.Position * posScale) * baseCf.Rotation
 		end
 
-		-- Короткий догон только для резких скачков позы (стык цикла, смена/вход в клип):
-		-- плавная анимация ниже порога идёт без задержки и без отдельного Heartbeat.
-		local prevPose = entry.LastPose[boneName]
-		if prevPose ~= nil and dt > 0 then
-			local delta = rotationAngleBetween(prevPose, baseCf)
-			if delta > POSE_STEP_LIMIT_RADIANS then
-				local maxStep = POSE_CATCHUP_RADIANS_PER_SECOND * dt
-				baseCf = prevPose:Lerp(baseCf, math.min(1, maxStep / delta))
-			end
+		local source = entry.BlendFrom and entry.BlendFrom[boneName]
+		if source then
+			baseCf = source:Lerp(baseCf, blend)
 		end
 		entry.LastPose[boneName] = baseCf
 
@@ -651,11 +729,15 @@ function MonsterAnimatorController.Start()
 	)
 
 	_renderConn = RunService.RenderStepped:Connect(function(dt: number)
+		if Workspace:GetAttribute("Paused") then
+			return
+		end
 		local cam = Workspace.CurrentCamera
 		local camPos = if cam ~= nil then cam.CFrame.Position else nil
-		local clampedDt = math.min(dt, 0.1)
+		local now = Workspace:GetServerTimeNow()
+		local paused = tonumber(Workspace:GetAttribute("RoundPausedSeconds")) or 0
 		for _, entry in pairs(_rigs) do
-			updateRig(entry, clampedDt, camPos)
+			updateRig(entry, dt, camPos, now, paused)
 		end
 	end)
 end

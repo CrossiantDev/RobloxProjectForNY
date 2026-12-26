@@ -35,6 +35,7 @@ function RoundClock.SetPaused(value: boolean)
 	if start then
 		pausedSeconds += os.clock() - start
 		pausedAt = nil
+		Workspace:SetAttribute("RoundPausedSeconds", pausedSeconds)
 	else
 		pausedAt = os.clock()
 	end

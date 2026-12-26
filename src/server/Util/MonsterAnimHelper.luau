@@ -66,6 +66,11 @@ function MonsterAnimHelper.Create(
 		end
 	end
 
+	if hasKfs and animFolderName == "Linekeeper66Animations" then
+		-- Idle is derived from the authored window poses when the client parses the folder.
+		kfsClips.Idle = { Loop = true }
+	end
+
 	-- Если модель использует локальные KeyframeSequence (без опубликованных AnimationId),
 	-- убираем серверный Animator, чтобы клиентский MonsterAnimatorController без помех
 	-- управлял Bone.Transform и в лайв-игре.
@@ -147,6 +152,8 @@ function MonsterAnimHelper.Create(
 		if kfsInfo ~= nil then
 			actionSeq += 1
 			activeAction = clipName
+			model:SetAttribute("KfsActionStartedAt", workspace:GetServerTimeNow())
+			model:SetAttribute("KfsPauseBase", workspace:GetAttribute("RoundPausedSeconds") or 0)
 			model:SetAttribute("KfsActionLoop", kfsInfo.Loop)
 			model:SetAttribute("KfsActionSpeed", targetSpeed)
 			model:SetAttribute("KfsActionClip", clipName)
