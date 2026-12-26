@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Станция №66 — переработка анимаций · 27.12.2026</title>
+<meta name="description" content="Оффлайн-галерея Play-кадров и статус этапов переработки анимаций Станции №66.">
+<style>
+:root{
+  --bg:#0a0b0c; --bg-2:#111315; --line:#23272b; --line-2:#33383d;
+  --text:#e9e6df; --muted:#a09c93; --dim:#99958b;
+  --accent:#d69b3c; --ok:#7fc47f; --static:#d9a441; --none:#c9705f;
+  --max:1180px;
+  --f: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --m: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--f);}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:8px;top:8px;background:var(--bg-2);padding:8px 12px;z-index:10}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 20px}
+header.top{border-bottom:1px solid var(--line);padding:56px 0 32px}
+h1{font-size:clamp(28px,5vw,46px);line-height:1.15;margin:0 0 12px;font-weight:650;letter-spacing:-.01em}
+.lede{color:var(--muted);max-width:68ch;margin:0 0 24px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0 0 20px;padding:0;list-style:none;color:var(--muted);font-size:14px}
+.meta b{color:var(--text);font-weight:600}
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
+.badges li{font:13px/1.2 var(--m);border:1px solid var(--line-2);padding:6px 10px;color:var(--muted)}
+.badges b{color:var(--accent);font-weight:600}
+nav.toc{border-bottom:1px solid var(--line);padding:14px 0;font-size:14px}
+nav.toc ol{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0;padding:0;list-style:none}
+nav.toc a{color:var(--muted);text-decoration:none;border-bottom:1px solid transparent}
+nav.toc a:hover{color:var(--text);border-color:var(--line-2)}
+section{padding:48px 0;border-bottom:1px solid var(--line)}
+h2{font-size:clamp(20px,3vw,26px);line-height:1.25;margin:0 0 8px;font-weight:650}
+h3{font-size:15px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:32px 0 12px;font-weight:600}
+p{max-width:72ch;margin:0 0 14px}
+.note{color:var(--muted);font-size:14px;border-left:2px solid var(--line-2);padding-left:14px;margin:0 0 20px;max-width:72ch}
+.legend{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:var(--muted);margin:0 0 16px;padding:0;list-style:none}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px}
+.s-ok{background:var(--ok)} .s-static{background:var(--static)} .s-none{background:var(--none)}
+.tablewrap{overflow-x:auto;border-top:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:14.5px}
+th,td{text-align:left;vertical-align:top;padding:12px 14px 12px 0;border-bottom:1px solid var(--line)}
+thead th{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:600;white-space:nowrap}
+td.num{font-family:var(--m);color:var(--muted);width:3ch;white-space:nowrap}
+td.stage{font-weight:600;width:22ch}
+td.status{width:24ch}
+.chip{display:inline-block;font-size:12px;letter-spacing:.04em;border:1px solid currentColor;padding:2px 8px;color:var(--muted)}
+.chip.ok{color:var(--ok)} .chip.static{color:var(--static)} .chip.none{color:var(--none)}
+td.what{color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:28px 24px;margin:0;padding:0;list-style:none}
+figure{margin:0}
+figure a{display:block;border:1px solid var(--line);background:#000}
+figure img{display:block;width:100%;height:auto;aspect-ratio:738/415;object-fit:cover;background:#000}
+figure a:hover{border-color:var(--accent)}
+figcaption{padding-top:10px;font-size:14px}
+figcaption .zone{display:block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+figcaption .seen{display:block;color:var(--text);margin:2px 0 4px}
+figcaption .origin{display:block;color:var(--muted);font-size:13px}
+.warn figcaption .seen{color:var(--none)}
+.pending{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px 24px;margin:0;padding:0;list-style:none}
+.pending li{border-top:1px solid var(--line-2);padding-top:12px}
+.pending b{display:block;font-weight:600}
+.pending span{display:block;color:var(--muted);font-size:14px}
+.verdicts{margin:0;padding:0;list-style:none;border-top:1px solid var(--line)}
+.verdicts li{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,14ch) minmax(0,1fr);gap:4px 20px;padding:14px 0;border-bottom:1px solid var(--line);font-size:15px}
+.verdicts .who{font-weight:600}
+.verdicts .score{font-family:var(--m);color:var(--muted)}
+.verdicts .why{color:var(--muted)}
+.verdicts .nw{color:var(--none)}
+@media (max-width:640px){
+  .verdicts li{grid-template-columns:1fr}
+  header.top{padding-top:36px}
+  section{padding:36px 0}
+}
+dl.checks{margin:0;display:grid;grid-template-columns:minmax(0,26ch) minmax(0,1fr);gap:0;border-top:1px solid var(--line)}
+dl.checks dt,dl.checks dd{margin:0;padding:12px 14px 12px 0;border-bottom:1px solid var(--line);font-size:14.5px}
+dl.checks dt{color:var(--text);font-weight:600}
+dl.checks dd{color:var(--muted)}
+dl.checks code{font-family:var(--m);font-size:13px;color:var(--text)}
+@media (max-width:640px){dl.checks{grid-template-columns:1fr}dl.checks dt{border-bottom:0;padding-bottom:0}}
+ul.links{margin:0;padding:0;list-style:none;border-top:1px solid var(--line)}
+ul.links li{padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}
+ul.links span{display:block;color:var(--muted);font-size:13px;font-family:var(--m)}
+footer{padding:32px 0 64px;color:var(--dim);font-size:13px}
+dialog{border:1px solid var(--line-2);background:#000;color:var(--text);padding:0;max-width:min(96vw,1100px)}
+dialog::backdrop{background:rgba(0,0,0,.88)}
+dialog img{display:block;width:100%;height:auto}
+dialog .cap{padding:12px 16px;font-size:14px;color:var(--muted)}
+dialog form{margin:0}
+dialog button{position:absolute;top:8px;right:8px;background:var(--bg-2);color:var(--text);border:1px solid var(--line-2);font:14px var(--f);padding:6px 12px;cursor:pointer}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+details{margin-top:24px}
+summary{cursor:pointer;color:var(--muted);padding:8px 0 12px}
+summary:hover,summary:focus-visible{color:var(--accent)}
+.grid+.grid{margin-top:28px}
+.grid li, .checks dd{min-width:0;overflow-wrap:anywhere}
+.zone a{display:inline;border:0;background:none}
+.wrap code{overflow-wrap:anywhere}
+@media(min-width:760px){.grid.pair,.grid:has(>li:nth-child(4):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.wrap{padding:0 14px}.badges li{line-height:1.5}section{padding:30px 0}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">К основному содержимому</a>
+
+<header class="top">
+  <div class="wrap">
+    <h1>Станция №66 — переработка анимаций</h1>
+    <p class="lede">Studio Play · 63 PNG. Сравните поворот Маяка, две камеры захвата и свет в Котельной. Нажмите на кадр, чтобы открыть его целиком. Неудачные ракурсы и пять статичных JPEG вынесены в раскрывающиеся подборки.</p>
+    <ul class="meta">
+      <li>Дата: <b>27.12.2026</b></li>
+      <li>Ветка: <b>codex/station66-playtest</b></li>
+      <li>PlaceId: <b>101400960448860</b></li>
+    </ul>
+    <ul class="badges">
+      <li title="fix(motion): sample authored poses on a shared clock and repair legacy loop seams"><b>cfbe612</b> · 26.12 · общие часы поз, швы циклов</li>
+      <li title="fix(station66): harden reactor tactile input, camera feeds and flashlight view refresh"><b>4db64a5</b> · 26.12 · тактильные механизмы, CCTV, фонарь</li>
+      <li title="wip(station66): checkpoint animation overhaul before Astra creature pass"><b>4867fdd</b> · 26.12 · чекпоинт переработки</li>
+      <li title="fix(reactor66): synchronize predator strikes, paired grips and Beacon cues"><b>e55f0d4</b> · 27.12 · удары, парные захваты, сигналы Маяка</li>
+      <li title="fix(boss66): align attack geometry and timers with arena mechanics"><b>5909d82</b> · 27.12 · геометрия и тайминги арены</li>
+      <li title="fix(station66): prevent recursive ZonePlus require and record animation readiness"><b>a1f45be</b> · 27.12 · блокер загрузки ZonePlus</li>
+      <li title="fix(archive): crossfade crouch idle seam and ease camera offset"><b>1547d87</b> · 27.12 · шов CrouchIdle, CameraOffset</li>
+      <li title="fix(station66): visible Listener steps, CrouchIdle loop, Boiler stride, turbine hint"><b>2276ff3</b> · 27.12 · шаги Слушателя, шаг Котельщика</li>
+      <li><b>e2bc30f</b> · 27.12 · ListenerVisual и треки приседа</li>
+      <li><b>664ccbd</b> · 27.12 · свет реактора и линзы Маяка</li>
+    </ul>
+  </div>
+</header>
+
+
+<nav class="toc" aria-label="Разделы"><div class="wrap"><ol>
+  <li><a href="#status">Статус этапов</a></li>
+  <li><a href="#beacon">Маяк</a></li>
+  <li><a href="#boiler">Котельщик</a></li>
+  <li><a href="#linekeeper">Обходчик</a></li>
+  <li><a href="#archive">Архивариус и присед</a></li>
+  <li><a href="#listener">Слушатель</a></li>
+  <li><a href="#boss">Дежурный и арена</a></li>
+  <li><a href="#eel">Угорь</a></li>
+  <li><a href="#verdicts">Вердикты</a></li>
+  <li><a href="#checks">Проверки</a></li>
+  <li><a href="#links">Документы</a></li>
+</ol></div></nav>
+<main id="main">
+
+<section id="status"><div class="wrap">
+  <h2>Статус этапов</h2>
+  <p class="note">Одиночные сцены с тестовым запуском раундов. Статус относится только к названной проверке. <a href="status.md">Методика и ограничения</a>.</p>
+  <div class="tablewrap"><table>
+    <caption class="skip">Матрица готовности этапов 1–12</caption>
+    <thead><tr><th scope="col">№</th><th scope="col">Этап</th><th scope="col">Статус</th><th scope="col">Наблюдение и границы проверки</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td class="stage">Общая система анимаций</td><td class="status"><span class="chip static">Play · частично</span></td><td class="what">Проверены смена клипов Маяка и переходы приседа. Швы Walk/Run 38,66° → 0° — прежний замер в Edit. Живой FPS и пауза не измерялись.</td></tr>
+      <tr><td class="num">2</td><td class="stage">Маяк</td><td class="status"><span class="chip ok">Play · Peek → бег</span></td><td class="what">Доворот и усиление линз на 1,567 с, RunStart на 1,851 с. Линзы различимы. Убийство у стены, звук и отмена оглушением не проверены.</td></tr>
+      <tr><td class="num">3</td><td class="stage">Финишеры Обходчика и Архивариуса</td><td class="status"><span class="chip ok">Play · оба удара</span></td><td class="what">Получены FinisherStart и FinisherImpact в обеих сценах. Различаются позы, ракурс камеры жертвы и момент удара. Наблюдатель и отмена не проверены.</td></tr>
+      <tr><td class="num">4</td><td class="stage">Архивариус: патруль и слух</td><td class="status"><span class="chip static">Play · частично</span></td><td class="what">Монстр в зале и в поле зрения игрока. Listen 1,6 с, его прерывание и прежний одиночный скачок 54° не перепроверены.</td></tr>
+      <tr><td class="num">5</td><td class="stage">Обходчик: окна</td><td class="status"><span class="chip static">Статически</span></td><td class="what">Сглажен замах LeftForeArm, cancelCrawl вызывается до PivotTo. Кадры во дворе и доме не подтверждают контакт рук с рамой или прерывание пролезания.</td></tr>
+      <tr><td class="num">6</td><td class="stage">Угорь</td><td class="status"><span class="chip static">Play · только вид</span></td><td class="what">Видны тело и плавники, но QA-свет пересвечивает кожу. Рывок 8,5 studs проверен в Lune, не в Play. Нужны боковой ракурс, захват и тест решёток.</td></tr>
+      <tr><td class="num">7</td><td class="stage">Котельщик</td><td class="status"><span class="chip ok">Play · свет и шаг</span></td><td class="what">KfsStride = 4,4 при ходьбе. После 664ccbd видны топка, ступни и ключ. Скольжение, бег с шагом 8,45, удар и восстановление не измерялись.</td></tr>
+      <tr><td class="num">8</td><td class="stage">Слушатель</td><td class="status"><span class="chip ok">Play · клиент</span></td><td class="what">ListenerVisual создан из 16 частей, BodyMesh локально скрыт, Finisher достигнут. Бирюзовая фигура — эхо жертвы. Шаги ног и отмена у ворот отдельно не проверены.</td></tr>
+      <tr><td class="num">9</td><td class="stage">Дежурный и арена</td><td class="status"><span class="chip ok">Play · фаза 1</span></td><td class="what">Падение, FloorHammer → Impact → PhaseReset и луч ScanSweep сняты или зафиксированы событиями. WallBlade — только событие. Claw и Surge не проверены.</td></tr>
+      <tr><td class="num">10</td><td class="stage">Игроки и камеры</td><td class="status"><span class="chip ok">Play · присед</span></td><td class="what">Замкнутый CrouchIdle применён: 511 кадров, 15 суставов, максимум 7,96° за кадр вместо скачка 61°. Не проверены все режимы скримеров и камеры.</td></tr>
+      <tr><td class="num">11</td><td class="stage">Остальные анимации</td><td class="status"><span class="chip static">Play · частично</span></td><td class="what">Проверено включение фонаря и перемещение между зонами через тестовые команды. CCTV, турбина, портреты, подарки и финал не перепроверены.</td></tr>
+      <tr><td class="num">12</td><td class="stage">Интеграция и визуал</td><td class="status"><span class="chip ok">Play · запуск</span></td><td class="what">После исправления ZonePlus стартуют сервер и клиент. Кадры и ограничения собраны в галерее. Сквозной прогон смены не выполнялся.</td></tr>
+    </tbody></table></div>
+</div></section>
+
+<section id="beacon"><div class="wrap">
+  <h2>Маяк</h2>
+  <p class="note">Электрощитовая · 664ccbd. Три конуса теперь слабее у линз. На первых двух кадрах виден доворот до разгона. Надпись о прибытии частично закрывает верх головы. Точные времена взяты из клиентского лога, не из изображения.</p>
+  <h3>От взгляда в сторону до погони</h3>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/beacon_turn.png" data-caption="Peek: голова повёрнута в сторону, ноги остаются на месте. · Studio Play · свободная камера, штатный свет, фонарь выключен"><img src="shots/beacon_turn.png" width="738" height="415" loading="lazy" alt="Peek: голова повёрнута в сторону, ноги остаются на месте."></a>
+      <figcaption><span class="zone">beacon_turn</span><span class="seen">Peek: голова повёрнута в сторону, ноги остаются на месте.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь выключен</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_click.png" data-caption="Поздний Peek: линзы разворачиваются к цели. Кадр около сигнала, не замер звука. · Studio Play · свободная камера, штатный свет, фонарь выключен"><img src="shots/beacon_click.png" width="738" height="415" loading="lazy" alt="Поздний Peek: линзы разворачиваются к цели. Кадр около сигнала, не замер звука."></a>
+      <figcaption><span class="zone">beacon_click</span><span class="seen">Поздний Peek: линзы разворачиваются к цели. Кадр около сигнала, не замер звука.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь выключен</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_runstart.png" data-caption="RunStart: три линзы направлены вперёд, одна нога приподнята. · Studio Play · свободная камера, штатный свет, фонарь выключен"><img src="shots/beacon_runstart.png" width="738" height="415" loading="lazy" alt="RunStart: три линзы направлены вперёд, одна нога приподнята."></a>
+      <figcaption><span class="zone">beacon_runstart</span><span class="seen">RunStart: три линзы направлены вперёд, одна нога приподнята.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь выключен</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_run.png" data-caption="Погоня: широкий шаг мимо щита. Фонарь игрока выключен. · Studio Play · свободная камера, штатный свет, фонарь выключен"><img src="shots/beacon_run.png" width="738" height="415" loading="lazy" alt="Погоня: широкий шаг мимо щита. Фонарь игрока выключен."></a>
+      <figcaption><span class="zone">beacon_run</span><span class="seen">Погоня: широкий шаг мимо щита. Фонарь игрока выключен.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь выключен</span></figcaption>
+    </figure></li>
+  </ul>
+  <h3>До настройки конусов</h3>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/beacon_stance.png" data-caption="Стойка: силуэт и направление лучей читаются. · Studio Play · свободная камера + QA-свет"><img src="shots/beacon_stance.png" width="738" height="415" loading="lazy" alt="Стойка: силуэт и направление лучей читаются."></a>
+      <figcaption><span class="zone">beacon_stance</span><span class="seen">Стойка: силуэт и направление лучей читаются.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_peek.png" data-caption="Ранний снимок Peek: конусы накладываются на линзы. · Studio Play · свободная камера + QA-свет"><img src="shots/beacon_peek.png" width="738" height="415" loading="lazy" alt="Ранний снимок Peek: конусы накладываются на линзы."></a>
+      <figcaption><span class="zone">beacon_peek</span><span class="seen">Ранний снимок Peek: конусы накладываются на линзы.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_chase_near.png" data-caption="Погоня сбоку: в створе ограждение, луч уходит в пол. · Studio Play · свободная камера + QA-свет"><img src="shots/beacon_chase_near.png" width="738" height="415" loading="lazy" alt="Погоня сбоку: в створе ограждение, луч уходит в пол."></a>
+      <figcaption><span class="zone">beacon_chase_near</span><span class="seen">Погоня сбоку: в створе ограждение, луч уходит в пол.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+  </ul>
+  <details><summary>Контрольные дальние планы без читаемой фигуры · 3</summary>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/beacon_far_a.png" data-caption="Дальний план A: фигура неразличима. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/beacon_far_a.png" width="738" height="415" loading="lazy" alt="Дальний план A: фигура неразличима."></a>
+      <figcaption><span class="zone">beacon_far_a</span><span class="seen">Дальний план A: фигура неразличима.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_far_b.png" data-caption="Дальний план B: фигура неразличима. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/beacon_far_b.png" width="738" height="415" loading="lazy" alt="Дальний план B: фигура неразличима."></a>
+      <figcaption><span class="zone">beacon_far_b</span><span class="seen">Дальний план B: фигура неразличима.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_far_c.png" data-caption="Дальний план C: фигура неразличима. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/beacon_far_c.png" width="738" height="415" loading="lazy" alt="Дальний план C: фигура неразличима."></a>
+      <figcaption><span class="zone">beacon_far_c</span><span class="seen">Дальний план C: фигура неразличима.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+  </ul>
+  </details>
+  <details><summary>Историческая раскадровка — движение не подтверждает · 5</summary>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/beacon_chase_f1.jpg" data-caption="Кадр 1 из статичного ролика: пустой коридор. · Прежняя запись Studio Play · ракурс и свет не задокументированы"><img src="shots/beacon_chase_f1.jpg" width="738" height="415" loading="lazy" alt="Кадр 1 из статичного ролика: пустой коридор."></a>
+      <figcaption><span class="zone">beacon_chase_f1</span><span class="seen">Кадр 1 из статичного ролика: пустой коридор.</span><span class="origin">Прежняя запись Studio Play · ракурс и свет не задокументированы</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_chase_f2.jpg" data-caption="Кадр 2 из статичного ролика: пустой коридор. · Прежняя запись Studio Play · ракурс и свет не задокументированы"><img src="shots/beacon_chase_f2.jpg" width="738" height="415" loading="lazy" alt="Кадр 2 из статичного ролика: пустой коридор."></a>
+      <figcaption><span class="zone">beacon_chase_f2</span><span class="seen">Кадр 2 из статичного ролика: пустой коридор.</span><span class="origin">Прежняя запись Studio Play · ракурс и свет не задокументированы</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_chase_f3.jpg" data-caption="Кадр 3 из статичного ролика: пустой коридор. · Прежняя запись Studio Play · ракурс и свет не задокументированы"><img src="shots/beacon_chase_f3.jpg" width="738" height="415" loading="lazy" alt="Кадр 3 из статичного ролика: пустой коридор."></a>
+      <figcaption><span class="zone">beacon_chase_f3</span><span class="seen">Кадр 3 из статичного ролика: пустой коридор.</span><span class="origin">Прежняя запись Studio Play · ракурс и свет не задокументированы</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_chase_f4.jpg" data-caption="Кадр 4 из статичного ролика: пустой коридор. · Прежняя запись Studio Play · ракурс и свет не задокументированы"><img src="shots/beacon_chase_f4.jpg" width="738" height="415" loading="lazy" alt="Кадр 4 из статичного ролика: пустой коридор."></a>
+      <figcaption><span class="zone">beacon_chase_f4</span><span class="seen">Кадр 4 из статичного ролика: пустой коридор.</span><span class="origin">Прежняя запись Studio Play · ракурс и свет не задокументированы</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/beacon_chase_f5.jpg" data-caption="Кадр 5 из статичного ролика: пустой коридор. · Прежняя запись Studio Play · ракурс и свет не задокументированы"><img src="shots/beacon_chase_f5.jpg" width="738" height="415" loading="lazy" alt="Кадр 5 из статичного ролика: пустой коридор."></a>
+      <figcaption><span class="zone">beacon_chase_f5</span><span class="seen">Кадр 5 из статичного ролика: пустой коридор.</span><span class="origin">Прежняя запись Studio Play · ракурс и свет не задокументированы</span></figcaption>
+    </figure></li>
+  </ul>
+  </details>
+</div></section>
+
+<section id="boiler"><div class="wrap">
+  <h2>Котельщик</h2>
+  <p class="note">Котельная · 664ccbd. «Фонарь 100%» показывает заряд. До нажатия F штатный ViewFlashlight был выключен. Новые снимки сделаны без QA-света; положение модели и фон меняются — это не сравнение экспозиции при одинаковых условиях.</p>
+  <h3>Штатная сцена · фонарь выключен и включён</h3>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/boiler_embers.png" data-caption="Без луча видны топка, маска и нижний край ключа. · Studio Play · свободная камера, штатный свет, фонарь выключен"><img src="shots/boiler_embers.png" width="738" height="415" loading="lazy" alt="Без луча видны топка, маска и нижний край ключа."></a>
+      <figcaption><span class="zone">boiler_embers</span><span class="seen">Без луча видны топка, маска и нижний край ключа.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь выключен</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_unlit_front.png" data-caption="Вид спереди без луча камеры. Силуэт отделяется от кирпичной стены. · Studio Play · свободная камера, ViewFlashlight у камеры выключен"><img src="shots/boiler_unlit_front.png" width="738" height="415" loading="lazy" alt="Вид спереди без луча камеры. Силуэт отделяется от кирпичной стены."></a>
+      <figcaption><span class="zone">boiler_unlit_front</span><span class="seen">Вид спереди без луча камеры. Силуэт отделяется от кирпичной стены.</span><span class="origin">Studio Play · свободная камера, ViewFlashlight у камеры выключен</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_flash_front.png" data-caption="После F: фигура целиком, в кадре обе ступни и ключ. · Studio Play · свободная камера, штатный свет, фонарь включён (F)"><img src="shots/boiler_flash_front.png" width="738" height="415" loading="lazy" alt="После F: фигура целиком, в кадре обе ступни и ключ."></a>
+      <figcaption><span class="zone">boiler_flash_front</span><span class="seen">После F: фигура целиком, в кадре обе ступни и ключ.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь включён (F)</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_flash_stride.png" data-caption="Шаг в три четверти: видны опорная стопа и головка ключа. · Studio Play · свободная камера, штатный свет, фонарь включён (F)"><img src="shots/boiler_flash_stride.png" width="738" height="415" loading="lazy" alt="Шаг в три четверти: видны опорная стопа и головка ключа."></a>
+      <figcaption><span class="zone">boiler_flash_stride</span><span class="seen">Шаг в три четверти: видны опорная стопа и головка ключа.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь включён (F)</span></figcaption>
+    </figure></li>
+  </ul>
+  <details><summary>Контроль перекрытий после правки · 5</summary>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/boiler_lever_occluded_a.png" data-caption="Рычаг перед камерой закрывает грудь и лицо. · Studio Play · свободная камера, тест эмиттера вне кадра, без QA-света"><img src="shots/boiler_lever_occluded_a.png" width="738" height="415" loading="lazy" alt="Рычаг перед камерой закрывает грудь и лицо."></a>
+      <figcaption><span class="zone">boiler_lever_occluded_a</span><span class="seen">Рычаг перед камерой закрывает грудь и лицо.</span><span class="origin">Studio Play · свободная камера, тест эмиттера вне кадра, без QA-света</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_lever_occluded_b.png" data-caption="Крепление рычага снова перекрывает силуэт. · Studio Play · свободная камера, тест эмиттера вне кадра, без QA-света"><img src="shots/boiler_lever_occluded_b.png" width="738" height="415" loading="lazy" alt="Крепление рычага снова перекрывает силуэт."></a>
+      <figcaption><span class="zone">boiler_lever_occluded_b</span><span class="seen">Крепление рычага снова перекрывает силуэт.</span><span class="origin">Studio Play · свободная камера, тест эмиттера вне кадра, без QA-света</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_flash_occluded.png" data-caption="С фонарём видна фактура, но стойка перекрывает правую половину. · Studio Play · свободная камера, штатный свет, фонарь включён (F)"><img src="shots/boiler_flash_occluded.png" width="738" height="415" loading="lazy" alt="С фонарём видна фактура, но стойка перекрывает правую половину."></a>
+      <figcaption><span class="zone">boiler_flash_occluded</span><span class="seen">С фонарём видна фактура, но стойка перекрывает правую половину.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь включён (F)</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_pillar_on.png" data-caption="Колонна перекрывает обзор при включённом фонаре. · Studio Play · свободная камера, штатный свет, фонарь включён (F)"><img src="shots/boiler_pillar_on.png" width="738" height="415" loading="lazy" alt="Колонна перекрывает обзор при включённом фонаре."></a>
+      <figcaption><span class="zone">boiler_pillar_on</span><span class="seen">Колонна перекрывает обзор при включённом фонаре.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь включён (F)</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_pillar_off.png" data-caption="После второго F колонна остаётся перед камерой. · Studio Play · свободная камера, штатный свет, фонарь выключен"><img src="shots/boiler_pillar_off.png" width="738" height="415" loading="lazy" alt="После второго F колонна остаётся перед камерой."></a>
+      <figcaption><span class="zone">boiler_pillar_off</span><span class="seen">После второго F колонна остаётся перед камерой.</span><span class="origin">Studio Play · свободная камера, штатный свет, фонарь выключен</span></figcaption>
+    </figure></li>
+  </ul>
+  </details>
+  <details><summary>До правки · дополнительная подсветка · 3</summary>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/boiler_lit_1.png" data-caption="Монстр у вентиля, ступни обрезаны. · Studio Play · свободная камера + QA-свет"><img src="shots/boiler_lit_1.png" width="738" height="415" loading="lazy" alt="Монстр у вентиля, ступни обрезаны."></a>
+      <figcaption><span class="zone">boiler_lit_1</span><span class="seen">Монстр у вентиля, ступни обрезаны.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_lit_2.png" data-caption="Крупный план сбоку, ключ читается слабо. · Studio Play · свободная камера + QA-свет"><img src="shots/boiler_lit_2.png" width="738" height="415" loading="lazy" alt="Крупный план сбоку, ключ читается слабо."></a>
+      <figcaption><span class="zone">boiler_lit_2</span><span class="seen">Крупный план сбоку, ключ читается слабо.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_lit_3.png" data-caption="Колонна закрывает монстра. · Studio Play · свободная камера + QA-свет"><img src="shots/boiler_lit_3.png" width="738" height="415" loading="lazy" alt="Колонна закрывает монстра."></a>
+      <figcaption><span class="zone">boiler_lit_3</span><span class="seen">Колонна закрывает монстра.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+  </ul>
+  </details>
+  <details><summary>До правки · проваленные тени · 4</summary>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/boiler_1.png" data-caption="План 1: почти чёрная зона, заряд не доказывает, что луч включён. · Studio Play · свободная камера, без QA-света, состояние луча не записано"><img src="shots/boiler_1.png" width="738" height="415" loading="lazy" alt="План 1: почти чёрная зона, заряд не доказывает, что луч включён."></a>
+      <figcaption><span class="zone">boiler_1</span><span class="seen">План 1: почти чёрная зона, заряд не доказывает, что луч включён.</span><span class="origin">Studio Play · свободная камера, без QA-света, состояние луча не записано</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_2.png" data-caption="План 2: почти чёрная зона, заряд не доказывает, что луч включён. · Studio Play · свободная камера, без QA-света, состояние луча не записано"><img src="shots/boiler_2.png" width="738" height="415" loading="lazy" alt="План 2: почти чёрная зона, заряд не доказывает, что луч включён."></a>
+      <figcaption><span class="zone">boiler_2</span><span class="seen">План 2: почти чёрная зона, заряд не доказывает, что луч включён.</span><span class="origin">Studio Play · свободная камера, без QA-света, состояние луча не записано</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_3.png" data-caption="План 3: почти чёрная зона, заряд не доказывает, что луч включён. · Studio Play · свободная камера, без QA-света, состояние луча не записано"><img src="shots/boiler_3.png" width="738" height="415" loading="lazy" alt="План 3: почти чёрная зона, заряд не доказывает, что луч включён."></a>
+      <figcaption><span class="zone">boiler_3</span><span class="seen">План 3: почти чёрная зона, заряд не доказывает, что луч включён.</span><span class="origin">Studio Play · свободная камера, без QA-света, состояние луча не записано</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boiler_4_move.png" data-caption="Кадр в движении, фигура неразличима. · Studio Play · свободная камера, без QA-света, состояние луча не записано"><img src="shots/boiler_4_move.png" width="738" height="415" loading="lazy" alt="Кадр в движении, фигура неразличима."></a>
+      <figcaption><span class="zone">boiler_4_move</span><span class="seen">Кадр в движении, фигура неразличима.</span><span class="origin">Studio Play · свободная камера, без QA-света, состояние луча не записано</span></figcaption>
+    </figure></li>
+  </ul>
+  </details>
+</div></section>
+
+<section id="linekeeper"><div class="wrap">
+  <h2>Обходчик</h2>
+  <p class="note">Дом · игрок перемещён к Обходчику во дворе. Для читаемости тёмной сцены добавлен временный свет у головы игрока. Ракурс задаёт игровая камера жертвы, а не оператор.</p>
+  <h3>Finisher · удар примерно через 0,83 с</h3>
+  <ul class="grid pair">
+    <li><figure>
+      <a href="shots/linekeeper_finisher_1.png" data-caption="Обходчик тянет руки перед собой, череп виден в профиль. · Studio Play · камера жертвы, фонарь + QA-свет"><img src="shots/linekeeper_finisher_1.png" width="738" height="415" loading="lazy" alt="Обходчик тянет руки перед собой, череп виден в профиль."></a>
+      <figcaption><span class="zone">linekeeper_finisher_1</span><span class="seen">Обходчик тянет руки перед собой, череп виден в профиль.</span><span class="origin">Studio Play · камера жертвы, фонарь + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/linekeeper_finisher_2.png" data-caption="После удара голова опущена. Внизу появился отсчёт обморожения. · Studio Play · камера жертвы, фонарь + QA-свет"><img src="shots/linekeeper_finisher_2.png" width="738" height="415" loading="lazy" alt="После удара голова опущена. Внизу появился отсчёт обморожения."></a>
+      <figcaption><span class="zone">linekeeper_finisher_2</span><span class="seen">После удара голова опущена. Внизу появился отсчёт обморожения.</span><span class="origin">Studio Play · камера жертвы, фонарь + QA-свет</span></figcaption>
+    </figure></li>
+  </ul>
+  <h3>Ранние планы дома</h3>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/linekeeper_1.png" data-caption="Обходчик в комнате, внизу сообщение о замерзании команды. · Studio Play · свободная камера + QA-свет"><img src="shots/linekeeper_1.png" width="738" height="415" loading="lazy" alt="Обходчик в комнате, внизу сообщение о замерзании команды."></a>
+      <figcaption><span class="zone">linekeeper_1</span><span class="seen">Обходчик в комнате, внизу сообщение о замерзании команды.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/linekeeper_2.png" data-caption="Фигура на светлом фоне у стены, камера поднята над полом. · Studio Play · свободная камера + QA-свет"><img src="shots/linekeeper_2.png" width="738" height="415" loading="lazy" alt="Фигура на светлом фоне у стены, камера поднята над полом."></a>
+      <figcaption><span class="zone">linekeeper_2</span><span class="seen">Фигура на светлом фоне у стены, камера поднята над полом.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/linekeeper_3.png" data-caption="Силуэт сбоку у мебели; контакт с окном не виден. · Studio Play · свободная камера + QA-свет"><img src="shots/linekeeper_3.png" width="738" height="415" loading="lazy" alt="Силуэт сбоку у мебели; контакт с окном не виден."></a>
+      <figcaption><span class="zone">linekeeper_3</span><span class="seen">Силуэт сбоку у мебели; контакт с окном не виден.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+  </ul>
+  <details><summary>Пустой ракурс · 1</summary>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/linekeeper_pov.png" data-caption="Интерьер дома без Обходчика. · Studio Play · POV игрока"><img src="shots/linekeeper_pov.png" width="738" height="415" loading="lazy" alt="Интерьер дома без Обходчика."></a>
+      <figcaption><span class="zone">linekeeper_pov</span><span class="seen">Интерьер дома без Обходчика.</span><span class="origin">Studio Play · POV игрока</span></figcaption>
+    </figure></li>
+  </ul>
+  </details>
+</div></section>
+
+<section id="archive"><div class="wrap">
+  <h2>Архивариус и присед</h2>
+  <p class="note">Архив · камера жертвы и поза отличаются от сцены во дворе. FinisherImpact получен в обеих сценах. Для запуска захвата игрока переместили к монстру.</p>
+  <h3>Finisher · удар примерно через 1,23 с</h3>
+  <ul class="grid pair">
+    <li><figure>
+      <a href="shots/archive_finisher_1.png" data-caption="Камера смотрит на маску сбоку, руки разведены. · Studio Play · камера жертвы, штатный свет"><img src="shots/archive_finisher_1.png" width="738" height="415" loading="lazy" alt="Камера смотрит на маску сбоку, руки разведены."></a>
+      <figcaption><span class="zone">archive_finisher_1</span><span class="seen">Камера смотрит на маску сбоку, руки разведены.</span><span class="origin">Studio Play · камера жертвы, штатный свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/archive_finisher_2.png" data-caption="Архивариус наклоняется и сводит вытянутые руки перед собой. · Studio Play · камера жертвы, штатный свет"><img src="shots/archive_finisher_2.png" width="738" height="415" loading="lazy" alt="Архивариус наклоняется и сводит вытянутые руки перед собой."></a>
+      <figcaption><span class="zone">archive_finisher_2</span><span class="seen">Архивариус наклоняется и сводит вытянутые руки перед собой.</span><span class="origin">Studio Play · камера жертвы, штатный свет</span></figcaption>
+    </figure></li>
+  </ul>
+  <h3>Монстр между стеллажами</h3>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/archive_monster_1.png" data-caption="Архивариус у лестницы, фигура в полный рост. · Studio Play · свободная камера + QA-свет"><img src="shots/archive_monster_1.png" width="738" height="415" loading="lazy" alt="Архивариус у лестницы, фигура в полный рост."></a>
+      <figcaption><span class="zone">archive_monster_1</span><span class="seen">Архивариус у лестницы, фигура в полный рост.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/archive_monster_3.png" data-caption="Шаг между стеллажами, справа край колонны. · Studio Play · свободная камера + QA-свет"><img src="shots/archive_monster_3.png" width="738" height="415" loading="lazy" alt="Шаг между стеллажами, справа край колонны."></a>
+      <figcaption><span class="zone">archive_monster_3</span><span class="seen">Шаг между стеллажами, справа край колонны.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/archive_pov_monster.png" data-caption="Архивариус слева от игрока, часть фигуры скрыта HUD. · Studio Play · POV игрока"><img src="shots/archive_pov_monster.png" width="738" height="415" loading="lazy" alt="Архивариус слева от игрока, часть фигуры скрыта HUD."></a>
+      <figcaption><span class="zone">archive_pov_monster</span><span class="seen">Архивариус слева от игрока, часть фигуры скрыта HUD.</span><span class="origin">Studio Play · POV игрока</span></figcaption>
+    </figure></li>
+  </ul>
+  <h3>Присед и высота камеры</h3>
+  <ul class="grid pair">
+    <li><figure>
+      <a href="shots/archive_crouch_idle.png" data-caption="«Тихо • присед» и «Встать» подтверждают режим. Шов измерен по суставам, а не по снимку. · Studio Play · POV игрока"><img src="shots/archive_crouch_idle.png" width="738" height="415" loading="lazy" alt="«Тихо • присед» и «Встать» подтверждают режим. Шов измерен по суставам, а не по снимку."></a>
+      <figcaption><span class="zone">archive_crouch_idle</span><span class="seen">«Тихо • присед» и «Встать» подтверждают режим. Шов измерен по суставам, а не по снимку.</span><span class="origin">Studio Play · POV игрока</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/archive_pov_2.png" data-caption="Общий вид зала при ходьбе, до приседа. Ракурс не идентичен первому кадру. · Studio Play · POV игрока"><img src="shots/archive_pov_2.png" width="738" height="415" loading="lazy" alt="Общий вид зала при ходьбе, до приседа. Ракурс не идентичен первому кадру."></a>
+      <figcaption><span class="zone">archive_pov_2</span><span class="seen">Общий вид зала при ходьбе, до приседа. Ракурс не идентичен первому кадру.</span><span class="origin">Studio Play · POV игрока</span></figcaption>
+    </figure></li>
+  </ul>
+  <details><summary>Перекрытия и пустые планы · 5</summary>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/archive_monster_2.png" data-caption="Деревянная полка полностью перекрывает монстра. · Studio Play · свободная камера + QA-свет"><img src="shots/archive_monster_2.png" width="738" height="415" loading="lazy" alt="Деревянная полка полностью перекрывает монстра."></a>
+      <figcaption><span class="zone">archive_monster_2</span><span class="seen">Деревянная полка полностью перекрывает монстра.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/archive_pov_1.png" data-caption="Взгляд в сторону пола и стеллажа. · Studio Play · POV игрока"><img src="shots/archive_pov_1.png" width="738" height="415" loading="lazy" alt="Взгляд в сторону пола и стеллажа."></a>
+      <figcaption><span class="zone">archive_pov_1</span><span class="seen">Взгляд в сторону пола и стеллажа.</span><span class="origin">Studio Play · POV игрока</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/archive_lit_1.png" data-caption="Кадр 1: видны только фон и HUD. · Studio Play · свободная камера + QA-свет"><img src="shots/archive_lit_1.png" width="738" height="415" loading="lazy" alt="Кадр 1: видны только фон и HUD."></a>
+      <figcaption><span class="zone">archive_lit_1</span><span class="seen">Кадр 1: видны только фон и HUD.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/archive_lit_2.png" data-caption="Кадр 2: видны только фон и HUD. · Studio Play · свободная камера + QA-свет"><img src="shots/archive_lit_2.png" width="738" height="415" loading="lazy" alt="Кадр 2: видны только фон и HUD."></a>
+      <figcaption><span class="zone">archive_lit_2</span><span class="seen">Кадр 2: видны только фон и HUD.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/archive_lit_3.png" data-caption="Кадр 3: видны только фон и HUD. · Studio Play · свободная камера + QA-свет"><img src="shots/archive_lit_3.png" width="738" height="415" loading="lazy" alt="Кадр 3: видны только фон и HUD."></a>
+      <figcaption><span class="zone">archive_lit_3</span><span class="seen">Кадр 3: видны только фон и HUD.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+  </ul>
+  </details>
+</div></section>
+
+<section id="listener"><div class="wrap">
+  <h2>Слушатель</h2>
+  <p class="note">Склад · клиентский прогон тестера после e2bc30f. Созданы 16 частей ListenerVisual; исходный BodyMesh скрыт локально. Бирюзовый силуэт в руках — ListenerEcho, на который ListenerGrab.lightEcho накладывает Highlight. Это не свидетельство потери текстур Слушателя.</p>
+  <h3>Составная модель и эхо жертвы</h3>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/listener_fixed_pov.png" data-caption="Видны маска, рука и контур эха в момент захвата. · Studio Play · тестер, POV; доп. свет не указан"><img src="shots/listener_fixed_pov.png" width="738" height="415" loading="lazy" alt="Видны маска, рука и контур эха в момент захвата."></a>
+      <figcaption><span class="zone">listener_fixed_pov</span><span class="seen">Видны маска, рука и контур эха в момент захвата.</span><span class="origin">Studio Play · тестер, POV; доп. свет не указан</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/listener_fixed_1.png" data-caption="За силуэтом жертвы читаются текстуры торса и рукава. · Studio Play · тестер, внешний ракурс; доп. свет не указан"><img src="shots/listener_fixed_1.png" width="738" height="415" loading="lazy" alt="За силуэтом жертвы читаются текстуры торса и рукава."></a>
+      <figcaption><span class="zone">listener_fixed_1</span><span class="seen">За силуэтом жертвы читаются текстуры торса и рукава.</span><span class="origin">Studio Play · тестер, внешний ракурс; доп. свет не указан</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/listener_fixed_2.png" data-caption="Второй ракурс захвата: контур эха сохраняется на фоне руки. · Studio Play · тестер, внешний ракурс; доп. свет не указан"><img src="shots/listener_fixed_2.png" width="738" height="415" loading="lazy" alt="Второй ракурс захвата: контур эха сохраняется на фоне руки."></a>
+      <figcaption><span class="zone">listener_fixed_2</span><span class="seen">Второй ракурс захвата: контур эха сохраняется на фоне руки.</span><span class="origin">Studio Play · тестер, внешний ракурс; доп. свет не указан</span></figcaption>
+    </figure></li>
+  </ul>
+  <h3>До исправления активации</h3>
+  <ul class="grid pair">
+    <li><figure>
+      <a href="shots/listener_3.png" data-caption="Слушатель у скамьи. Сам кадр не доказывает активацию ListenerVisual. · Studio Play · свободная камера + QA-свет"><img src="shots/listener_3.png" width="738" height="415" loading="lazy" alt="Слушатель у скамьи. Сам кадр не доказывает активацию ListenerVisual."></a>
+      <figcaption><span class="zone">listener_3</span><span class="seen">Слушатель у скамьи. Сам кадр не доказывает активацию ListenerVisual.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/listener_pov.png" data-caption="Старая съёмка: похожий тёмный силуэт уже был виден в руках. · Studio Play · POV игрока"><img src="shots/listener_pov.png" width="738" height="415" loading="lazy" alt="Старая съёмка: похожий тёмный силуэт уже был виден в руках."></a>
+      <figcaption><span class="zone">listener_pov</span><span class="seen">Старая съёмка: похожий тёмный силуэт уже был виден в руках.</span><span class="origin">Studio Play · POV игрока</span></figcaption>
+    </figure></li>
+  </ul>
+  <details><summary>Закрытые планы склада · 2</summary>
+  <ul class="grid pair">
+    <li><figure>
+      <a href="shots/listener_1.png" data-caption="Камера упёрлась в тёмную поверхность. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/listener_1.png" width="738" height="415" loading="lazy" alt="Камера упёрлась в тёмную поверхность."></a>
+      <figcaption><span class="zone">listener_1</span><span class="seen">Камера упёрлась в тёмную поверхность.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/listener_2.png" data-caption="Вместо монстра — крупный план металла. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/listener_2.png" width="738" height="415" loading="lazy" alt="Вместо монстра — крупный план металла."></a>
+      <figcaption><span class="zone">listener_2</span><span class="seen">Вместо монстра — крупный план металла.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+  </ul>
+  </details>
+</div></section>
+
+<section id="boss"><div class="wrap">
+  <h2>Дежурный и арена</h2>
+  <p class="note">Фаза 1 · после пропуска IntroCreditsUI. Камера привязана к координатам событий. Между предупреждениями молота и турели произошёл сброс фазы. Это не прохождение боя.</p>
+  <h3>Телеграфы по событиям</h3>
+  <ul class="grid pair">
+    <li><figure>
+      <a href="shots/boss_hammer_telegraph.png" data-caption="FloorHammer: внешний диск показывает зону удара 11,5 studs, яркая заливка растёт до её границы. · Studio Play · свободная камера, штатный свет"><img src="shots/boss_hammer_telegraph.png" width="738" height="415" loading="lazy" alt="FloorHammer: внешний диск показывает зону удара 11,5 studs, яркая заливка растёт до её границы."></a>
+      <figcaption><span class="zone">boss_hammer_telegraph</span><span class="seen">FloorHammer: внешний диск показывает зону удара 11,5 studs, яркая заливка растёт до её границы.</span><span class="origin">Studio Play · свободная камера, штатный свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boss_turret_sweep.png" data-caption="ScanSweep: красный луч от потолочной турели. В конце прохода сервер проверяет укрытие, а не касание линии. · Studio Play · свободная камера, штатный свет"><img src="shots/boss_turret_sweep.png" width="738" height="415" loading="lazy" alt="ScanSweep: красный луч от потолочной турели. В конце прохода сервер проверяет укрытие, а не касание линии."></a>
+      <figcaption><span class="zone">boss_turret_sweep</span><span class="seen">ScanSweep: красный луч от потолочной турели. В конце прохода сервер проверяет укрытие, а не касание линии.</span><span class="origin">Studio Play · свободная камера, штатный свет</span></figcaption>
+    </figure></li>
+  </ul>
+  <h3>Арена и механизмы · прежний прогон</h3>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/boss_pov.png" data-caption="Игровая камера на арене перед механизмом. · Studio Play · POV игрока"><img src="shots/boss_pov.png" width="738" height="415" loading="lazy" alt="Игровая камера на арене перед механизмом."></a>
+      <figcaption><span class="zone">boss_pov</span><span class="seen">Игровая камера на арене перед механизмом.</span><span class="origin">Studio Play · POV игрока</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boss_1.png" data-caption="Часть арены за фигурой игрока, HUD обморожения. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/boss_1.png" width="738" height="415" loading="lazy" alt="Часть арены за фигурой игрока, HUD обморожения."></a>
+      <figcaption><span class="zone">boss_1</span><span class="seen">Часть арены за фигурой игрока, HUD обморожения.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boss_2.png" data-caption="Подвесной механизм крупным планом. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/boss_2.png" width="738" height="415" loading="lazy" alt="Подвесной механизм крупным планом."></a>
+      <figcaption><span class="zone">boss_2</span><span class="seen">Подвесной механизм крупным планом.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boss_3.png" data-caption="Механизм с обратной стороны, Дежурный не виден целиком. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/boss_3.png" width="738" height="415" loading="lazy" alt="Механизм с обратной стороны, Дежурный не виден целиком."></a>
+      <figcaption><span class="zone">boss_3</span><span class="seen">Механизм с обратной стороны, Дежурный не виден целиком.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boss_attack_1.png" data-caption="Ракурс через конструкцию. Тип атаки по снимку не установлен. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/boss_attack_1.png" width="738" height="415" loading="lazy" alt="Ракурс через конструкцию. Тип атаки по снимку не установлен."></a>
+      <figcaption><span class="zone">boss_attack_1</span><span class="seen">Ракурс через конструкцию. Тип атаки по снимку не установлен.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/boss_attack_2.png" data-caption="Подвесной узел и площадка; зона урона не подтверждается снимком. · Studio Play · свободная камера, доп. свет не зафиксирован"><img src="shots/boss_attack_2.png" width="738" height="415" loading="lazy" alt="Подвесной узел и площадка; зона урона не подтверждается снимком."></a>
+      <figcaption><span class="zone">boss_attack_2</span><span class="seen">Подвесной узел и площадка; зона урона не подтверждается снимком.</span><span class="origin">Studio Play · свободная камера, доп. свет не зафиксирован</span></figcaption>
+    </figure></li>
+  </ul>
+</div></section>
+
+<section id="eel"><div class="wrap">
+  <h2>Угорь</h2>
+  <p class="note">Контроль из предыдущего прогона. Пересвет вызван съёмочной подсветкой; эта серия не показывает штатный свет под водой. Нужен боковой план с ориентиром масштаба.</p>
+  <h3>Охлаждение · повторить съёмку</h3>
+  <ul class="grid">
+    <li><figure>
+      <a href="shots/eel_lit_1.png" data-caption="Плавники видны, остальной силуэт выходит за край. · Studio Play · свободная камера + QA-свет"><img src="shots/eel_lit_1.png" width="738" height="415" loading="lazy" alt="Плавники видны, остальной силуэт выходит за край."></a>
+      <figcaption><span class="zone">eel_lit_1</span><span class="seen">Плавники видны, остальной силуэт выходит за край.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/eel_lit_2.png" data-caption="Ракурс вдоль тела скрывает S-изгиб. · Studio Play · свободная камера + QA-свет"><img src="shots/eel_lit_2.png" width="738" height="415" loading="lazy" alt="Ракурс вдоль тела скрывает S-изгиб."></a>
+      <figcaption><span class="zone">eel_lit_2</span><span class="seen">Ракурс вдоль тела скрывает S-изгиб.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/eel_lit_3.png" data-caption="Светлая поверхность перекрывает большую часть кадра. · Studio Play · свободная камера + QA-свет"><img src="shots/eel_lit_3.png" width="738" height="415" loading="lazy" alt="Светлая поверхность перекрывает большую часть кадра."></a>
+      <figcaption><span class="zone">eel_lit_3</span><span class="seen">Светлая поверхность перекрывает большую часть кадра.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+    <li><figure>
+      <a href="shots/eel_lit_4.png" data-caption="Голова крупно: детали пасти теряются в пересвете. · Studio Play · свободная камера + QA-свет"><img src="shots/eel_lit_4.png" width="738" height="415" loading="lazy" alt="Голова крупно: детали пасти теряются в пересвете."></a>
+      <figcaption><span class="zone">eel_lit_4</span><span class="seen">Голова крупно: детали пасти теряются в пересвете.</span><span class="origin">Studio Play · свободная камера + QA-свет</span></figcaption>
+    </figure></li>
+  </ul>
+</div></section>
+
+<section id="verdicts"><div class="wrap">
+  <h2>Вердикты</h2>
+  <p class="note">Оценки 5/5, 4/5 и 2/5 относятся к исходным кадрам Маяка. Новая серия не получила повторной независимой оценки.</p>
+  <ul class="verdicts">
+    <li><span class="who">Маяк</span><span class="score">Доворот виден</span><span class="why">Раньше: стойка 5/5, Peek 4/5, погоня 2/5. После 664ccbd различимы линзы, но надпись о прибытии мешает оценить верх головы.</span></li>
+    <li><span class="who">Котельщик</span><span class="score">Видимость лучше</span><span class="why">Фигура и ступни попали в кадр. Хват ключа и скольжение ног ещё требуют оценки в движении.</span></li>
+    <li><span class="who">Обходчик и Архивариус</span><span class="score">Два финишера</span><span class="why">Оба удара подтверждены. Освещение в сценах разное, поэтому сравниваем только позу и камеру.</span></li>
+    <li><span class="who">Слушатель</span><span class="score">Модель активна</span><span class="why">Подтверждено атрибутами тестера, а не сходством двух изображений.</span></li>
+    <li><span class="who">Дежурный</span><span class="score">Фаза 1</span><span class="why">Есть два телеграфа. WallBlade подтверждён событием, без пригодного кадра.</span></li>
+    <li><span class="who">Угорь</span><span class="score">Переснять</span><span class="why">Пересвет и продольные ракурсы не позволяют оценить изгиб и раскрытие пасти.</span></li>
+  </ul>
+</div></section>
+
+<section id="checks"><div class="wrap">
+  <h2>Проверки</h2>
+  <dl class="checks">
+    <dt>Маяк · Peek</dt><dd>План: сигнал 1,533 с, Peek 1,8 с. Замер на клиенте: доворот 13,1° и усиление линз 1,15 → 2,80 на 1,567 с, доворот 27,0° на 1,768 с. Первый отсчёт RunStart — 1,851 с.</dd>
+    <dt>Реактор · 664ccbd</dt><dd>Поднята освещённость теней, снижен контраст в Котельной и Электрощитовой, ослаблены конусы у линз. При входе фонарь был выключен. Клавиша F включила луч яркостью 2,8.</dd>
+    <dt>Два FinisherImpact</dt><dd>От FinisherStart до удара: Обходчик ≈ 0,83 с, Архивариус ≈ 1,23 с. Различаются позы и ракурсы камеры жертвы. Длительность по событиям — 1,8 с.</dd>
+    <dt>CrouchIdle</dt><dd>Временный клип Action2 на 1,967 с применён. 511 кадров, 15 суставов, максимум 7,96° за кадр (RightWrist). Скачка 61° в выборке нет. За 10 с наблюдались четыре сброса времени треков.</dd>
+    <dt>ListenerVisual</dt><dd>16 частей, ListenerVisualActive=true, BodyMesh.LocalTransparencyModifier=1. Тёмная фигура — эхо жертвы из ListenerGrab.lightEcho.</dd>
+    <dt>Границы атаки</dt><dd>Молот: клиентский диаметр 23 studs соответствует серверному радиусу 11,5 по X/Z. После удара — PhaseReset. WallBlade: событие Telegraph, 13,5 studs / 1,4 с. Турель: укрытие проверяется в конце прохода на 3,2 с.</dd>
+    <dt>Статика</dt><dd>stylua --check src/shared src/server src/client — PASS. selene src/ — 0 ошибок, 0 предупреждений, 0 ошибок разбора. git diff --check — PASS.</dd>
+    <dt>NOT RUN</dt><dd>Кооператив, телефон, фиксированные 30/60/120 FPS, полная смена, все фазы босса, Claw, Surge, финал, отмена и повтор раунда. Studio в Edit; без публикации.</dd>
+  </dl>
+</div></section>
+
+<section id="links"><div class="wrap">
+  <h2>Документы</h2>
+  <ul class="links">
+    <li><a href="status.md">status.md</a><span>Актуальная матрица и методика измерений</span></li>
+    <li><a href="eel-beacon.md">eel-beacon.md</a><span>Угорь и Маяк · расчёты до Play</span></li>
+    <li><a href="boss-arena.md">boss-arena.md</a><span>Босс · проверка кода до Play</span></li>
+    <li><a href="../../WORKLOG.md">WORKLOG.md</a><span>Журнал проекта</span></li>
+  </ul>
+</div></section>
+</main>
+
+<footer>
+  <div class="wrap">Станция №66 · переработка анимаций · 27.12.2026 · локальная оффлайн-галерея, внешних ресурсов нет.</div>
+</footer>
+
+<dialog id="lb" aria-label="Просмотр кадра">
+  <form method="dialog"><button type="submit" aria-label="Закрыть просмотр">Закрыть</button></form>
+  <img id="lb-img" alt="">
+  <p class="cap" id="lb-cap"></p>
+</dialog>
+
+<script>
+(function(){
+  var dlg = document.getElementById('lb');
+  if (!dlg || !dlg.showModal) return;
+  var img = document.getElementById('lb-img');
+  var cap = document.getElementById('lb-cap');
+  var links = document.querySelectorAll('figure a[href]');
+  Array.prototype.forEach.call(links, function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      var thumb = a.querySelector('img');
+      img.src = a.getAttribute('href');
+      img.alt = thumb ? thumb.alt : '';
+      cap.textContent = a.getAttribute('data-caption') || '';
+      dlg.showModal();
+    });
+  });
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+})();
+</script>
+</body>
+</html>
