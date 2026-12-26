@@ -91,6 +91,8 @@ local _fieldPlayers: { Player } = {}
 local _boardedSet: { [Player]: boolean } = {}
 local _boardingDeadline = 0.0
 local _evacuating = false
+local _descentEpoch = 0
+local _evacEpoch = 0
 
 local _seatedHelpers: { [Player]: number } = {} -- player -> post 1 or 2
 local _zoneVolumes: { [string]: BasePart } = {}
@@ -872,6 +874,7 @@ local function clearZoneRuntime()
 	_switchgearTargetPanel = nil
 	_switchgearEmergencyNote = nil
 	_activeZone = nil
+	_descentEpoch += 1
 	_steamSuppressedUntil = 0
 	_boilerBoostUntil = 0
 	_sonarHighlightUntil = 0
@@ -2128,6 +2131,8 @@ evacuateFieldTeam = function(reason: string, completedCurrent: boolean)
 
 	_phase = "LiftReturning"
 	clearZoneRuntime()
+	_evacEpoch += 1
+	local evacEpoch = _evacEpoch
 
 	local dur = tonumber(Workspace:GetAttribute("ReactorLiftDuration"))
 		or (
@@ -2155,10 +2160,10 @@ evacuateFieldTeam = function(reason: string, completedCurrent: boolean)
 	end
 
 	RoundLifecycle.Delay(dur, function()
-		_evacuating = false
-		if not _active then
+		if evacEpoch ~= _evacEpoch or not _active or _phase ~= "LiftReturning" then
 			return
 		end
+		_evacuating = false
 		local arena = getArena()
 		local spawnsFolder = arena and arena:FindFirstChild("PlayerSpawns")
 		local spawns: { BasePart } = {}
@@ -2213,6 +2218,8 @@ enterZone = function(zoneId: string)
 	end
 
 	-- Everyone who boarded goes down; alive players staying in Hub become helpers!
+	_descentEpoch += 1
+	local descentEpoch = _descentEpoch
 	table.clear(_fieldPlayers)
 	for p in pairs(_boardedSet) do
 		if p.Parent == Players and isParticipant(p) and not ReviveService.IsDowned(p) then
@@ -2220,11 +2227,14 @@ enterZone = function(zoneId: string)
 		end
 	end
 	if #_fieldPlayers == 0 then
+		table.clear(_boardedSet)
 		_phase = "Hub"
 		_tier1ReadyAt = 0
 		_tier2ReadyAt = 0
 		updatePortalsAndBoard()
-		broadcastState()
+		broadcastState({
+			Notice = "Лифт не отправлен: в группе нет живых игроков.",
+		})
 		return
 	end
 
@@ -2261,7 +2271,19 @@ enterZone = function(zoneId: string)
 	})
 
 	RoundLifecycle.Delay(dur, function()
-		if not _active then
+		if
+			not _active
+			or descentEpoch ~= _descentEpoch
+			or _phase ~= "LiftDescending"
+			or _activeZone ~= zoneId
+		then
+			return
+		end
+		if #_fieldPlayers == 0 then
+			evacuateFieldTeam(
+				"Группа не спустилась в зону! Возврат в Хаб — прогресс сохранён.",
+				false
+			)
 			return
 		end
 		_zoneTrove = Trove.new()
@@ -2644,6 +2666,7 @@ local function cleanupRound()
 	_active = false
 	_phase = "Hub"
 	_evacuating = false
+	_evacEpoch += 1
 	clearZoneRuntime()
 	Workspace:SetAttribute("RadioTowerMinigameActive", false)
 	for _, p in ipairs(Players:GetPlayers()) do
@@ -2829,6 +2852,9 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 
 	_roundTrove = Trove.new()
 	_active = true
+	_evacuating = false
+	_descentEpoch += 1
+	_evacEpoch += 1
 	_participants = team
 	_phase = "Hub"
 	_currentStageIdx = 1
@@ -3145,9 +3171,11 @@ function RadioTowerMinigameService.Start()
 				spawnSwitchgearFuse()
 			end
 		end
+		local wasField = false
 		for i = #_fieldPlayers, 1, -1 do
 			if _fieldPlayers[i] == player then
 				table.remove(_fieldPlayers, i)
+				wasField = true
 			end
 		end
 		for i = #_participants, 1, -1 do
@@ -3159,6 +3187,17 @@ function RadioTowerMinigameService.Start()
 			finishRound(
 				false,
 				"Все участники покинули Реакторный блок."
+			)
+		elseif
+			_active
+			and wasField
+			and #_fieldPlayers == 0
+			and not _evacuating
+			and (_phase == "InZone" or _phase == "LiftDescending")
+		then
+			evacuateFieldTeam(
+				"Выездная группа покинула зону! Эвакуация в Хаб — пройденные зоны сохранены.",
+				false
 			)
 		end
 	end)

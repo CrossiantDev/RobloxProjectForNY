@@ -47,12 +47,13 @@ local _promptNodes: { [number]: ProximityPrompt } = {}
 local _promptRelays: { [number]: ProximityPrompt } = {}
 local _promptLever: ProximityPrompt? = nil
 local _connectedPrompts: { [ProximityPrompt]: boolean } = {}
-type DoorRestoreState = {
+type TrapPartState = {
 	CFrame: CFrame,
 	CanCollide: boolean,
 }
 
-local _doorRestore: { [BasePart]: DoorRestoreState } = {}
+local _trapRestore: { [BasePart]: TrapPartState } = {}
+local _giftPromptRestore: { [ProximityPrompt]: boolean } = {}
 
 local _onVictory: (() -> ())? = nil
 
@@ -1334,8 +1335,60 @@ end
 -- Trap -> fall -> fight
 -- ---------------------------------------------------------------------------
 
+local function moveTrapPart(trove: any, part: BasePart, info: TweenInfo, offset: Vector3)
+	if _trapRestore[part] then
+		return
+	end
+	local origin = part.CFrame
+	_trapRestore[part] = { CFrame = origin, CanCollide = part.CanCollide }
+	part.CanCollide = false
+	local tween = TweenService:Create(part, info, { CFrame = origin + offset })
+	-- Trove cancels synchronously, including during DelayTime, before restoreTrapdoors.
+	trove:Add(tween, "Cancel")
+	tween:Play()
+end
+
+local function dropFakeGift(trove: any)
+	local scene = Boss66Config.Scene
+	local map = Workspace:FindFirstChild(scene.MapName)
+	local room = map and map:FindFirstChild(scene.FinaleRoomName)
+	local gift = room and room:FindFirstChild(scene.FakeGiftName)
+	if not gift or not gift:IsA("Model") then
+		return
+	end
+	local primary = gift.PrimaryPart
+	if not primary or _trapRestore[primary] then
+		return
+	end
+	local prompt = primary:FindFirstChild(scene.FakeGiftPromptName)
+	if prompt and prompt:IsA("ProximityPrompt") then
+		_giftPromptRestore[prompt] = prompt.Enabled
+		prompt.Enabled = false
+	end
+
+	-- At 15% of Quart.Out the opening is ~5.7 studs wide; the gift is 3.05.
+	-- Translate all four anchored parts together, finishing below the arena floor.
+	local seconds = Boss66Config.Trap.DoorsOpenSeconds
+	local info = TweenInfo.new(
+		seconds,
+		Enum.EasingStyle.Quad,
+		Enum.EasingDirection.In,
+		0,
+		false,
+		seconds * 0.15
+	)
+	local endY = Boss66Config.Coordinates.BossArenaFloorY - primary.Size.Y
+	local offset = Vector3.new(0, endY - primary.Position.Y, 0)
+	for _, part in gift:GetDescendants() do
+		if part:IsA("BasePart") then
+			moveTrapPart(trove, part, info, offset)
+		end
+	end
+end
+
 local function openTrapdoors(trove: any)
 	local slide = Boss66Config.Scene.TrapdoorSlide
+	local doorsMoving = 0
 	local tweenInfo = TweenInfo.new(
 		Boss66Config.Trap.DoorsOpenSeconds,
 		Enum.EasingStyle.Quart,
@@ -1358,32 +1411,32 @@ local function openTrapdoors(trove: any)
 				end
 			end
 			for _, part in ipairs(parts) do
-				local saved = _doorRestore[part]
-				if saved == nil then
-					saved = {
-						CFrame = part.CFrame,
-						CanCollide = part.CanCollide,
-					}
-					_doorRestore[part] = saved
-				end
-				part.CanCollide = false
-				local tween =
-					TweenService:Create(part, tweenInfo, { CFrame = saved.CFrame + offset })
-				trove:Add(tween)
-				tween:Play()
+				moveTrapPart(trove, part, tweenInfo, offset)
+			end
+			if #parts > 0 then
+				doorsMoving += 1
 			end
 		end
+	end
+	if doorsMoving == #Boss66Config.Scene.Trapdoors then
+		dropFakeGift(trove)
 	end
 end
 
 local function restoreTrapdoors()
-	for door, saved in pairs(_doorRestore) do
-		if door.Parent ~= nil then
-			door.CFrame = saved.CFrame
-			door.CanCollide = saved.CanCollide
+	for part, saved in pairs(_trapRestore) do
+		if part.Parent ~= nil then
+			part.CFrame = saved.CFrame
+			part.CanCollide = saved.CanCollide
 		end
 	end
-	table.clear(_doorRestore)
+	table.clear(_trapRestore)
+	for prompt, enabled in pairs(_giftPromptRestore) do
+		if prompt.Parent ~= nil then
+			prompt.Enabled = enabled
+		end
+	end
+	table.clear(_giftPromptRestore)
 end
 
 local function getArenaLandingPositions(count: number): { Vector3 }

@@ -8,6 +8,7 @@ local TextService = game:GetService("TextService")
 local Workspace = game:GetService("Workspace")
 
 local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
+local Boss66Config = require(ReplicatedStorage.Shared.Config.Boss66Config)
 local PultConfig = require(ReplicatedStorage.Shared.Config.PultConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
@@ -389,6 +390,120 @@ local function detectActiveStage(): number
 	return 1
 end
 
+local FAKE_GIFT_X = { -21.8, -18.6, -15.4, -12.2 }
+local FAKE_GIFT_Y = 9.2
+local FAKE_GIFT_Z = -71.2
+local FAKE_GIFT_WAIT_SECONDS = 5
+
+local function isBossOrTrapActive(room: Instance): boolean
+	if
+		Workspace:GetAttribute("Boss66ArenaActive") == true
+		or Workspace:GetAttribute("Boss66Active") == true
+		or Workspace:GetAttribute("TrueFinaleActive") == true
+	then
+		return true
+	end
+	local phase = Workspace:GetAttribute("Boss66Phase")
+	if typeof(phase) == "number" and phase > 0 then
+		return true
+	end
+	-- openTrapdoors disables collision immediately; Boss66ArenaActive only
+	-- appears after the fall delay, and Boss66Active even later.
+	for _, name in ipairs(Boss66Config.Scene.Trapdoors) do
+		local door = room:FindFirstChild(name, true)
+		if door ~= nil then
+			if door:IsA("BasePart") then
+				if not door.CanCollide then
+					return true
+				end
+			else
+				for _, desc in ipairs(door:GetDescendants()) do
+					if desc:IsA("BasePart") and not desc.CanCollide then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function teleportTeamToFakeGift()
+	local map = Workspace:FindFirstChild(Boss66Config.Scene.MapName)
+	local room = map and map:FindFirstChild(Boss66Config.Scene.FinaleRoomName)
+	local fakeGift = room and room:FindFirstChild(Boss66Config.Scene.FakeGiftName, true)
+	local giftPart = if fakeGift and fakeGift:IsA("BasePart")
+		then fakeGift
+		elseif fakeGift then fakeGift:FindFirstChildWhichIsA("BasePart", true)
+		else nil
+	if room == nil or giftPart == nil then
+		return
+	end
+	local lookTarget = giftPart.Position
+	local runId = RoundLifecycle.Id()
+	local index = 0
+	local pending: { { player: Player, target: CFrame } } = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if
+			index < #FAKE_GIFT_X
+			and player.Parent == Players
+			and player:GetAttribute("IsSpectatorHost") ~= true
+		then
+			index += 1
+			local target =
+				CFrame.lookAt(Vector3.new(FAKE_GIFT_X[index], FAKE_GIFT_Y, FAKE_GIFT_Z), lookTarget)
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if char ~= nil and root ~= nil and root:IsA("BasePart") then
+				char:PivotTo(target)
+			else
+				table.insert(pending, { player = player, target = target })
+			end
+		end
+	end
+	if #pending == 0 then
+		return
+	end
+	task.spawn(function()
+		local deadline = os.clock() + FAKE_GIFT_WAIT_SECONDS
+		local finalePhaseArmed = false
+		while os.clock() < deadline and #pending > 0 do
+			local phase = GameStateService.GetCurrentPhase()
+			if phase == "Finale" then
+				finalePhaseArmed = true
+			elseif finalePhaseArmed then
+				return
+			end
+			if
+				room.Parent == nil
+				or RoundLifecycle.Id() ~= runId
+				or Workspace:GetAttribute("ActiveRound") ~= nil
+				or not RoundLifecycle.IsClosed()
+				or isBossOrTrapActive(room)
+			then
+				return
+			end
+			for i = #pending, 1, -1 do
+				local entry = pending[i]
+				local player = entry.player
+				if player.Parent ~= Players then
+					table.remove(pending, i)
+				else
+					local char = player.Character
+					local root = char and char:FindFirstChild("HumanoidRootPart")
+					if char ~= nil and root ~= nil and root:IsA("BasePart") then
+						char:PivotTo(entry.target)
+						table.remove(pending, i)
+					end
+				end
+			end
+			if #pending > 0 then
+				task.wait(0.1)
+			end
+		end
+	end)
+end
+
 -- Both the host and the clock enter through this path. Rehearsals run
 -- between rounds and restore the gate and phase after the preview.
 local function startFinale(rehearsal: boolean)
@@ -427,6 +542,9 @@ local function startFinale(rehearsal: boolean)
 		setPaused(false)
 	end
 	ReviveService.ResetAllToHub()
+	if not rehearsal then
+		teleportTeamToFakeGift()
+	end
 	InventoryService.SetGarageOpen(true)
 	GameStateService.SetPhase("Finale")
 	addLog(if rehearsal then "Репетиция финала · 20 с" else "ФИНАЛ 00:00")

@@ -431,3 +431,24 @@
   - Консоль: `0` Luau-ошибок и `0` новых ошибок ассетов (предупреждение `127560224143684` исчезло); остались только стандартные сообщения Studio про DataStore, TopbarPlus и `203785492` из плагина `Rojo.rbxm`.
 - **Превью для телефона:** `true_finale_review.html` (3 кадра из Studio Play с встроенным base64).
 - **Следующий шаг:** авторские диалоги, финальная полировка всей игры и многопользовательский прогон на смартфонах.
+
+## 2026-12-26 — final polish (промежуточный, база 6754abc v428)
+- Код: src/server/Services/RadioTowerMinigameService.luau — выход последнего полевого, защита спуска и возврата epoch; ревью возврата PASS. Без save/publish, без коммита.
+- Проверки: stylua --check (src/shared src/server src/client) PASS; selene src/ 0 ошибок/0 предупреждений; rojo sourcemap default.project.json -o sourcemap.json; git diff --check -- src PASS; синхронизация подтверждена.
+- Play: Server+3 клиента старт OK, timeout 55с без драйвера EndTest, уход NOT RUN, 4 зависших процесса; Edit ZonePlus чистый старт OK; ассет 127839330943083 не установлен (источник неизвестен); Edit-кадры только в чате (файлов нет). Бассейн тёмный — перепроверить Play; FakeGiftPrimary коллизия — проверить; 6 люков арены свободны.
+- Edit/откат: Samovar Brass #D1A053→#A86E3D, Gold #E3A34A→#E7BD70; FakeGift .001/.002/.003 #F8B33F/#8B0907/#BB0A10→#C68A32/#640E15/#9A1722, .002/.003 Metal→SmoothPlastic; Range BoardFill 18→10, TorchiereLamp 24→17.
+- NOT RUN: мобильные сценарии, анимации, полный бой.
+- Детали: docs/reports/final-polish/status.md.
+
+## 2026-12-26 — финал v436 (save_place Edit TeamCreate, без публикации и коммита)
+- Код: PultService.luau — настоящий финал, перенос команды, ограничение ожидания 5 с и отмена при ловушке; Boss66Service.luau — падение подарка и restore. Ревью без блокеров.
+- Проверки: stylua --check src/shared src/server src/client PASS; selene src/ 0 ошибок/0 предупреждений; rojo sourcemap default.project.json -o sourcemap.json; git diff --check -- src PASS.
+- Play G_FINALE_NOW: 8.51/9 prompt, 10 частей створок, 4 части подарка Y ~7 до -52.5 синхронно, коллизии и prompt отключены, игрок (-9,-47,-78), бой активен; ранее FloorHammerImpact 2/2 узла до замерзания. Скриншоты HUD белый фон без визуальной проверки.
+- Остается: кооп disconnect, Abort, мобильные, остальные атаки, Reboot/финал. Детали: docs/reports/final-polish/status.md.
+
+## 2026-12-26 — актуализация v436 (Edit, без новой версии/публикации/коммита)
+- Соло Play №1: штатная ловушка, PA 4/4, CeilingTurret 7/14, FloorHammer 11/22, WallBlade 13/21 суставов, 2 узла, HP 100→66, HUD фазы 2.
+- Соло Play №2 (победный): HP 100→66→33→0, 3 реле, SurgePylon66 7/12 суставов и разряды, PA 4/4, антивирус, оверлей, DefeatShutdown → Reboot2027 → Happy2027 (движение 42/53 суставов), TrueCelebration (-426,43,-66), доска, активный GiftPrompt, снег Rate 28, два салюта; 0 клиентских ошибок. Assisted: перемещение и 2×G_REVIVE в победном прогоне без подмены HP/фаз/таймеров.
+- Доказательства — телеметрия; кадры белый 3D-фон, визуальная плавность/пересвет, открытие подарка, кооп и мобильный тест не подтверждены.
+- P2 (статикой, не доказано): возможный остаточный VFX арены и сброс fade при Abort.
+- Детали: docs/reports/final-polish/status.md.
