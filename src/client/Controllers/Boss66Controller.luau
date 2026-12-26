@@ -11,6 +11,7 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Boss66Config = require(ReplicatedStorage.Shared.Config.Boss66Config)
+local DialogueConfig = require(ReplicatedStorage.Shared.Config.DialogueConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
@@ -53,6 +54,8 @@ local _screenMode = Boss66Config.Texts.ScreenModes.Smug
 local _lineSeq = 0
 local _glitchIdx = 1
 local _glitchTimer = 0
+local _spriteRow = 0
+local _spriteTimer = 0
 local _lastPhase3Sec = -1
 local _snowAnchor: Part? = nil
 local _festivalApplied = false
@@ -68,13 +71,17 @@ local _relayPanel: Frame? = nil
 local _relayButtons: { TextButton } = {}
 local _antivirusBtn: TextButton? = nil
 
--- CRT handles
-local _crtSurface: SurfaceGui? = nil
-local _crtBg: Frame? = nil
-local _crtFace: TextLabel? = nil
-local _crtStatus: TextLabel? = nil
-local _crtGlitchBar: Frame? = nil
-local _crtBoundPart: BasePart? = nil
+-- Canonical sprite-based CRT screen pool (BossScreenPart + ArenaWallScreen_1..6)
+type CrtEntry = {
+	Part: BasePart,
+	Surface: SurfaceGui,
+	Bg: Frame,
+	Sprite: ImageLabel,
+	Status: TextLabel,
+	GlitchBar: Frame,
+	IsPrimary: boolean,
+}
+local _crtEntries: { [BasePart]: CrtEntry } = {}
 
 local function addCorner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
@@ -181,51 +188,74 @@ local function showBanner(text: string, color: Color3?, duration: number?)
 end
 
 -- ---------------------------------------------------------------------------
--- Live CRT Screen on BossScreenPart
+-- Live CRT Screens on BossScreenPart + ArenaWallScreen_1..6 (canonical sprites)
 -- ---------------------------------------------------------------------------
+
+local function moodForScreenMode(mode: string): string
+	local modes = Boss66Config.Texts.ScreenModes
+	if mode == modes.Happy2027 then
+		return "KioskHappy"
+	elseif mode == modes.Overloaded then
+		return "KioskGlitch"
+	elseif mode == modes.Angry then
+		return "KioskCreepy"
+	elseif mode == modes.Glitch then
+		return "KioskGlitch"
+	end
+	return "KioskSmug"
+end
+
+local function updateCrtEntry(entry: CrtEntry, mode: string)
+	local modes = Boss66Config.Texts.ScreenModes
+	local sheet = DialogueConfig.Visuals.KioskSpriteSheet
+	local mood = moodForScreenMode(mode)
+	local col = sheet.MoodColumns[mood] or 0
+	local row = _spriteRow % 3
+
+	entry.Sprite.Image = sheet.Image
+	entry.Sprite.ImageRectSize = sheet.CellSize
+	entry.Sprite.ImageRectOffset = Vector2.new(col * sheet.CellSize.X, row * sheet.CellSize.Y)
+	entry.Sprite.ResampleMode = Enum.ResamplerMode.Pixelated
+
+	if mode == modes.Happy2027 then
+		entry.Bg.BackgroundColor3 = Color3.fromRGB(16, 36, 22)
+		entry.Status.Text = "ВИРУС УДАЛЁН · С НОВЫМ 2027 ГОДОМ!"
+		entry.Status.TextColor3 = PALETTE.GlowGreen
+		entry.GlitchBar.Visible = false
+	elseif mode == modes.Overloaded then
+		entry.Bg.BackgroundColor3 = Color3.fromRGB(48, 28, 10)
+		entry.Status.Text = "ПЕРЕГРУЗКА · СБОЙ ПИТАНИЯ"
+		entry.Status.TextColor3 = PALETTE.WarnYellow
+		entry.GlitchBar.BackgroundColor3 = PALETTE.WarnYellow
+		entry.GlitchBar.Visible = true
+	elseif mode == modes.Angry then
+		entry.Bg.BackgroundColor3 = Color3.fromRGB(36, 10, 10)
+		entry.Status.Text = "РЕГЛАМЕНТ НАРУШЕН"
+		entry.Status.TextColor3 = PALETTE.AlertRed
+		entry.GlitchBar.Visible = false
+	elseif mode == modes.Glitch then
+		entry.Bg.BackgroundColor3 = Color3.fromRGB(28, 8, 12)
+		local lines = Boss66Config.Texts.GlitchLines
+		entry.Status.Text = lines[_glitchIdx] or "ОШИБКА: ИМПОРТНЫЙ ВИРУС"
+		entry.Status.TextColor3 = PALETTE.WarnYellow
+		entry.GlitchBar.BackgroundColor3 = PALETTE.AlertRed
+		entry.GlitchBar.Visible = true
+	else
+		entry.Bg.BackgroundColor3 = PALETTE.CrtDark
+		entry.Status.Text = "ДЕЖУРНЫЙ №66 · ГОТОВ К СМЕНЕ"
+		entry.Status.TextColor3 = PALETTE.GlowGreen
+		entry.GlitchBar.Visible = false
+	end
+end
 
 local function applyCrtMode(mode: string)
 	_screenMode = mode
-	if _crtBg == nil or _crtFace == nil or _crtStatus == nil or _crtGlitchBar == nil then
-		return
-	end
-	local modes = Boss66Config.Texts.ScreenModes
-	if mode == modes.Happy2027 then
-		_crtBg.BackgroundColor3 = Color3.fromRGB(16, 36, 22)
-		_crtFace.Text = "^ _ ^"
-		_crtFace.TextColor3 = PALETTE.FestiveGold
-		_crtStatus.Text = "ВИРУС УДАЛЁН · С НОВЫМ 2027 ГОДОМ!"
-		_crtStatus.TextColor3 = PALETTE.GlowGreen
-		_crtGlitchBar.Visible = false
-	elseif mode == modes.Overloaded then
-		_crtBg.BackgroundColor3 = Color3.fromRGB(48, 22, 10)
-		_crtFace.Text = "X _ X"
-		_crtFace.TextColor3 = PALETTE.WarnYellow
-		_crtStatus.Text = "ПЕРЕГРУЗКА · СБОЙ ПИТАНИЯ"
-		_crtStatus.TextColor3 = PALETTE.WarnYellow
-		_crtGlitchBar.Visible = true
-	elseif mode == modes.Angry then
-		_crtBg.BackgroundColor3 = Color3.fromRGB(40, 10, 10)
-		_crtFace.Text = ">:D"
-		_crtFace.TextColor3 = PALETTE.AlertRed
-		_crtStatus.Text = "РЕГЛАМЕНТ НАРУШЕН"
-		_crtStatus.TextColor3 = PALETTE.AlertRed
-		_crtGlitchBar.Visible = false
-	elseif mode == modes.Glitch then
-		_crtBg.BackgroundColor3 = Color3.fromRGB(28, 8, 12)
-		_crtFace.Text = "@_#"
-		_crtFace.TextColor3 = PALETTE.AlertRed
-		local lines = Boss66Config.Texts.GlitchLines
-		_crtStatus.Text = lines[_glitchIdx] or "ОШИБКА: ИМПОРТНЫЙ ВИРУС"
-		_crtStatus.TextColor3 = PALETTE.WarnYellow
-		_crtGlitchBar.Visible = true
-	else
-		_crtBg.BackgroundColor3 = PALETTE.CrtDark
-		_crtFace.Text = "• ‿ •"
-		_crtFace.TextColor3 = PALETTE.GlowGreen
-		_crtStatus.Text = "ДЕЖУРНЫЙ №66 · ГОТОВ К СМЕНЕ"
-		_crtStatus.TextColor3 = PALETTE.GlowGreen
-		_crtGlitchBar.Visible = false
+	for part, entry in pairs(_crtEntries) do
+		if part.Parent == nil or entry.Surface.Parent == nil then
+			_crtEntries[part] = nil
+		else
+			updateCrtEntry(entry, mode)
+		end
 	end
 end
 
@@ -234,34 +264,50 @@ local function detachCrt()
 		_crtTrove:Clean()
 		_crtTrove = nil
 	end
-	_crtSurface = nil
-	_crtBg = nil
-	_crtFace = nil
-	_crtStatus = nil
-	_crtGlitchBar = nil
-	_crtBoundPart = nil
+	table.clear(_crtEntries)
+end
+
+local function isBossOrWallScreen(inst: Instance): boolean
+	if not inst:IsA("BasePart") then
+		return false
+	end
+	local name = inst.Name
+	if name == Boss66Config.Scene.BossScreenPart then
+		return true
+	end
+	local prefix = Boss66Config.Scene.ArenaWallScreenPrefix
+	if string.sub(name, 1, #prefix) == prefix then
+		return true
+	end
+	return false
 end
 
 local function attachCrtTo(part: BasePart)
-	if _crtBoundPart == part and _crtSurface ~= nil and _crtSurface.Parent ~= nil then
+	local existing = _crtEntries[part]
+	if existing ~= nil and existing.Surface.Parent ~= nil then
 		return
 	end
-	detachCrt()
-	_crtBoundPart = part
-	_crtTrove = Trove.new()
+	if _crtTrove == nil then
+		_crtTrove = Trove.new()
+	end
 
+	local old = part:FindFirstChild("Boss66ScreenGui")
+	if old ~= nil then
+		old:Destroy()
+	end
+
+	local isPrimary = part.Name == Boss66Config.Scene.BossScreenPart
 	local sg = Instance.new("SurfaceGui")
 	sg.Name = "Boss66ScreenGui"
 	sg.Adornee = part
 	sg.Face = Enum.NormalId.Front
 	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	sg.PixelsPerStud = 36
+	sg.PixelsPerStud = if isPrimary then 36 else 24
 	sg.LightInfluence = 0.05
 	sg.AlwaysOnTop = false
 	sg.ResetOnSpawn = false
 	sg.Parent = part
 	_crtTrove:Add(sg)
-	_crtSurface = sg
 
 	local bg = Instance.new("Frame")
 	bg.Name = "CrtRoot"
@@ -269,24 +315,24 @@ local function attachCrtTo(part: BasePart)
 	bg.BackgroundColor3 = PALETTE.CrtDark
 	bg.BorderSizePixel = 0
 	bg.Parent = sg
-	_crtBg = bg
 
-	local face = Instance.new("TextLabel")
-	face.Name = "Face"
-	face.Position = UDim2.fromScale(0.06, 0.14)
-	face.Size = UDim2.fromScale(0.88, 0.50)
-	face.BackgroundTransparency = 1
-	face.Font = Enum.Font.Code
-	face.TextScaled = true
-	face.TextColor3 = PALETTE.GlowGreen
-	face.Text = "• ‿ •"
-	face.Parent = bg
-	_crtFace = face
+	local sprite = Instance.new("ImageLabel")
+	sprite.Name = "FaceSprite"
+	sprite.AnchorPoint = Vector2.new(0.5, 0)
+	sprite.Position = UDim2.fromScale(0.5, 0.04)
+	sprite.Size = UDim2.fromScale(0.92, 0.72)
+	sprite.BackgroundTransparency = 1
+	sprite.ScaleType = Enum.ScaleType.Fit
+	sprite.ResampleMode = Enum.ResamplerMode.Pixelated
+	sprite.Parent = bg
+	local spriteRatio = Instance.new("UIAspectRatioConstraint")
+	spriteRatio.AspectRatio = 1
+	spriteRatio.Parent = sprite
 
 	local status = Instance.new("TextLabel")
 	status.Name = "Status"
-	status.Position = UDim2.fromScale(0.05, 0.68)
-	status.Size = UDim2.fromScale(0.90, 0.22)
+	status.Position = UDim2.fromScale(0.04, 0.78)
+	status.Size = UDim2.fromScale(0.92, 0.18)
 	status.BackgroundTransparency = 1
 	status.Font = Enum.Font.Code
 	status.TextScaled = true
@@ -294,26 +340,46 @@ local function attachCrtTo(part: BasePart)
 	status.TextColor3 = PALETTE.GlowGreen
 	status.Text = "ДЕЖУРНЫЙ №66"
 	status.Parent = bg
-	_crtStatus = status
 
 	local glitchBar = Instance.new("Frame")
 	glitchBar.Name = "GlitchBar"
 	glitchBar.Visible = false
 	glitchBar.Position = UDim2.fromScale(0, 0.42)
-	glitchBar.Size = UDim2.fromScale(1, 0.09)
+	glitchBar.Size = UDim2.fromScale(1, 0.08)
 	glitchBar.BackgroundColor3 = PALETTE.AlertRed
 	glitchBar.BackgroundTransparency = 0.45
 	glitchBar.BorderSizePixel = 0
 	glitchBar.Parent = bg
-	_crtGlitchBar = glitchBar
 
-	applyCrtMode(_screenMode)
+	local entry: CrtEntry = {
+		Part = part,
+		Surface = sg,
+		Bg = bg,
+		Sprite = sprite,
+		Status = status,
+		GlitchBar = glitchBar,
+		IsPrimary = isPrimary,
+	}
+	_crtEntries[part] = entry
+	updateCrtEntry(entry, _screenMode)
 end
 
 local function tryBindCrt()
-	local part = findBasePartByName(Boss66Config.Scene.BossScreenPart)
-	if part ~= nil then
-		attachCrtTo(part)
+	local primary = findBasePartByName(Boss66Config.Scene.BossScreenPart)
+	if primary ~= nil then
+		attachCrtTo(primary)
+	end
+	for _, wallName in ipairs(Boss66Config.Scene.ArenaWallScreens) do
+		local wp = findBasePartByName(wallName)
+		if wp ~= nil then
+			attachCrtTo(wp)
+		end
+	end
+	-- Also catch any streamed ArenaWallScreen_* outside the fixed list
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if isBossOrWallScreen(desc) then
+			attachCrtTo(desc :: BasePart)
+		end
 	end
 end
 
@@ -1069,8 +1135,8 @@ function Boss66Controller.Start()
 	tryBindCrt()
 
 	_trove:Connect(Workspace.DescendantAdded, function(inst: Instance)
-		if inst.Name == Boss66Config.Scene.BossScreenPart and inst:IsA("BasePart") then
-			attachCrtTo(inst)
+		if isBossOrWallScreen(inst) then
+			attachCrtTo(inst :: BasePart)
 		end
 	end)
 
@@ -1081,18 +1147,36 @@ function Boss66Controller.Start()
 		_trove:Connect(stateEvt.OnClientEvent, handleStateEvent)
 	end
 
-	-- Animate CRT glitch bar + phase 3 countdown
+	-- Animate canonical Kiosk sprite rows (0/1/2), glitch lines, and phase 3 countdown
 	_trove:Connect(RunService.Heartbeat, function(dt: number)
-		if _screenMode == Boss66Config.Texts.ScreenModes.Glitch and _crtGlitchBar ~= nil then
+		local modes = Boss66Config.Texts.ScreenModes
+		local isGlitch = _screenMode == modes.Glitch or _screenMode == modes.Overloaded
+
+		-- Sprite animation row tick (faster during glitch/overload)
+		local rowPeriod = if isGlitch then 0.16 else 0.55
+		_spriteTimer += dt
+		if _spriteTimer >= rowPeriod then
+			_spriteTimer = 0
+			_spriteRow = (_spriteRow + 1) % 3
+			applyCrtMode(_screenMode)
+		end
+
+		if isGlitch then
 			_glitchTimer += dt
 			if _glitchTimer >= 0.45 then
 				_glitchTimer = 0
 				local lines = Boss66Config.Texts.GlitchLines
 				_glitchIdx = (_glitchIdx % #lines) + 1
-				if _crtStatus ~= nil then
-					_crtStatus.Text = lines[_glitchIdx]
+				for part, entry in pairs(_crtEntries) do
+					if part.Parent == nil or entry.Surface.Parent == nil then
+						_crtEntries[part] = nil
+					else
+						if _screenMode == modes.Glitch then
+							entry.Status.Text = lines[_glitchIdx]
+						end
+						entry.GlitchBar.Position = UDim2.fromScale(0, 0.10 + math.random() * 0.68)
+					end
 				end
-				_crtGlitchBar.Position = UDim2.fromScale(0, 0.12 + math.random() * 0.72)
 			end
 		end
 		if _active and _phase == 3 and _phase3EndsAt ~= nil and countTrue(_nodes) < 3 then
