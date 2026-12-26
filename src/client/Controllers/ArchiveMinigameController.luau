@@ -3,6 +3,7 @@
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
@@ -46,9 +47,14 @@ local _aliveUserIds: { number } = {}
 local _spectateIndex = 1
 local _origC0: { [Motor6D]: CFrame } = {}
 local _crouchTracksChar: Model? = nil
-local _crouchIdleTrack: AnimationTrack? = nil
+local _crouchIdleTracks: { AnimationTrack } = {}
+local _crouchIdleCurrent = 1
+local _crouchIdleFadeConn: RBXScriptConnection? = nil
+local _crouchIdleFadeUntil = 0
 local _crouchWalkTrack: AnimationTrack? = nil
 local _crouchMoveConn: RBXScriptConnection? = nil
+local _crouchCameraConn: RBXScriptConnection? = nil
+local _crouchCameraTarget: Vector3? = nil
 
 local _gui: ScreenGui? = nil
 local _panel: Frame? = nil
@@ -110,26 +116,74 @@ local function restoreOriginalC0()
 	table.clear(_origC0)
 end
 
+local function stopCrouchIdleLoop()
+	if _crouchIdleFadeConn ~= nil then
+		_crouchIdleFadeConn:Disconnect()
+		_crouchIdleFadeConn = nil
+	end
+	for _, track in ipairs(_crouchIdleTracks) do
+		if track.IsPlaying then
+			track:Stop(0.12)
+		end
+	end
+	_crouchIdleCurrent = 1
+end
+
 local function stopCrouchTracks()
 	if _crouchMoveConn ~= nil then
 		_crouchMoveConn:Disconnect()
 		_crouchMoveConn = nil
 	end
-	if _crouchIdleTrack ~= nil and _crouchIdleTrack.IsPlaying then
-		_crouchIdleTrack:Stop(0.15)
-	end
+	stopCrouchIdleLoop()
 	if _crouchWalkTrack ~= nil and _crouchWalkTrack.IsPlaying then
 		_crouchWalkTrack:Stop(0.15)
 	end
 end
 
+local function startCrouchIdleLoop()
+	if #_crouchIdleTracks < 2 or _crouchIdleFadeConn ~= nil then
+		return
+	end
+	local fade = 0.24
+	_crouchIdleCurrent = 1
+	local first = _crouchIdleTracks[1]
+	first:Play(0.12, 1, 1)
+	first.TimePosition = 0
+	_crouchIdleFadeConn = RunService.Heartbeat:Connect(function()
+		if not _crouchPoseApplied then
+			return
+		end
+		local active = _crouchIdleTracks[_crouchIdleCurrent]
+		local other = _crouchIdleTracks[if _crouchIdleCurrent == 1 then 2 else 1]
+		if active == nil or other == nil or not active.IsPlaying then
+			return
+		end
+		local length = active.Length
+		if length <= 0.1 then
+			length = 1.967
+		end
+		if active.TimePosition >= math.max(0.1, length - fade) and not other.IsPlaying then
+			other:Play(fade, 1, 1)
+			other.TimePosition = 0
+			active:AdjustWeight(0, fade)
+			local leaving = active
+			_crouchIdleCurrent = if _crouchIdleCurrent == 1 then 2 else 1
+			task.delay(fade + 0.02, function()
+				if leaving.IsPlaying and leaving ~= _crouchIdleTracks[_crouchIdleCurrent] then
+					leaving:Stop(0)
+				end
+			end)
+		end
+	end)
+end
+
 local function ensureCrouchTracks(char: Model, hum: Humanoid)
-	if _crouchTracksChar == char and (_crouchIdleTrack ~= nil or _crouchWalkTrack ~= nil) then
+	if _crouchTracksChar == char and (#_crouchIdleTracks > 0 or _crouchWalkTrack ~= nil) then
 		return
 	end
 	stopCrouchTracks()
 	_crouchTracksChar = char
-	_crouchIdleTrack = nil
+	table.clear(_crouchIdleTracks)
 	_crouchWalkTrack = nil
 
 	local animator = hum:FindFirstChildOfClass("Animator")
@@ -145,13 +199,15 @@ local function ensureCrouchTracks(char: Model, hum: Humanoid)
 
 	local idleAnim = folder:FindFirstChild("CrouchIdle")
 	if idleAnim ~= nil and idleAnim:IsA("Animation") and idleAnim.AnimationId ~= "" then
-		local ok, tr = pcall(function()
-			return (animator :: Animator):LoadAnimation(idleAnim)
-		end)
-		if ok and tr ~= nil then
-			tr.Looped = true
-			tr.Priority = Enum.AnimationPriority.Action2
-			_crouchIdleTrack = tr
+		for _ = 1, 2 do
+			local ok, tr = pcall(function()
+				return (animator :: Animator):LoadAnimation(idleAnim)
+			end)
+			if ok and tr ~= nil then
+				tr.Looped = false
+				tr.Priority = Enum.AnimationPriority.Action2
+				table.insert(_crouchIdleTracks, tr)
+			end
 		end
 	end
 
@@ -174,9 +230,7 @@ local function syncCrouchTrackMotion(speed: number)
 	end
 	local moving = speed > 0.6
 	if moving then
-		if _crouchIdleTrack ~= nil and _crouchIdleTrack.IsPlaying then
-			_crouchIdleTrack:Stop(0.12)
-		end
+		stopCrouchIdleLoop()
 		if _crouchWalkTrack ~= nil and not _crouchWalkTrack.IsPlaying then
 			_crouchWalkTrack:Play(0.12)
 		end
@@ -184,17 +238,47 @@ local function syncCrouchTrackMotion(speed: number)
 		if _crouchWalkTrack ~= nil and _crouchWalkTrack.IsPlaying then
 			_crouchWalkTrack:Stop(0.12)
 		end
-		if _crouchIdleTrack ~= nil and not _crouchIdleTrack.IsPlaying then
-			_crouchIdleTrack:Play(0.12)
+		if #_crouchIdleTracks >= 2 then
+			startCrouchIdleLoop()
+		elseif #_crouchIdleTracks == 1 and not _crouchIdleTracks[1].IsPlaying then
+			_crouchIdleTracks[1]:Play(0.12)
 		end
 	end
+end
+
+local function setCrouchCameraOffset(hum: Humanoid, target: Vector3)
+	_crouchCameraTarget = target
+	if _crouchCameraConn ~= nil then
+		return
+	end
+	_crouchCameraConn = RunService.Heartbeat:Connect(function(dt: number)
+		if not hum.Parent or not _crouchCameraTarget then
+			if _crouchCameraConn ~= nil then
+				_crouchCameraConn:Disconnect()
+				_crouchCameraConn = nil
+			end
+			return
+		end
+		local current = hum.CameraOffset
+		local goal = _crouchCameraTarget
+		local alpha = 1 - math.exp(-math.clamp(dt, 0, 0.1) * 9)
+		local nextOffset = current:Lerp(goal, alpha)
+		if (nextOffset - goal).Magnitude < 0.015 then
+			nextOffset = goal
+			if _crouchCameraConn ~= nil then
+				_crouchCameraConn:Disconnect()
+				_crouchCameraConn = nil
+			end
+		end
+		hum.CameraOffset = nextOffset
+	end)
 end
 
 local function applyCrouchPose(crouching: boolean)
 	local char = Players.LocalPlayer.Character
 	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 	if hum ~= nil then
-		hum.CameraOffset = if crouching then Vector3.new(0, -1.4, 0) else Vector3.zero
+		setCrouchCameraOffset(hum, if crouching then Vector3.new(0, -1.4, 0) else Vector3.zero)
 	end
 
 	if not crouching then
@@ -217,7 +301,7 @@ local function applyCrouchPose(crouching: boolean)
 
 	if hum.RigType == Enum.HumanoidRigType.R15 then
 		ensureCrouchTracks(char, hum)
-		if _crouchIdleTrack ~= nil or _crouchWalkTrack ~= nil then
+		if #_crouchIdleTracks > 0 or _crouchWalkTrack ~= nil then
 			local root = char:FindFirstChild("HumanoidRootPart")
 			local curSpeed = if root ~= nil and root:IsA("BasePart")
 				then Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude
@@ -1066,6 +1150,11 @@ function ArchiveMinigameController.Start()
 end
 
 function ArchiveMinigameController.Destroy()
+	stopCrouchTracks()
+	if _crouchCameraConn ~= nil then
+		_crouchCameraConn:Disconnect()
+		_crouchCameraConn = nil
+	end
 	_trove:Clean()
 	_keypadLayout = nil
 	_keypadModal = nil
