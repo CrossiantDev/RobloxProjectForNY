@@ -49,6 +49,79 @@ Boss66Config.Scene = {
 	FloorSegments = { "FloorSegment_A", "FloorSegment_B", "FloorSegment_C" },
 	OverloadLever = "OverloadLever",
 	FestivalLights = "FestivalLights",
+	ScreenSpriteRectSize = Vector2.new(68, 54),
+	ScreenSpriteOffset = Vector2.new(14, 18),
+}
+
+export type AttackMountDef = {
+	Name: string,
+	FallbackPosition: Vector3,
+	Sector: number?,
+}
+
+-- Physical grounded attack origins in BossArena66 (center (-17, -50, -78), floor Y=-50).
+-- Server prefers live scene instances by Name and falls back to FallbackPosition if not imported yet.
+Boss66Config.AttackMounts = {
+	BossCloseZThreshold = -94,
+	FloorHatches = {
+		{ Name = "FloorHatch_1", FallbackPosition = Vector3.new(-8.2, -50.0, -93.0), Sector = 1 },
+		{ Name = "FloorHatch_2", FallbackPosition = Vector3.new(1.4, -50.0, -74.0), Sector = 1 },
+		{ Name = "FloorHatch_3", FallbackPosition = Vector3.new(-25.8, -50.0, -93.0), Sector = 2 },
+		{ Name = "FloorHatch_4", FallbackPosition = Vector3.new(-35.4, -50.0, -74.0), Sector = 2 },
+		{ Name = "FloorHatch_5", FallbackPosition = Vector3.new(-25.8, -50.0, -63.0), Sector = 3 },
+		{ Name = "FloorHatch_6", FallbackPosition = Vector3.new(-8.2, -50.0, -63.0), Sector = 3 },
+	} :: { AttackMountDef },
+	WallHatches = {
+		{
+			Name = "WallHatch_1",
+			FallbackPosition = Vector3.new(-49.2441, -36.55, -110.2441),
+			Sector = 2,
+		},
+		{ Name = "WallHatch_2", FallbackPosition = Vector3.new(-62.6, -36.55, -78.0), Sector = 2 },
+		{
+			Name = "WallHatch_3",
+			FallbackPosition = Vector3.new(-49.2441, -36.55, -45.7559),
+			Sector = 3,
+		},
+		{
+			Name = "WallHatch_4",
+			FallbackPosition = Vector3.new(15.2441, -36.55, -45.7559),
+			Sector = 3,
+		},
+		{ Name = "WallHatch_5", FallbackPosition = Vector3.new(28.6, -36.55, -78.0), Sector = 1 },
+		{
+			Name = "WallHatch_6",
+			FallbackPosition = Vector3.new(15.2441, -36.55, -110.244),
+			Sector = 1,
+		},
+	} :: { AttackMountDef },
+	TurretMounts = {
+		{
+			Name = "TurretMount_1",
+			FallbackPosition = Vector3.new(-17.0, -17.0, -94.95),
+			Sector = 1,
+		},
+		{ Name = "TurretMount_2", FallbackPosition = Vector3.new(-0.05, -17.0, -78.0), Sector = 1 },
+		{
+			Name = "TurretMount_3",
+			FallbackPosition = Vector3.new(-17.0, -17.0, -61.05),
+			Sector = 3,
+		},
+		{
+			Name = "TurretMount_4",
+			FallbackPosition = Vector3.new(-33.95, -17.0, -78.0),
+			Sector = 2,
+		},
+	} :: { AttackMountDef },
+	SurgeSockets = {
+		{ Name = "SurgeSocket_A", FallbackPosition = Vector3.new(9.15, -50.0, -93.1), Sector = 1 },
+		{
+			Name = "SurgeSocket_B",
+			FallbackPosition = Vector3.new(-43.15, -50.0, -93.1),
+			Sector = 2,
+		},
+		{ Name = "SurgeSocket_C", FallbackPosition = Vector3.new(-17.0, -50.0, -48.4), Sector = 3 },
+	} :: { AttackMountDef },
 }
 
 export type PhaseDef = {

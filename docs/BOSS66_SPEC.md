@@ -74,6 +74,16 @@
 | Потолочный подвес | `BossGantryRing` + 8 радиальных кабельных жгутов ко всем 8 стенам камеры (ощущение «вся комната — это Дежурный №66») |
 | Настенные экраны | `ArenaWallScreen_1..6` — 6 крупных наклонённых вниз ЭЛТ-мониторов в корпусе каноничного спрайта Дежурного по периметру зала (дублируют живой `SurfaceGui` лица) |
 | Северная ниша | Глубокая кабельно-серверная шахта питания (без дублирующей плоской панели «66») |
+| Узлы атак (V2.1) | `FloorHatch_1..6` (`4.4×4.4`), `WallHatch_1..6` (`4.8×4.8`, под экранами), `TurretMount_1..4` (под кольцом `BossGantryRing`), `SurgeSocket_A/B/C` (`3.6×3.6` в секторах A/B/C) |
+
+### Риги атак комнаты-босса (`assets/boss66/attacks/`)
+
+| Риг | Треуг. / кости | Посадка | Анимация и маркеры (30 FPS) |
+| --- | --- | --- | --- |
+| `FloorClaw66` | `7 148` / `15` | `FloorHatch_1..6` (`4.4×4.4`) | `EmergeAndSlam` (`3.2 с`): `HatchOpen 0.0`, `Telegraph 0.4`, `Impact 1.4`, `HatchClose 2.9` |
+| `WallClaw66` | `7 372` / `15` | `WallHatch_1..6` (`4.8×4.8`) | `WallLungeSwipe` (`3.0 с`): `HatchOpen 0.0`, `Telegraph 0.4`, `Impact 1.4`, `HatchClose 2.7` |
+| `CeilingTurret66` | `4 632` / `8` | `TurretMount_1..4` | `DeployAndSweep` (`4.0 с`): `Charge 0.0`, `SweepStart 1.0`, `SweepEnd 3.2`, `Retract 3.6` |
+| `SurgePylon66` | `5 816` / `8` | `SurgeSocket_A/B/C` (`3.6×3.6`) | `RiseAndDischarge` (`2.8 с`): `Charge 0.0`, `TelegraphPeak 1.5`, `Discharge 1.8`, `Retract 2.4` |
 
 ---
 

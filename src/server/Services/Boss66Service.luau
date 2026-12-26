@@ -30,6 +30,7 @@ local _victoryRun = 0
 local _attackEpoch = 0
 local _phase = 0
 local _hp = Boss66Config.Phases[1].HpStart
+local _slamMountCounter = 0
 
 local _participants: { Player } = {}
 local _nodes: { [number]: boolean } = { [1] = false, [2] = false, [3] = false }
@@ -765,16 +766,61 @@ local function isOnFloorSegment(position: Vector3, segment: BasePart): boolean
 		and math.abs(relative.Y) <= 8
 end
 
+local function resolveMountPos(def: Boss66Config.AttackMountDef): Vector3
+	local inst = findBasePart(def.Name)
+	if inst ~= nil then
+		return inst.Position
+	end
+	return def.FallbackPosition
+end
+
+local function pickNearestMount(
+	list: { Boss66Config.AttackMountDef },
+	targetPos: Vector3
+): Boss66Config.AttackMountDef
+	local best = list[1]
+	local bestDist = math.huge
+	for _, def in ipairs(list) do
+		local pos = resolveMountPos(def)
+		local d = (pos - targetPos).Magnitude
+		if d < bestDist then
+			bestDist = d
+			best = def
+		end
+	end
+	return best
+end
+
 local function doScanSweep(phaseIndex: number, trove: any)
 	local cfg = Boss66Config.Attacks.ScanSweep
 	local bossPos = getBossOrigin()
 	local epoch = _attackEpoch
+	local turrets = Boss66Config.AttackMounts.TurretMounts
+	local turretNames: { string } = {}
+	local sourcePositions: { Vector3 } = { bossPos }
+	if phaseIndex == 1 then
+		local t1 = turrets[1]
+		if t1 ~= nil then
+			table.insert(turretNames, t1.Name)
+			table.insert(sourcePositions, resolveMountPos(t1))
+		end
+	elseif phaseIndex >= 3 then
+		for _, idx in ipairs({ 1, 3 }) do
+			local t = turrets[idx]
+			if t ~= nil then
+				table.insert(turretNames, t.Name)
+				table.insert(sourcePositions, resolveMountPos(t))
+			end
+		end
+	end
 	sendState({
 		Event = "Telegraph",
 		Attack = "ScanSweep",
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
 		Phase = phaseIndex,
+		TurretNames = turretNames,
+		SourcePositions = sourcePositions,
 	})
 	RoundClock.Wait(cfg.TelegraphSeconds)
 	if
@@ -788,7 +834,14 @@ local function doScanSweep(phaseIndex: number, trove: any)
 	end
 	local exposed: { string } = {}
 	for _, player in ipairs(getAliveParticipants()) do
-		if not isPlayerCovered(player, bossPos) then
+		local coveredFromAll = true
+		for _, srcPos in ipairs(sourcePositions) do
+			if not isPlayerCovered(player, srcPos) then
+				coveredFromAll = false
+				break
+			end
+		end
+		if not coveredFromAll then
 			table.insert(exposed, player.DisplayName)
 			ReviveService.DownPlayer(player)
 		end
@@ -798,6 +851,7 @@ local function doScanSweep(phaseIndex: number, trove: any)
 		Exposed = exposed,
 		ExposedCount = #exposed,
 		Phase = phaseIndex,
+		TurretNames = turretNames,
 	})
 end
 
@@ -815,6 +869,20 @@ local function doTentacleSlam(phaseIndex: number, trove: any)
 			targetPos = Vector3.new(root.Position.X, floorY, root.Position.Z)
 		end
 	end
+	local sourceType = "BossArms"
+	local sourceName = Boss66Config.Scene.BossRig
+	local sourcePos = getBossOrigin()
+	if targetPos.Z > Boss66Config.AttackMounts.BossCloseZThreshold then
+		_slamMountCounter += 1
+		local useWall = (_slamMountCounter % 2 == 0)
+		local list = if useWall
+			then Boss66Config.AttackMounts.WallHatches
+			else Boss66Config.AttackMounts.FloorHatches
+		local chosen = pickNearestMount(list, targetPos)
+		sourceType = if useWall then "WallHatch" else "FloorHatch"
+		sourceName = chosen.Name
+		sourcePos = resolveMountPos(chosen)
+	end
 	sendState({
 		Event = "Telegraph",
 		Attack = "TentacleSlam",
@@ -823,6 +891,9 @@ local function doTentacleSlam(phaseIndex: number, trove: any)
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
 		Phase = phaseIndex,
+		SourceType = sourceType,
+		SourceName = sourceName,
+		SourcePosition = sourcePos,
 	})
 	RoundClock.Wait(cfg.TelegraphSeconds)
 	if
@@ -853,6 +924,9 @@ local function doTentacleSlam(phaseIndex: number, trove: any)
 		Radius = cfg.Radius,
 		Hits = hits,
 		Phase = phaseIndex,
+		SourceType = sourceType,
+		SourceName = sourceName,
+		SourcePosition = sourcePos,
 	})
 end
 
@@ -862,11 +936,20 @@ local function doSectorSurge(phaseIndex: number, trove: any)
 	local segmentIndex = math.random(1, 3)
 	local segmentName = Boss66Config.Scene.FloorSegments[segmentIndex]
 	local segment = findBasePart(segmentName)
+	local socketDef = Boss66Config.AttackMounts.SurgeSockets[segmentIndex]
+	local socketName = if socketDef ~= nil
+		then socketDef.Name
+		else ("SurgeSocket_" .. tostring(segmentIndex))
+	local socketPos = if socketDef ~= nil
+		then resolveMountPos(socketDef)
+		else Boss66Config.Coordinates.BossArena
 	sendState({
 		Event = "Telegraph",
 		Attack = "SectorSurge",
 		SegmentIndex = segmentIndex,
 		SegmentName = segmentName,
+		SocketName = socketName,
+		SocketPosition = socketPos,
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
 		Phase = phaseIndex,
@@ -902,6 +985,8 @@ local function doSectorSurge(phaseIndex: number, trove: any)
 		Event = "SectorSurgeDischarge",
 		SegmentIndex = segmentIndex,
 		SegmentName = segmentName,
+		SocketName = socketName,
+		SocketPosition = socketPos,
 		Hits = hits,
 		Phase = phaseIndex,
 	})

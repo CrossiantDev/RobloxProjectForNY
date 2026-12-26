@@ -74,6 +74,7 @@ local _antivirusBtn: TextButton? = nil
 -- Canonical sprite-based CRT screen pool (BossScreenPart + ArenaWallScreen_1..6)
 type CrtEntry = {
 	Part: BasePart,
+	Carrier: BasePart?,
 	Surface: SurfaceGui,
 	Bg: Frame,
 	Sprite: ImageLabel,
@@ -82,6 +83,9 @@ type CrtEntry = {
 	IsPrimary: boolean,
 }
 local _crtEntries: { [BasePart]: CrtEntry } = {}
+local _headBone: Bone? = nil
+local _headBindOffset: CFrame? = nil
+local _headCarrier: Part? = nil
 
 local function addCorner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
@@ -212,9 +216,12 @@ local function updateCrtEntry(entry: CrtEntry, mode: string)
 	local col = sheet.MoodColumns[mood] or 0
 	local row = _spriteRow % 3
 
+	local rectSize = Boss66Config.Scene.ScreenSpriteRectSize
+	local rectOff = Boss66Config.Scene.ScreenSpriteOffset
 	entry.Sprite.Image = sheet.Image
-	entry.Sprite.ImageRectSize = sheet.CellSize
-	entry.Sprite.ImageRectOffset = Vector2.new(col * sheet.CellSize.X, row * sheet.CellSize.Y)
+	entry.Sprite.ImageRectSize = rectSize
+	entry.Sprite.ImageRectOffset =
+		Vector2.new(col * sheet.CellSize.X + rectOff.X, row * sheet.CellSize.Y + rectOff.Y)
 	entry.Sprite.ResampleMode = Enum.ResamplerMode.Pixelated
 
 	if mode == modes.Happy2027 then
@@ -264,6 +271,9 @@ local function detachCrt()
 		_crtTrove:Clean()
 		_crtTrove = nil
 	end
+	_headBone = nil
+	_headBindOffset = nil
+	_headCarrier = nil
 	table.clear(_crtEntries)
 end
 
@@ -297,16 +307,42 @@ local function attachCrtTo(part: BasePart)
 	end
 
 	local isPrimary = part.Name == Boss66Config.Scene.BossScreenPart
+	local adornee: BasePart = part
+	local carrier: Part? = nil
+	if isPrimary then
+		local rig = Workspace:FindFirstChild(Boss66Config.Scene.BossRig, true)
+		local headBone = if rig ~= nil then rig:FindFirstChild("Head", true) else nil
+		if headBone ~= nil and headBone:IsA("Bone") then
+			local c = Instance.new("Part")
+			c.Name = "Boss66ScreenCarrier"
+			c.Anchored = true
+			c.CanCollide = false
+			c.CanQuery = false
+			c.CanTouch = false
+			c.CastShadow = false
+			c.Transparency = 1
+			c.Size = part.Size
+			c.CFrame = part.CFrame
+			c.Parent = ensureVfxFolder()
+			_crtTrove:Add(c)
+			_headBone = headBone
+			_headBindOffset = headBone.WorldCFrame:ToObjectSpace(part.CFrame)
+			_headCarrier = c
+			adornee = c
+			carrier = c
+		end
+	end
+
 	local sg = Instance.new("SurfaceGui")
 	sg.Name = "Boss66ScreenGui"
-	sg.Adornee = part
+	sg.Adornee = adornee
 	sg.Face = Enum.NormalId.Front
 	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 	sg.PixelsPerStud = if isPrimary then 36 else 24
 	sg.LightInfluence = 0.05
 	sg.AlwaysOnTop = false
 	sg.ResetOnSpawn = false
-	sg.Parent = part
+	sg.Parent = adornee
 	_crtTrove:Add(sg)
 
 	local bg = Instance.new("Frame")
@@ -353,6 +389,7 @@ local function attachCrtTo(part: BasePart)
 
 	local entry: CrtEntry = {
 		Part = part,
+		Carrier = carrier,
 		Surface = sg,
 		Bg = bg,
 		Sprite = sprite,
@@ -408,37 +445,136 @@ local function spawnTempPart(
 	return p
 end
 
-local function showScanSweepVfx(duration: number)
-	local origin = getBossOrigin()
-	local center = Boss66Config.Coordinates.BossArena
-	local floorY = Boss66Config.Coordinates.BossArenaFloorY + 3.0
-	local length = 72
-	local beam = spawnTempPart(
-		Vector3.new(2.2, 1.4, length),
-		CFrame.lookAt(origin, Vector3.new(center.X - 24, floorY, center.Z + 12))
-			* CFrame.new(0, 0, -length * 0.5),
-		PALETTE.AlertRed,
-		0.45
-	)
-	local leftCF = CFrame.lookAt(origin, Vector3.new(center.X - 36, floorY, center.Z + 14))
-		* CFrame.new(0, 0, -length * 0.5)
-	local rightCF = CFrame.lookAt(origin, Vector3.new(center.X + 36, floorY, center.Z + 14))
-		* CFrame.new(0, 0, -length * 0.5)
-	beam.CFrame = leftCF
-	TweenService:Create(
-		beam,
-		TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
-		{ CFrame = rightCF }
-	):Play()
-	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.25 })
-	task.delay(duration + 0.15, function()
-		if beam.Parent ~= nil then
-			beam:Destroy()
+local function trySpawnAttackRig(
+	rigName: string,
+	actionName: string,
+	mountCF: CFrame,
+	duration: number
+): boolean
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local folder = if assets ~= nil then assets:FindFirstChild("Boss66AttackRigs") else nil
+	local template = if folder ~= nil then folder:FindFirstChild(rigName) else nil
+	if template == nil or not template:IsA("Model") then
+		return false
+	end
+	local clone = template:Clone()
+	clone:PivotTo(mountCF)
+	clone.Parent = ensureVfxFolder()
+	local animController = clone:FindFirstChildOfClass("AnimationController")
+	local animator = if animController ~= nil
+		then animController:FindFirstChildOfClass("Animator")
+		else nil
+	local anims = if assets ~= nil then assets:FindFirstChild(rigName .. "Animations") else nil
+	local animObj = if anims ~= nil then anims:FindFirstChild(actionName) else nil
+	if animator ~= nil and animObj ~= nil and animObj:IsA("Animation") then
+		pcall(function()
+			local track = animator:LoadAnimation(animObj)
+			track.Looped = false
+			track:Play(0.05)
+		end)
+	end
+	task.delay(duration + 0.35, function()
+		if clone.Parent ~= nil then
+			clone:Destroy()
 		end
 	end)
+	return true
 end
 
-local function showTentacleSlamTelegraph(pos: Vector3, radius: number, duration: number)
+local function showScanSweepVfx(
+	duration: number,
+	sourcePositions: { Vector3 }?,
+	turretNames: { string }?
+)
+	local origins: { Vector3 } = if sourcePositions ~= nil and #sourcePositions > 0
+		then sourcePositions
+		else { getBossOrigin() }
+	local center = Boss66Config.Coordinates.BossArena
+	local floorY = Boss66Config.Coordinates.BossArenaFloorY + 3.0
+	if turretNames ~= nil then
+		for i, _ in ipairs(turretNames) do
+			local tPos = origins[i + 1] or origins[1]
+			trySpawnAttackRig(
+				"CeilingTurret66",
+				"DeployAndSweep",
+				CFrame.lookAt(tPos, Vector3.new(center.X, floorY, center.Z)),
+				duration + 1.4
+			)
+		end
+	end
+	for idx, origin in ipairs(origins) do
+		local length = 72
+		local startSide = if idx % 2 == 0 then 36 else -36
+		local endSide = -startSide
+		local beam = spawnTempPart(
+			Vector3.new(2.2, 1.4, length),
+			CFrame.lookAt(origin, Vector3.new(center.X + startSide, floorY, center.Z + 14))
+				* CFrame.new(0, 0, -length * 0.5),
+			PALETTE.AlertRed,
+			0.45
+		)
+		local endCF = CFrame.lookAt(origin, Vector3.new(center.X + endSide, floorY, center.Z + 14))
+			* CFrame.new(0, 0, -length * 0.5)
+		TweenService:Create(
+			beam,
+			TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+			{ CFrame = endCF }
+		):Play()
+		task.delay(duration + 0.15, function()
+			if beam.Parent ~= nil then
+				beam:Destroy()
+			end
+		end)
+	end
+	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.25 })
+end
+
+local function showTentacleSlamTelegraph(
+	pos: Vector3,
+	radius: number,
+	duration: number,
+	sourceType: string?,
+	sourcePos: Vector3?
+)
+	local origin = if sourcePos ~= nil then sourcePos else getBossOrigin()
+	if sourceType == "FloorHatch" or sourceType == "WallHatch" then
+		local rigName = if sourceType == "WallHatch" then "WallClaw66" else "FloorClaw66"
+		local actionName = if sourceType == "WallHatch" then "WallLungeSwipe" else "EmergeAndSlam"
+		local spawnCF = if sourceType == "WallHatch"
+			then CFrame.lookAt(origin, Vector3.new(pos.X, origin.Y, pos.Z))
+			else CFrame.new(origin.X, Boss66Config.Coordinates.BossArenaFloorY, origin.Z)
+		local spawned = trySpawnAttackRig(rigName, actionName, spawnCF, duration + 1.8)
+		if not spawned then
+			-- Grounded fallback: glowing hatch rim + rising cable lunge toward target
+			local hatchRim =
+				spawnTempPart(Vector3.new(4.6, 0.35, 4.6), spawnCF, PALETTE.WarnYellow, 0.35)
+			local dir = (pos - origin)
+			local len = math.max(2, dir.Magnitude)
+			local cable = spawnTempPart(
+				Vector3.new(1.1, 1.1, 1.5),
+				CFrame.lookAt(origin, pos),
+				Color3.fromRGB(220, 120, 50),
+				0.2
+			)
+			TweenService:Create(
+				cable,
+				TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+				{
+					Size = Vector3.new(1.1, 1.1, len),
+					CFrame = CFrame.lookAt(origin, pos) * CFrame.new(0, 0, -len * 0.5),
+				}
+			):Play()
+			task.delay(duration + 0.35, function()
+				if hatchRim.Parent ~= nil then
+					hatchRim:Destroy()
+				end
+				if cable.Parent ~= nil then
+					cable:Destroy()
+				end
+			end)
+		end
+	end
+
 	local ringY = Boss66Config.Coordinates.BossArenaFloorY + 0.4
 	local ringPos = Vector3.new(pos.X, ringY, pos.Z)
 	local outer = spawnTempPart(
@@ -1067,11 +1203,52 @@ local function handleStateEvent(payload: unknown)
 		local attack = data.Attack
 		local dur = if typeof(data.Duration) == "number" then data.Duration else 1.4
 		if attack == "ScanSweep" then
-			showScanSweepVfx(dur)
+			local srcPositions: { Vector3 }? = if typeof(data.SourcePositions) == "table"
+				then data.SourcePositions :: { Vector3 }
+				else nil
+			local tNames: { string }? = if typeof(data.TurretNames) == "table"
+				then data.TurretNames :: { string }
+				else nil
+			showScanSweepVfx(dur, srcPositions, tNames)
 		elseif attack == "TentacleSlam" and typeof(data.Position) == "Vector3" then
 			local radius = if typeof(data.Radius) == "number" then data.Radius else 11
-			showTentacleSlamTelegraph(data.Position, radius, dur)
+			local srcType = if typeof(data.SourceType) == "string" then data.SourceType else nil
+			local srcPos = if typeof(data.SourcePosition) == "Vector3"
+				then data.SourcePosition
+				else nil
+			showTentacleSlamTelegraph(data.Position, radius, dur, srcType, srcPos)
 		elseif attack == "SectorSurge" and typeof(data.SegmentIndex) == "number" then
+			if typeof(data.SocketPosition) == "Vector3" then
+				local sPos = data.SocketPosition :: Vector3
+				local spawned = trySpawnAttackRig(
+					"SurgePylon66",
+					"RiseAndDischarge",
+					CFrame.new(sPos),
+					dur + 1.0
+				)
+				if not spawned then
+					local pylon = spawnTempPart(
+						Vector3.new(2.2, 0.5, 2.2),
+						CFrame.new(sPos + Vector3.new(0, 0.3, 0)),
+						PALETTE.Amber,
+						0.25
+					)
+					TweenService:Create(
+						pylon,
+						TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+						{
+							Size = Vector3.new(2.2, 7.5, 2.2),
+							CFrame = CFrame.new(sPos + Vector3.new(0, 3.75, 0)),
+							Color = PALETTE.SparkBlue,
+						}
+					):Play()
+					task.delay(dur + 0.5, function()
+						if pylon.Parent ~= nil then
+							pylon:Destroy()
+						end
+					end)
+				end
+			end
 			showSectorSurgeTelegraph(
 				data.SegmentIndex,
 				if typeof(data.SegmentName) == "string" then data.SegmentName else nil,
@@ -1146,6 +1323,18 @@ function Boss66Controller.Start()
 	if stateEvt ~= nil then
 		_trove:Connect(stateEvt.OnClientEvent, handleStateEvent)
 	end
+
+	_trove:Connect(RunService.RenderStepped, function()
+		if
+			_headBone ~= nil
+			and _headBone.Parent ~= nil
+			and _headCarrier ~= nil
+			and _headCarrier.Parent ~= nil
+			and _headBindOffset ~= nil
+		then
+			_headCarrier.CFrame = _headBone.TransformedWorldCFrame * _headBindOffset
+		end
+	end)
 
 	-- Animate canonical Kiosk sprite rows (0/1/2), glitch lines, and phase 3 countdown
 	_trove:Connect(RunService.Heartbeat, function(dt: number)
