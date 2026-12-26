@@ -360,3 +360,17 @@
 - `RadioTowerMinigameController.luau`: переключение музыки по подзонам (`Hub` / `Boiler` / `Cooling` / `Switchgear`), запуск `ReactorLift` + `LiftRideLoop` в поездке, `LiftArriveChime` на прибытии и `ReactorAlarm` на предупреждении `CoolingShock`.
 - `RadioTowerMinigameService.luau`, `ReactorTactileGames.luau`, `ReactorMonitors.luau`, `ElevatorController.luau`: подключены `ItemPickup`, `TurbineSyncLock`, `BreakerSnap`, `ButtonClick` и `LiftArriveChime`.
 - **Бюджет ElevenLabs:** на 12 новых SFX потрачен 371 кредит (`13 255 → 12 884`).
+
+## 2026-12-26 — Полный 3D и аудио-аудит игры, правки Astra (Studio v405 → v406)
+
+- **Аудио:** все 18/18 загруженных ассетов `reactor_v2` в статусе `Approved`, предзагрузка `SoundService` прошла без ошибок (`TOTAL=19 BAD=0`), остаток ElevenLabs — `12 884` кредита.
+- **Чистка `Workspace` (v405):** проверены `Map/*` (`0` незакреплённых деталей, `0` битых `EmissiveMaskContent`, `0` пустых `MeshId`, `3` тени всего: `Hub_Lobby`, `CabinArena`, `ArchiveArena`). В `ServerStorage.BeforeFullQACleanup` перенесены `R75Import` (238 незакреплённых деталей), `Scary guy 2` и 4 незакреплённых `Wooden Plank` у двора Дома. Плакат кота `Workspace.Part` (`64.7, 34.2, 942`) и `Sec1_SW_LiquidDrums_84` оставлены.
+- **Плейтест и визуальный аудит (13 кадров):** в консоли `0` ошибок Luau и `0` новых ошибок аудио (кроме известного предупреждения плагина `Rojo.rbxm` про `203785492`). Независимый аудит (`Gemini Helium Medium`): Архив `5/5`, Вестибюль `4/5`, Дом `4/5`, Электрощитовая `4/5`. Выявлены просвет в Котельной, пересечение пультов в Хабе реактора и две устаревшие блочные комнаты (`DispatcherRoom`, `Finale_NewYearRoom`).
+- **Правки Astra (`ses_d4e3e1c8effevDxM0030fRIT2T`, сохранено в Edit v406, +12 треугольников, все 6 `PackageLink` V8.1 нетронуты):**
+  - `Zone2_Boiler`: щель в верхнем левом шве за котлом закрыта `FeedPumps_VaultCap` (`1991.5, 253.32, -3`, тёмный бетон, `CastShadow = false`, проверено `253/253` лучами).
+  - `Cooling Aft` (`2000, 122.5, -422.5`): стена сплошная (`861/861` попаданий), заглушка не потребовалась.
+  - `Zone0_Hub`: `ReactorDispatchDesk` смещён в `(2018.75, 303.27, 9.15)` без пересечения с задней белой аналоговой консолью; дистанция между `Post_Anchor` `5.6` studs (норма `<= 12`).
+  - `MailSackCorner` (`-25.5, 7.45, -18.5`) оставлен — декоративный мешок с материалом `Fabric`.
+  - Наклонные доски за правым окном чердака Дома — штатный наружный декор `StormBoard`.
+- **Повторная проверка (Edit v406):** сняты новые кадры `Hub` и `Boiler` — просвет полностью закрыт, оба пульта в Хабе разнесены и читаются. Посадку оператора за смещённым `ReactorDispatchDesk` нужно дополнительно проверить в Play.
+- **Кандидаты на переделку в Blender:** `Finale_NewYearRoom` (`~30×16×32` studs, кубичная ёлка и голая коробка) и `DispatcherRoom` склада (`WarehouseMinigameService.luau:L3087`, старый блочный интерьер с неоном).
