@@ -37,7 +37,11 @@ local _active = false
 local _underwater = false
 local _prevUnderwater = false
 local _prevSonarActive = false
+local _waterVolume: BasePart? = nil
 local _waterClimbY = 4.4
+local rampParams = RaycastParams.new()
+rampParams.FilterType = Enum.RaycastFilterType.Include
+rampParams.RespectCanCollide = true
 
 local _gui: ScreenGui? = nil
 local _noticeLbl: TextLabel? = nil
@@ -239,7 +243,8 @@ local function buildGui(playerGui: PlayerGui)
 	notice.Visible = false
 	notice.AnchorPoint = Vector2.new(0.5, 0)
 	notice.Position = UDim2.fromScale(0.5, 0.03)
-	notice.Size = UDim2.fromScale(0.52, 0.055)
+	-- Leave room for the admin buttons on a narrow landscape viewport.
+	notice.Size = UDim2.fromScale(0.46, 0.065)
 	notice.BackgroundColor3 = C.Glass
 	notice.BackgroundTransparency = 0.14
 	notice.Font = Enum.Font.GothamBold
@@ -257,7 +262,7 @@ local function buildGui(playerGui: PlayerGui)
 	carry.Name = "CarryBadge"
 	carry.Visible = false
 	carry.AnchorPoint = Vector2.new(0.5, 0)
-	carry.Position = UDim2.fromScale(0.5, 0.098)
+	carry.Position = UDim2.fromScale(0.5, 0.105)
 	carry.Size = UDim2.fromScale(0.32, 0.042)
 	carry.BackgroundColor3 = Color3.fromRGB(22, 54, 34)
 	carry.BackgroundTransparency = 0.1
@@ -389,6 +394,7 @@ local function applyState(data: any)
 
 	_active = data.Active == true
 	if not _active then
+		_waterVolume = nil
 		_underwater = false
 		_prevUnderwater = false
 		_prevSonarActive = false
@@ -426,10 +432,17 @@ local function applyState(data: any)
 		local z1 = if arena ~= nil then arena:FindFirstChild("Zone1_Cooling") else nil
 		local wv = if z1 ~= nil then z1:FindFirstChild("WaterVolume") else nil
 		if wv ~= nil and wv:IsA("BasePart") then
+			if _waterVolume ~= wv then
+				_waterVolume = wv
+				rampParams.FilterDescendantsInstances = { wv.Parent :: Instance }
+			end
 			_waterClimbY = (wv.Position.Y + wv.Size.Y * 0.5) - 1.35
 		else
+			_waterVolume = nil
 			_waterClimbY = 4.4
 		end
+	else
+		_waterVolume = nil
 	end
 	local sonarActive = data.SonarActive == true
 
@@ -591,8 +604,19 @@ function RadioTowerMinigameController.Start()
 				end
 			end
 		end
+	end)
 
-		if not _active or not _underwater then
+	-- A server snapshot can arrive several physics frames after crossing the
+	-- surface. Use the streamed volume for movement, keeping game state server-side.
+	_trove:Connect(RunService.PreSimulation, function(dt: number)
+		local water = _waterVolume
+		if
+			not _active
+			or _liftRideActive
+			or water == nil
+			or water.Parent == nil
+			or lp:GetAttribute("IsDowned")
+		then
 			return
 		end
 		local char = lp.Character
@@ -603,7 +627,20 @@ function RadioTowerMinigameController.Start()
 			return
 		end
 
+		local pos = hrp.Position
+		local half = water.Size * 0.5
+		local offset = water.CFrame:PointToObjectSpace(pos)
+		if
+			math.abs(offset.X) > half.X
+			or math.abs(offset.Z) > half.Z
+			or offset.Y < -half.Y - 2
+			or offset.Y > half.Y + 0.65
+		then
+			return
+		end
 		local moveDir = hum.MoveDirection
+		local surface = water.Position.Y + half.Y
+		local climbing = false
 		local vy = 1.2 -- gentle neutral buoyancy
 		if UserInputService:IsKeyDown(Enum.KeyCode.Space) or hum.Jump then
 			vy = 16.5
@@ -611,13 +648,26 @@ function RadioTowerMinigameController.Start()
 			-- Look up while moving forward to rise, look down to dive deep!
 			local lookY = cam.CFrame.LookVector.Y
 			vy = math.clamp(lookY * 22.0, -16.0, 17.0)
-			if hrp.Position.Y >= _waterClimbY and lookY > -0.1 then
-				vy = math.max(vy, 11.0) -- effortless climb onto perimeter deck
+			if pos.Y >= _waterClimbY - 10 and lookY > -0.1 then
+				-- Approach the sloped top before the swimmer can pass under its lip.
+				local ahead = Vector3.new(pos.X, surface + 6, pos.Z) + moveDir * 9
+				local hit = Workspace:Raycast(ahead, Vector3.new(0, -12, 0), rampParams)
+				if hit and hit.Instance.Name:match("^Slipway%d+") then
+					climbing = true
+					vy = math.max(vy, 14)
+				end
 			end
 		end
 		local cur = hrp.AssemblyLinearVelocity
-		hrp.AssemblyLinearVelocity =
-			Vector3.new(cur.X * 0.90 + moveDir.X * 1.4, vy, cur.Z * 0.90 + moveDir.Z * 1.4)
+		local horizontal = Vector3.new(cur.X, 0, cur.Z):Lerp(moveDir * 14, 1 - 0.9 ^ (60 * dt))
+		if climbing and pos.Y < _waterClimbY then
+			horizontal = moveDir * 5
+		elseif not climbing then
+			vy = math.min(vy, (surface - pos.Y) * 8)
+		end
+		-- Compensate the mean gravity loss over this physics step.
+		hrp.AssemblyLinearVelocity = horizontal
+			+ Vector3.yAxis * (vy + Workspace.Gravity * dt * 0.5)
 	end)
 end
 

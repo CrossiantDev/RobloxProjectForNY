@@ -591,13 +591,15 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 	end
 
 	-- --------------------------------------------------------- 4. TURBINE SYNC
-	local function buildTurbineSync(assist: boolean)
-		local gMin = ReactorCfg.Tactile.TurbineGreenMin - (if assist then 0.12 else 0)
-		local gMax = ReactorCfg.Tactile.TurbineGreenMax + (if assist then 0.12 else 0)
-		local holdNeed = ReactorCfg.Tactile.TurbineHoldSeconds
+	local function turbineHint(assist: boolean?)
 		hint.Text = if assist
-			then "УСИЛЕНИЕ ХАБА! ДЕРЖИ СТРЕЛКУ В ЗЕЛЁНОМ СЕКТОРЕ!"
+			then "УСИЛЕНИЕ ХАБА! СЕКТОР 50 Гц РАСШИРЕН"
 			else "ПОДКАЧИВАЙ И ДЕРЖИ СТРЕЛКУ В 48–52 Гц!"
+	end
+
+	local function buildTurbineSync(info: RepairInfo)
+		local holdNeed = ReactorCfg.Tactile.TurbineHoldSeconds
+		turbineHint(info.Assist)
 
 		local dial = Instance.new("ImageLabel")
 		dial.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -662,7 +664,9 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 		gameScope:Connect(RunService.Heartbeat, function(dt: number)
 			rpm = math.max(0.0, rpm - 0.30 * dt)
 			needlePivot.Rotation = -56 + rpm * 112
-			local inGreen = rpm >= gMin and rpm <= gMax
+			local margin = if info.Assist then 0.12 else 0
+			local inGreen = rpm >= ReactorCfg.Tactile.TurbineGreenMin - margin
+				and rpm <= ReactorCfg.Tactile.TurbineGreenMax + margin
 			local inRed = rpm >= 0.84
 			if inGreen then
 				hold = math.min(holdNeed, hold + dt)
@@ -823,6 +827,11 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 			and current.Index == info.Index
 			and current.Kind == info.Kind
 		then
+			-- Update an open dial without resetting RPM or accumulated hold time.
+			if info.Kind == "TurbineSync" and current.Assist ~= info.Assist then
+				current.Assist = info.Assist
+				turbineHint(info.Assist)
+			end
 			return
 		end
 		gameScope:Clean()
@@ -840,7 +849,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 		elseif info.Kind == "FuseLatch" then
 			buildFuseLatch(false)
 		elseif info.Kind == "TurbineSync" then
-			buildTurbineSync(info.Assist == true)
+			buildTurbineSync(info)
 		elseif info.Kind == "BreakerSurge" then
 			buildBreakerSurge()
 		else

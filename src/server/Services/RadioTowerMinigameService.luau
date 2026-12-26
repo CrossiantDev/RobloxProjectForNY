@@ -481,7 +481,11 @@ broadcastState = function(extra: { [string]: any }?)
 			then "CoolingFuse"
 			elseif _switchgearFuseCarrier == player then "PowerFuse"
 			else nil
-		payload.ActiveRepair = _playerRepairing[player]
+		local repair = _playerRepairing[player]
+		if repair and repair.Kind == "TurbineSync" then
+			repair.Assist = now < _turbineAssistUntil
+		end
+		payload.ActiveRepair = repair
 		-- Panel number visible to Hub helpers (and solo/0-helper players so no softlock)
 		if
 			_activeZone == "Zone3_Switchgear"
@@ -1911,11 +1915,12 @@ local function setupSwitchgearZone(z3: Instance)
 
 	-- Emergency wall plate at Switchgear entry (visible only when HelperCount == 0)
 	local entry = ReactorCfg.Zones.Zone3_Switchgear.SafeEntryPos
-	local platePos = entry + Vector3.new(5.0, 3.0, -5.5)
+	-- Keep all four corners below the flashlight HUD at the first-person landing.
+	local platePos = entry + Vector3.new(3, 1.8, -8.5)
 	local notePart = Instance.new("Part")
 	notePart.Name = "EmergencyCodePlate"
 	notePart.Size = Vector3.new(3.8, 1.8, 0.2)
-	notePart.CFrame = CFrame.lookAt(platePos, entry + Vector3.new(0, 3.0, 0))
+	notePart.CFrame = CFrame.lookAt(platePos, Vector3.new(entry.X, platePos.Y, entry.Z))
 	notePart.Color = Color3.fromRGB(28, 30, 28)
 	notePart.Material = Enum.Material.Metal
 	notePart.Anchored = true
@@ -2035,7 +2040,6 @@ local function setupSwitchgearZone(z3: Instance)
 						Index = pInfo.Num,
 						Kind = "TurbineSync",
 						Label = "Синхронизация 50 Гц",
-						Assist = RoundClock.Now() < _turbineAssistUntil,
 					}
 					broadcastState()
 				elseif isBreaker then

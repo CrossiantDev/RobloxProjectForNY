@@ -1,0 +1,28 @@
+start true
+Zone2_Boiler t1-deny 0 false false false false 16
+Zone2_Boiler t2-deny 1 false false false false 16
+Zone2_Boiler t1 1 true false false false 16
+Player2 screens true meshes 140 pos 1893.9200439453125, 265.5199890136719, -287.2799987792969
+Zone2_Boiler t2 2 true true false false 16
+wipe LiftReturning true true true
+returned Hub 1 Zone1_Cooling
+Player1 2010, 302.99609375, 24 false
+Player2 1994, 302.99609375, 24 false
+Player3 2002, 302.99609375, 24 false
+Zone1_Cooling t1-deny 0 false false false 0 true 16
+Zone1_Cooling t2-deny 1 false false false 0 true 16
+Zone1_Cooling t1 1 false false false 1798271286.4975 true 16
+Player2 screens true meshes 81 pos 1877.5999755859375, 157.60000610351562, -347.760009765625
+Player1 warning 2.499988499999745 visible=true fog=64
+Zone1_Cooling t2 2 false false false 1798271286.4975 true 16
+shock-after 2.582917499996256
+Zone1_Cooling shock 2 true false false 1798271286.4975 true 8
+Zone1_Cooling slow-end 2 true false false 1798271286.4975 true 16
+Zone3_Switchgear t1-deny 0 false false false 0 false 16
+Zone3_Switchgear t2-deny 1 false false false 0 false 16
+Zone3_Switchgear t1 1 true false false 0 false 16
+Player1 turbine true ПОДКАЧИВАЙ И ДЕРЖИ СТРЕЛКУ В 48–52 Гц! sameDial=false
+Player2 screens true meshes 138 pos 1889.8399658203125, 37.41999816894531, -312.4800109863281
+Zone3_Switchgear t2 2 false false true 0 false 16
+Player1 hint true УСИЛЕНИЕ ХАБА! СЕКТОР 50 Гц РАСШИРЕН sameDial=true
+Player1 hint true ПОДКАЧИВАЙ И ДЕРЖИ СТРЕЛКУ В 48–52 Гц! sameDial=true
