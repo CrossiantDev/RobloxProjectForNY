@@ -529,6 +529,27 @@ local function showScanSweepVfx(
 	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.25 })
 end
 
+local function triggerCameraShake(intensity: number, duration: number)
+	local cam = Workspace.CurrentCamera
+	if cam == nil then
+		return
+	end
+	task.spawn(function()
+		local elapsed = 0
+		while elapsed < duration do
+			local dt = RunService.RenderStepped:Wait()
+			elapsed += dt
+			local falloff = math.max(0, 1 - elapsed / duration)
+			local offset = Vector3.new(
+				(math.random() - 0.5) * 2 * intensity * falloff,
+				(math.random() - 0.5) * 2 * intensity * falloff,
+				0
+			)
+			cam.CFrame = cam.CFrame * CFrame.new(offset)
+		end
+	end)
+end
+
 local function showTentacleSlamTelegraph(
 	pos: Vector3,
 	radius: number,
@@ -538,38 +559,47 @@ local function showTentacleSlamTelegraph(
 )
 	local origin = if sourcePos ~= nil then sourcePos else getBossOrigin()
 	if sourceType == "FloorHatch" or sourceType == "WallHatch" then
-		local rigName = if sourceType == "WallHatch" then "WallClaw66" else "FloorClaw66"
+		local rigName = if sourceType == "WallHatch" then "WallBlade66" else "FloorHammer66"
 		local actionName = if sourceType == "WallHatch" then "WallLungeSwipe" else "EmergeAndSlam"
 		local spawnCF = if sourceType == "WallHatch"
 			then CFrame.lookAt(origin, Vector3.new(pos.X, origin.Y, pos.Z))
 			else CFrame.new(origin.X, Boss66Config.Coordinates.BossArenaFloorY, origin.Z)
 		local spawned = trySpawnAttackRig(rigName, actionName, spawnCF, duration + 1.8)
 		if not spawned then
-			-- Grounded fallback: glowing hatch rim + rising cable lunge toward target
-			local hatchRim =
-				spawnTempPart(Vector3.new(4.6, 0.35, 4.6), spawnCF, PALETTE.WarnYellow, 0.35)
+			-- Grounded fallback: glowing hatch rim + rising hammer/blade sweep toward target
+			local hatchSize = if sourceType == "WallHatch"
+				then Vector3.new(4.8, 4.8, 0.35)
+				else Vector3.new(4.4, 0.35, 4.4)
+			local hatchRim = spawnTempPart(hatchSize, spawnCF, PALETTE.WarnYellow, 0.35)
 			local dir = (pos - origin)
 			local len = math.max(2, dir.Magnitude)
-			local cable = spawnTempPart(
-				Vector3.new(1.1, 1.1, 1.5),
+			local beamSize = if sourceType == "WallHatch"
+				then Vector3.new(3.2, 0.35, 1.5)
+				else Vector3.new(1.8, 1.8, 1.5)
+			local arm = spawnTempPart(
+				beamSize,
 				CFrame.lookAt(origin, pos),
-				Color3.fromRGB(220, 120, 50),
+				if sourceType == "WallHatch"
+					then Color3.fromRGB(220, 226, 236)
+					else Color3.fromRGB(220, 120, 50),
 				0.2
 			)
-			TweenService:Create(
-				cable,
-				TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-				{
-					Size = Vector3.new(1.1, 1.1, len),
-					CFrame = CFrame.lookAt(origin, pos) * CFrame.new(0, 0, -len * 0.5),
-				}
-			):Play()
+			TweenService
+				:Create(
+					arm,
+					TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+					{
+						Size = Vector3.new(beamSize.X, beamSize.Y, len),
+						CFrame = CFrame.lookAt(origin, pos) * CFrame.new(0, 0, -len * 0.5),
+					}
+				)
+				:Play()
 			task.delay(duration + 0.35, function()
 				if hatchRim.Parent ~= nil then
 					hatchRim:Destroy()
 				end
-				if cable.Parent ~= nil then
-					cable:Destroy()
+				if arm.Parent ~= nil then
+					arm:Destroy()
 				end
 			end)
 		end
@@ -604,6 +634,60 @@ local function showTentacleSlamTelegraph(
 		end
 		if fill.Parent ~= nil then
 			fill:Destroy()
+		end
+	end)
+end
+
+local function showFloorHammerImpact(pos: Vector3, radius: number)
+	triggerCameraShake(1.15, 0.38)
+	AudioController.PlaySfx("FirecrackerBlast", {
+		Position = pos,
+		VolumeScale = 0.72,
+		PlaybackSpeed = 0.48,
+	})
+	local ring = spawnTempPart(
+		Vector3.new(0.5, 2, 2),
+		CFrame.new(pos.X, Boss66Config.Coordinates.BossArenaFloorY + 0.55, pos.Z)
+			* CFrame.Angles(0, 0, math.pi * 0.5),
+		Color3.fromRGB(255, 180, 90),
+		0.15
+	)
+	ring.Shape = Enum.PartType.Cylinder
+	TweenService:Create(
+		ring,
+		TweenInfo.new(0.45, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+		{ Size = Vector3.new(0.5, radius * 2.4, radius * 2.4), Transparency = 1 }
+	):Play()
+	task.delay(0.5, function()
+		if ring.Parent ~= nil then
+			ring:Destroy()
+		end
+	end)
+end
+
+local function showWallBladeSwipeFlash(sourcePos: Vector3, forward: Vector3, range: number)
+	triggerCameraShake(0.65, 0.22)
+	AudioController.PlaySfx("BreakerSnap", {
+		Position = sourcePos,
+		VolumeScale = 0.65,
+		PlaybackSpeed = 0.75,
+	})
+	local arcY = Boss66Config.Coordinates.BossArenaFloorY + 3.2
+	local origin = Vector3.new(sourcePos.X, arcY, sourcePos.Z)
+	local slash = spawnTempPart(
+		Vector3.new(range * 1.4, 0.5, 2.2),
+		CFrame.lookAt(origin, origin + forward) * CFrame.new(0, 0, -range * 0.55),
+		Color3.fromRGB(255, 224, 175),
+		0.2
+	)
+	TweenService:Create(
+		slash,
+		TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ Transparency = 1 }
+	):Play()
+	task.delay(0.38, function()
+		if slash.Parent ~= nil then
+			slash:Destroy()
 		end
 	end)
 end
@@ -1210,8 +1294,15 @@ local function handleStateEvent(payload: unknown)
 				then data.TurretNames :: { string }
 				else nil
 			showScanSweepVfx(dur, srcPositions, tNames)
-		elseif attack == "TentacleSlam" and typeof(data.Position) == "Vector3" then
-			local radius = if typeof(data.Radius) == "number" then data.Radius else 11
+		elseif
+			(
+				attack == "TentacleSlam"
+				or attack == "FloorHammer"
+				or attack == "WallBlade"
+				or attack == "ClawGrabThrow"
+			) and typeof(data.Position) == "Vector3"
+		then
+			local radius = if typeof(data.Radius) == "number" then data.Radius else 11.5
 			local srcType = if typeof(data.SourceType) == "string" then data.SourceType else nil
 			local srcPos = if typeof(data.SourcePosition) == "Vector3"
 				then data.SourcePosition
@@ -1255,6 +1346,29 @@ local function handleStateEvent(payload: unknown)
 				dur
 			)
 		end
+	elseif ev == "FloorHammerImpact" and typeof(data.Position) == "Vector3" then
+		local radius = if typeof(data.Radius) == "number" then data.Radius else 11.5
+		showFloorHammerImpact(data.Position, radius)
+	elseif ev == "WallBladeSwipe" then
+		local sPos = if typeof(data.SourcePosition) == "Vector3"
+			then data.SourcePosition
+			else getBossOrigin()
+		local fwd = if typeof(data.Forward) == "Vector3" then data.Forward else Vector3.new(0, 0, 1)
+		local rng = if typeof(data.Radius) == "number" then data.Radius else 13.5
+		showWallBladeSwipeFlash(sPos, fwd, rng)
+	elseif ev == "ClawGrabbed" then
+		triggerCameraShake(0.7, 0.25)
+		AudioController.PlaySfx("MetalDoorOpen", { VolumeScale = 0.65, PlaybackSpeed = 1.25 })
+		if typeof(data.VictimName) == "string" then
+			showBanner(
+				"ЗАХВАТ! Дежурный схватил " .. data.VictimName .. "!",
+				PALETTE.AlertRed,
+				2.0
+			)
+		end
+	elseif ev == "ClawThrown" then
+		triggerCameraShake(0.95, 0.3)
+		AudioController.PlaySfx("MonsterGrowl", { VolumeScale = 0.5 })
 	elseif ev == "TentacleSlamImpact" and typeof(data.Position) == "Vector3" then
 		local radius = if typeof(data.Radius) == "number" then data.Radius else 11
 		showTentacleSlamImpact(data.Position, radius)

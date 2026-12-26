@@ -180,7 +180,30 @@ Boss66Config.Attacks = {
 	TentacleSlam = {
 		TelegraphSeconds = 1.4,
 		DurationSeconds = 2.0,
-		Radius = 11,
+		Radius = 11.5,
+	},
+	FloorHammer = {
+		TelegraphSeconds = 1.4,
+		DurationSeconds = 3.2,
+		Radius = 11.5,
+		KnockbackHorizontal = 64,
+		KnockbackUp = 28,
+	},
+	WallBlade = {
+		TelegraphSeconds = 1.4,
+		DurationSeconds = 3.0,
+		Range = 13.5,
+		ArcHalfAngleDeg = 68,
+		SwipeKnockback = 52,
+		SwipeUp = 22,
+	},
+	ClawGrabThrow = {
+		TelegraphSeconds = 0.85,
+		HoldSeconds = 0.65,
+		DurationSeconds = 2.6,
+		GrabRadius = 9.5,
+		ThrowHorizontal = 76,
+		ThrowUp = 34,
 	},
 	SectorSurge = {
 		TelegraphSeconds = 1.8,

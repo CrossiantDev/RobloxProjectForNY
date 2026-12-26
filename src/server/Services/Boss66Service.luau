@@ -855,44 +855,135 @@ local function doScanSweep(phaseIndex: number, trove: any)
 	})
 end
 
-local function doTentacleSlam(phaseIndex: number, trove: any)
-	local cfg = Boss66Config.Attacks.TentacleSlam
+local function applyImpulseToPlayer(player: Player, velocity: Vector3)
+	local char = player.Character
+	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	if root ~= nil and root:IsA("BasePart") then
+		root.Anchored = false
+		root.AssemblyLinearVelocity = velocity
+	end
+end
+
+local function doClawGrabThrow(phaseIndex: number, trove: any, targetPos: Vector3)
+	local cfg = Boss66Config.Attacks.ClawGrabThrow
 	local epoch = _attackEpoch
-	local floorY = Boss66Config.Coordinates.BossArenaFloorY + 2
-	local targetPos = randomArenaPoint()
-	local alive = getAliveParticipants()
-	if #alive > 0 then
-		local pick = alive[math.random(1, #alive)]
-		local char = pick.Character
-		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-		if root ~= nil and root:IsA("BasePart") then
-			targetPos = Vector3.new(root.Position.X, floorY, root.Position.Z)
-		end
-	end
-	local sourceType = "BossArms"
-	local sourceName = Boss66Config.Scene.BossRig
-	local sourcePos = getBossOrigin()
-	if targetPos.Z > Boss66Config.AttackMounts.BossCloseZThreshold then
-		_slamMountCounter += 1
-		local useWall = (_slamMountCounter % 2 == 0)
-		local list = if useWall
-			then Boss66Config.AttackMounts.WallHatches
-			else Boss66Config.AttackMounts.FloorHatches
-		local chosen = pickNearestMount(list, targetPos)
-		sourceType = if useWall then "WallHatch" else "FloorHatch"
-		sourceName = chosen.Name
-		sourcePos = resolveMountPos(chosen)
-	end
+	local bossOrigin = getBossOrigin()
 	sendState({
 		Event = "Telegraph",
-		Attack = "TentacleSlam",
+		Attack = "ClawGrabThrow",
+		Position = targetPos,
+		Radius = cfg.GrabRadius,
+		Duration = cfg.TelegraphSeconds,
+		TelegraphSeconds = cfg.TelegraphSeconds,
+		Phase = phaseIndex,
+		SourceType = "BossArms",
+		SourceName = Boss66Config.Scene.BossRig,
+		SourcePosition = bossOrigin,
+	})
+	RoundClock.Wait(cfg.TelegraphSeconds)
+	if
+		not _active
+		or _phase ~= phaseIndex
+		or _stunned
+		or epoch ~= _attackEpoch
+		or trove ~= _cycleTrove
+	then
+		return
+	end
+	local grabbed: Player? = nil
+	local bestDist = cfg.GrabRadius
+	for _, player in ipairs(getAliveParticipants()) do
+		local char = player.Character
+		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") then
+			local flat =
+				Vector3.new(root.Position.X - targetPos.X, 0, root.Position.Z - targetPos.Z)
+			if flat.Magnitude <= bestDist then
+				bestDist = flat.Magnitude
+				grabbed = player
+			end
+		end
+	end
+	if grabbed == nil then
+		sendState({
+			Event = "ClawThrown",
+			Position = targetPos,
+			Hits = {},
+			Phase = phaseIndex,
+		})
+		return
+	end
+	local victim = grabbed
+	local vChar = victim.Character
+	local vRoot = if vChar ~= nil then vChar:FindFirstChild("HumanoidRootPart") else nil
+	local vHum = if vChar ~= nil then vChar:FindFirstChildOfClass("Humanoid") else nil
+	if vRoot ~= nil and vRoot:IsA("BasePart") then
+		vRoot.Anchored = true
+		local liftPos = Vector3.new(
+			bossOrigin.X + (if math.random() > 0.5 then 8 else -8),
+			Boss66Config.Coordinates.BossArenaFloorY + 14,
+			bossOrigin.Z + 12
+		)
+		vRoot.CFrame = CFrame.new(liftPos)
+	end
+	if vHum ~= nil then
+		vHum.PlatformStand = true
+	end
+	sendState({
+		Event = "ClawGrabbed",
+		VictimName = victim.DisplayName,
+		VictimUserId = victim.UserId,
+		Position = targetPos,
+		Duration = cfg.HoldSeconds,
+		Phase = phaseIndex,
+	})
+	RoundClock.Wait(cfg.HoldSeconds)
+	-- Always unanchor victim cleanly even if phase changed or stunned
+	if vRoot ~= nil and vRoot.Parent ~= nil and vRoot:IsA("BasePart") then
+		vRoot.Anchored = false
+	end
+	if vHum ~= nil and vHum.Parent ~= nil then
+		vHum.PlatformStand = false
+	end
+	if victim.Parent ~= Players then
+		return
+	end
+	local center = Boss66Config.Coordinates.BossArena
+	local throwDir = Vector3.new((if math.random() > 0.5 then 1 else -1) * 0.65, 0, 1).Unit
+	local launchPos = if vRoot ~= nil and vRoot.Parent ~= nil then vRoot.Position else center
+	applyImpulseToPlayer(
+		victim,
+		Vector3.new(throwDir.X * cfg.ThrowHorizontal, cfg.ThrowUp, throwDir.Z * cfg.ThrowHorizontal)
+	)
+	ReviveService.DownPlayer(victim)
+	sendState({
+		Event = "ClawThrown",
+		VictimName = victim.DisplayName,
+		Position = launchPos,
+		Hits = { victim.DisplayName },
+		Phase = phaseIndex,
+	})
+end
+
+local function doFloorHammer(
+	phaseIndex: number,
+	trove: any,
+	mount: Boss66Config.AttackMountDef,
+	targetPos: Vector3
+)
+	local cfg = Boss66Config.Attacks.FloorHammer
+	local epoch = _attackEpoch
+	local sourcePos = resolveMountPos(mount)
+	sendState({
+		Event = "Telegraph",
+		Attack = "FloorHammer",
 		Position = targetPos,
 		Radius = cfg.Radius,
 		Duration = cfg.TelegraphSeconds,
 		TelegraphSeconds = cfg.TelegraphSeconds,
 		Phase = phaseIndex,
-		SourceType = sourceType,
-		SourceName = sourceName,
+		SourceType = "FloorHatch",
+		SourceName = mount.Name,
 		SourcePosition = sourcePos,
 	})
 	RoundClock.Wait(cfg.TelegraphSeconds)
@@ -913,21 +1004,132 @@ local function doTentacleSlam(phaseIndex: number, trove: any)
 			local delta = root.Position - targetPos
 			local flat = Vector3.new(delta.X, 0, delta.Z)
 			if flat.Magnitude <= cfg.Radius then
+				local dir = if flat.Magnitude > 0.2 then flat.Unit else Vector3.new(1, 0, 0)
+				applyImpulseToPlayer(
+					player,
+					Vector3.new(
+						dir.X * cfg.KnockbackHorizontal,
+						cfg.KnockbackUp,
+						dir.Z * cfg.KnockbackHorizontal
+					)
+				)
 				table.insert(hits, player.DisplayName)
 				ReviveService.DownPlayer(player)
 			end
 		end
 	end
 	sendState({
-		Event = "TentacleSlamImpact",
+		Event = "FloorHammerImpact",
 		Position = targetPos,
 		Radius = cfg.Radius,
 		Hits = hits,
 		Phase = phaseIndex,
-		SourceType = sourceType,
-		SourceName = sourceName,
+		SourceType = "FloorHatch",
+		SourceName = mount.Name,
 		SourcePosition = sourcePos,
 	})
+end
+
+local function doWallBlade(
+	phaseIndex: number,
+	trove: any,
+	mount: Boss66Config.AttackMountDef,
+	targetPos: Vector3
+)
+	local cfg = Boss66Config.Attacks.WallBlade
+	local epoch = _attackEpoch
+	local sourcePos = resolveMountPos(mount)
+	local center = Boss66Config.Coordinates.BossArena
+	local rawFwd = Vector3.new(center.X - sourcePos.X, 0, center.Z - sourcePos.Z)
+	local forward = if rawFwd.Magnitude > 0.1 then rawFwd.Unit else Vector3.new(0, 0, 1)
+	local cosHalf = math.cos(math.rad(cfg.ArcHalfAngleDeg))
+	sendState({
+		Event = "Telegraph",
+		Attack = "WallBlade",
+		Position = targetPos,
+		Radius = cfg.Range,
+		Forward = forward,
+		ArcHalfAngleDeg = cfg.ArcHalfAngleDeg,
+		Duration = cfg.TelegraphSeconds,
+		TelegraphSeconds = cfg.TelegraphSeconds,
+		Phase = phaseIndex,
+		SourceType = "WallHatch",
+		SourceName = mount.Name,
+		SourcePosition = sourcePos,
+	})
+	RoundClock.Wait(cfg.TelegraphSeconds)
+	if
+		not _active
+		or _phase ~= phaseIndex
+		or _stunned
+		or epoch ~= _attackEpoch
+		or trove ~= _cycleTrove
+	then
+		return
+	end
+	local swipeDir = Vector3.new(-forward.Z, 0, forward.X)
+	local hits: { string } = {}
+	for _, player in ipairs(getAliveParticipants()) do
+		local char = player.Character
+		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") then
+			local flat =
+				Vector3.new(root.Position.X - sourcePos.X, 0, root.Position.Z - sourcePos.Z)
+			if flat.Magnitude <= cfg.Range and flat.Magnitude > 0.1 then
+				if flat.Unit:Dot(forward) >= cosHalf then
+					applyImpulseToPlayer(
+						player,
+						Vector3.new(
+							swipeDir.X * cfg.SwipeKnockback + forward.X * 18,
+							cfg.SwipeUp,
+							swipeDir.Z * cfg.SwipeKnockback + forward.Z * 18
+						)
+					)
+					table.insert(hits, player.DisplayName)
+					ReviveService.DownPlayer(player)
+				end
+			end
+		end
+	end
+	sendState({
+		Event = "WallBladeSwipe",
+		Position = targetPos,
+		Radius = cfg.Range,
+		Forward = forward,
+		ArcHalfAngleDeg = cfg.ArcHalfAngleDeg,
+		Hits = hits,
+		Phase = phaseIndex,
+		SourceType = "WallHatch",
+		SourceName = mount.Name,
+		SourcePosition = sourcePos,
+	})
+end
+
+local function doTentacleSlam(phaseIndex: number, trove: any)
+	local floorY = Boss66Config.Coordinates.BossArenaFloorY + 2
+	local targetPos = randomArenaPoint()
+	local alive = getAliveParticipants()
+	if #alive > 0 then
+		local pick = alive[math.random(1, #alive)]
+		local char = pick.Character
+		local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") then
+			targetPos = Vector3.new(root.Position.X, floorY, root.Position.Z)
+		end
+	end
+	if targetPos.Z <= Boss66Config.AttackMounts.BossCloseZThreshold then
+		doClawGrabThrow(phaseIndex, trove, targetPos)
+		return
+	end
+	_slamMountCounter += 1
+	local useWall = (_slamMountCounter % 2 == 0)
+	if useWall then
+		local chosen = pickNearestMount(Boss66Config.AttackMounts.WallHatches, targetPos)
+		doWallBlade(phaseIndex, trove, chosen, targetPos)
+	else
+		local chosen = pickNearestMount(Boss66Config.AttackMounts.FloorHatches, targetPos)
+		doFloorHammer(phaseIndex, trove, chosen, targetPos)
+	end
 end
 
 local function doSectorSurge(phaseIndex: number, trove: any)

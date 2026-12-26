@@ -51,7 +51,7 @@
 | --- | ---: | --- | --- |
 | `Idle` | `3.0 с` | цикл | Дыхание вентиляторов, вращение катушек, медленное шевеление кабелей |
 | `ScanSweep` | `4.0 с` | один проход | Проводка красным прожектором/лучом по сектору арены |
-| `TentacleSlam` | `2.0 с` | один проход | Замах (маркер `Telegraph` `0.0 с`), резкий удар (маркер `Impact` `1.4 с`), отвод |
+| `ClawGrabThrow` | `2.6 с` | один проход | Захват и бросок клешнёй (`Telegraph` `0.0 с`, раскрытие `52°` → `Grab` `0.85 с`, смыкание и подъём → `Throw` `1.50 с`, бросок с раскрытием `55°`) |
 | `SectorSurge` | `2.4 с` | один проход | Разряд в решётчатый пол (маркер `Charge` `0.0 с`, `Discharge` `1.8 с`) |
 | `OverloadStun` | `3.5 с` | цикл | Короткое замыкание, искры, судороги манипуляторов после перегрузки |
 | `DefeatShutdown` | `4.0 с` | один проход | Отключение питания, опускание щупалец, затухание катушек, маркер `Reboot2027` `3.2 с` |
@@ -80,8 +80,8 @@
 
 | Риг | Треуг. / кости | Посадка | Анимация и маркеры (30 FPS) |
 | --- | --- | --- | --- |
-| `FloorClaw66` | `7 148` / `15` | `FloorHatch_1..6` (`4.4×4.4`) | `EmergeAndSlam` (`3.2 с`): `HatchOpen 0.0`, `Telegraph 0.4`, `Impact 1.4`, `HatchClose 2.9` |
-| `WallClaw66` | `7 372` / `15` | `WallHatch_1..6` (`4.8×4.8`) | `WallLungeSwipe` (`3.0 с`): `HatchOpen 0.0`, `Telegraph 0.4`, `Impact 1.4`, `HatchClose 2.7` |
+| `FloorHammer66` | `7 752` / `12` | `FloorHatch_1..6` (`4.4×4.4`) | `EmergeAndSlam` (`3.2 с`): `HatchOpen 0.0`, `Telegraph 0.4`, `Impact 1.4` (падение за 4 кадра + hitstop + AoE отброс), `HatchClose 2.9` |
+| `WallBlade66` | `7 756` / `14` | `WallHatch_1..6` (`4.8×4.8`) | `WallLungeSwipe` (`3.0 с`): `HatchOpen 0.0`, `Telegraph 0.4`, `Impact 1.4` (свайп `135°`, вылет `11.95` studs), `HatchClose 2.7` |
 | `CeilingTurret66` | `4 632` / `8` | `TurretMount_1..4` | `DeployAndSweep` (`4.0 с`): `Charge 0.0`, `SweepStart 1.0`, `SweepEnd 3.2`, `Retract 3.6` |
 | `SurgePylon66` | `5 816` / `8` | `SurgeSocket_A/B/C` (`3.6×3.6`) | `RiseAndDischarge` (`2.8 с`): `Charge 0.0`, `TelegraphPeak 1.5`, `Discharge 1.8`, `Retract 2.4` |
 
