@@ -134,6 +134,14 @@ local function stopCrouchIdleLoop()
 	_crouchIdleCurrent = 1
 end
 
+local function disposeCrouchIdleTracks()
+	for _, track in ipairs(_crouchIdleTracks) do
+		track:Stop()
+		track:Destroy()
+	end
+	table.clear(_crouchIdleTracks)
+end
+
 local function stopCrouchTracks()
 	if _crouchMoveConn ~= nil then
 		_crouchMoveConn:Disconnect()
@@ -274,7 +282,7 @@ local function applyClosedCrouchIdle(char: Model, animator: Animator)
 	end
 	local walking = _crouchWalkTrack ~= nil and _crouchWalkTrack.IsPlaying
 	stopCrouchIdleLoop()
-	table.clear(_crouchIdleTracks)
+	disposeCrouchIdleTracks()
 	for _, tr in ipairs(tracks) do
 		table.insert(_crouchIdleTracks, tr)
 	end
@@ -289,8 +297,11 @@ local function ensureCrouchTracks(char: Model, hum: Humanoid)
 	end
 	stopCrouchTracks()
 	_crouchTracksChar = char
-	table.clear(_crouchIdleTracks)
-	_crouchWalkTrack = nil
+	disposeCrouchIdleTracks()
+	if _crouchWalkTrack ~= nil then
+		_crouchWalkTrack:Destroy()
+		_crouchWalkTrack = nil
+	end
 
 	local animator = hum:FindFirstChildOfClass("Animator")
 	if animator == nil then
@@ -323,7 +334,6 @@ local function ensureCrouchTracks(char: Model, hum: Humanoid)
 			local source = idleAnim.AnimationId
 			if not _crouchIdleClosePending and _crouchIdleClosedSource ~= source then
 				_crouchIdleClosePending = true
-				_crouchIdleClosedSource = source
 				local trackChar = char
 				local trackAnimator = animator :: Animator
 				task.spawn(function()
@@ -348,6 +358,7 @@ local function ensureCrouchTracks(char: Model, hum: Humanoid)
 					if _crouchTracksChar == trackChar and trackAnimator.Parent ~= nil then
 						applyClosedCrouchIdle(trackChar, trackAnimator)
 					end
+					_crouchIdleClosedSource = source
 				end)
 			end
 		end

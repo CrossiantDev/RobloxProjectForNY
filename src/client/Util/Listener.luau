@@ -124,9 +124,14 @@ function Listener.Start(scope: any)
 	local blend = 1
 	local stepSound: Sound? = nil
 	local lastStepAt = 0
+	local warned = false
 	local function clear()
 		if old and old.Parent then
 			old.LocalTransparencyModifier = alpha
+			local owner = old.Parent
+			if owner:IsA("Model") then
+				owner:SetAttribute("ListenerVisualActive", false)
+			end
 		end
 		if skin then
 			skin:Destroy()
@@ -165,17 +170,34 @@ function Listener.Start(scope: any)
 		if old ~= body then
 			clear()
 			local source = ReplicatedStorage:FindFirstChild("ListenerJoints")
-			if not source or not source:IsA("Model") or #source:GetChildren() ~= 16 then
+			local parts = 0
+			if source and source:IsA("Model") then
+				for _, piece in source:GetChildren() do
+					if piece:IsA("BasePart") then
+						parts += 1
+					end
+				end
+			end
+			if not source or not source:IsA("Model") or parts == 0 then
+				if not warned then
+					warn(string.format("[Listener] ListenerJoints unusable (parts=%d)", parts))
+					warned = true
+				end
 				return
 			end
-			local copy = source:Clone()
-			for _, piece in copy:GetChildren() do
-				if not piece:IsA("BasePart") then
-					copy:Destroy()
-					return
+			local copy = source:Clone() :: Model?
+			if copy == nil then
+				if not warned then
+					warn("[Listener] ListenerJoints clone failed")
+					warned = true
 				end
-				pieces[piece.Name] = piece
-				rest[piece.Name] = piece.CFrame
+				return
+			end
+			for _, piece in copy:GetChildren() do
+				if piece:IsA("BasePart") then
+					pieces[piece.Name] = piece
+					rest[piece.Name] = piece.CFrame
+				end
 			end
 			skin = copy
 			humanoid = model:FindFirstChildOfClass("Humanoid")
@@ -184,6 +206,8 @@ function Listener.Start(scope: any)
 			body.LocalTransparencyModifier = 1
 			copy.Name = "ListenerVisual"
 			copy.Parent = Workspace
+			model:SetAttribute("ListenerVisualActive", true)
+			warned = false
 		end
 		if lastFrame and Workspace:GetAttribute("Paused") then
 			return
