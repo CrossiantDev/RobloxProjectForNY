@@ -4,11 +4,13 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local Boss66Config = require(ReplicatedStorage.Shared.Config.Boss66Config)
 local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
 local PultConfig = require(ReplicatedStorage.Shared.Config.PultConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local StoryConfig = require(ReplicatedStorage.Shared.Config.StoryConfig)
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 
 local GameStateService = require(script.Parent.GameStateService)
 
@@ -25,11 +27,11 @@ local ROLE_BY_PROFILE: { [FriendKey]: PultConfig.StoryRoleId } = {
 	Friend2 = PultConfig.RoleOrder[2],
 	Friend3 = PultConfig.RoleOrder[3],
 }
-local BOX_TO_ROLE: { [string]: FriendKey } = {
-	GiftBox_Host = "Host",
-	GiftBox_Friend1 = "Friend1",
-	GiftBox_Friend2 = "Friend2",
-	GiftBox_Friend3 = "Friend3",
+local ROLE_TO_BOX: { [FriendKey]: string } = {
+	Host = "GiftBox_Host",
+	Friend1 = "GiftBox_Friend1",
+	Friend2 = "GiftBox_Friend2",
+	Friend3 = "GiftBox_Friend3",
 }
 
 local FIREWORK_COLORS = {
@@ -42,11 +44,116 @@ local FIREWORK_COLORS = {
 
 local _serviceTrove = Trove.new()
 local _finaleTrove: any = nil
+local _trueFinaleTrove: any = nil
 local _initialized = false
+local _trueCelebrationActive = false
 local _openedGifts: { [FriendKey]: boolean } = {}
 local _giftBillboards: { [FriendKey]: TextLabel } = {}
+local _activeRoles: { FriendKey } = {}
+local _rolePlayer: { [FriendKey]: Player } = {}
+local _playerRole: { [Player]: FriendKey } = {}
+local _boxes: { [FriendKey]: BasePart } = {}
+local _boxPrompts: { [FriendKey]: ProximityPrompt } = {}
+local _spawnedBoxes: { [FriendKey]: Model } = {}
+local _connectedGiftPrompts: { [ProximityPrompt]: boolean } = {}
+
+local _trapHandler: ((Player) -> ())? = nil
+local _fakeGiftPromptsWired: { [ProximityPrompt]: boolean } = {}
+local _fakeGiftCooldown: { [Player]: number } = {}
+
+local function findFirst(name: string): Instance?
+	return Workspace:FindFirstChild(name, true)
+end
+
+local function toBasePart(instance: Instance?): BasePart?
+	if instance == nil then
+		return nil
+	end
+	if instance:IsA("BasePart") then
+		return instance
+	end
+	if instance:IsA("Model") then
+		if instance.PrimaryPart ~= nil then
+			return instance.PrimaryPart
+		end
+		for _, descendant in ipairs(instance:GetDescendants()) do
+			if descendant:IsA("BasePart") then
+				return descendant
+			end
+		end
+	end
+	return nil
+end
+
+local function getActivePlayers(): { Player }
+	local active: { Player } = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if
+			player.Parent == Players
+			and player:GetAttribute("IsSpectatorHost") ~= true
+			and player:GetAttribute("ArchiveDead") ~= true
+		then
+			table.insert(active, player)
+			if #active >= Boss66Config.MaxGiftBoxes then
+				break
+			end
+		end
+	end
+	return active
+end
+
+-- Assigns the active players to named roles dynamically: 3 players -> 3 named
+-- gifts (Host, Friend1, Friend2), a 4th player may optionally get the 4th box.
+local function refreshRoleAssignments()
+	table.clear(_rolePlayer)
+	table.clear(_playerRole)
+	table.clear(_activeRoles)
+	local used: { [FriendKey]: boolean } = {}
+	local activePlayers = getActivePlayers()
+
+	for _, player in ipairs(activePlayers) do
+		local assigned = player:GetAttribute("StoryRole")
+		if typeof(assigned) == "string" then
+			for _, key in ipairs(ROLE_KEYS) do
+				if assigned == ROLE_BY_PROFILE[key] and not used[key] then
+					used[key] = true
+					_rolePlayer[key] = player
+					_playerRole[player] = key
+					break
+				end
+			end
+		end
+	end
+
+	local unassigned: { Player } = {}
+	for _, player in ipairs(activePlayers) do
+		if _playerRole[player] == nil then
+			table.insert(unassigned, player)
+		end
+	end
+	local unassignedIndex = 1
+	for _, key in ipairs(ROLE_KEYS) do
+		local player = unassigned[unassignedIndex]
+		if not used[key] and player ~= nil then
+			unassignedIndex += 1
+			used[key] = true
+			_rolePlayer[key] = player
+			_playerRole[player] = key
+		end
+	end
+
+	for _, key in ipairs(ROLE_KEYS) do
+		if _rolePlayer[key] ~= nil then
+			table.insert(_activeRoles, key)
+		end
+	end
+end
 
 local function getRoleDisplayName(roleKey: FriendKey): string
+	local assigned = _rolePlayer[roleKey]
+	if assigned ~= nil then
+		return assigned.DisplayName
+	end
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr:GetAttribute("StoryRole") == ROLE_BY_PROFILE[roleKey] then
 			return plr.DisplayName
@@ -60,18 +167,18 @@ local function getRoleDisplayName(roleKey: FriendKey): string
 end
 
 local function countOpenedGifts(): number
-	local n = 0
-	for _, key in ipairs(ROLE_KEYS) do
+	local count = 0
+	for _, key in ipairs(_activeRoles) do
 		if _openedGifts[key] == true then
-			n += 1
+			count += 1
 		end
 	end
-	return n
+	return count
 end
 
 local function updateSummaryBoard()
 	local map = Workspace:FindFirstChild("Map")
-	local room = if map ~= nil then map:FindFirstChild("Finale_NewYearRoom") else nil
+	local room = if map ~= nil then map:FindFirstChild(Boss66Config.Scene.FinaleRoomName) else nil
 	local props = if room ~= nil then room:FindFirstChild("Props") else nil
 	local board = if props ~= nil then props:FindFirstChild("SummaryBoard") else nil
 	if board == nil or not board:IsA("BasePart") then
@@ -123,20 +230,22 @@ local function updateSummaryBoard()
 	end
 
 	local names: { string } = {}
-	for _, key in ipairs(ROLE_KEYS) do
+	for _, key in ipairs(_activeRoles) do
 		table.insert(names, getRoleDisplayName(key))
 	end
+	local teamText = if #names > 0 then table.concat(names, ", ") else "—"
 
 	lbl.Text = string.format(
-		"СМЕНА №66 ЗАКРЫТА! С НОВЫМ 2027 ГОДОМ!\n\nКоманда: %s\nЭтапов пройдено: %d/4  •  Подарков открыто: %d/4\n\nПодойди к своей коробке под ёлкой!",
-		table.concat(names, ", "),
+		"СМЕНА №66 ЗАКРЫТА! С НОВЫМ 2027 ГОДОМ!\n\nКоманда: %s\nЭтапов пройдено: %d/4  •  Подарков открыто: %d/%d\n\nПодойди к своей коробке под ёлкой!",
+		teamText,
 		completedCount,
-		countOpenedGifts()
+		countOpenedGifts(),
+		#_activeRoles
 	)
 end
 
 local function refreshGiftLabels()
-	for _, key in ipairs(ROLE_KEYS) do
+	for _, key in ipairs(_activeRoles) do
 		local lbl = _giftBillboards[key]
 		if lbl ~= nil and lbl.Parent ~= nil then
 			local status = if _openedGifts[key] then " ✓" else ""
@@ -161,14 +270,14 @@ local function fireFinaleEventPlayer(player: Player, payload: { [string]: any })
 end
 
 local function canOpenGift(player: Player, roleKey: FriendKey): boolean
-	if PultConfig.IsAdminPlayer(player) or #Players:GetPlayers() < 4 then
+	if PultConfig.IsAdminPlayer(player) then
 		return true
 	end
-	local assigned = player:GetAttribute("StoryRole")
-	if typeof(assigned) ~= "string" or assigned == "" then
-		return true
+	local owner = _rolePlayer[roleKey]
+	if owner == nil then
+		return false
 	end
-	return assigned == ROLE_BY_PROFILE[roleKey]
+	return owner == player
 end
 
 local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey)
@@ -180,6 +289,9 @@ local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey
 				.. recipient
 				.. "! Найди коробку со своим именем.",
 		})
+		return
+	end
+	if _openedGifts[roleKey] == true then
 		return
 	end
 
@@ -218,15 +330,403 @@ local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey
 		Small = true,
 	})
 
-	if countOpenedGifts() >= 4 then
+	if #_activeRoles > 0 and countOpenedGifts() >= #_activeRoles then
 		fireFinaleEventAll({
 			Kind = "Toast",
-			Text = "Все 4 подарка открыты! С Новым 2027 годом!",
+			Text = Boss66Config.Texts.AllGiftsOpened,
 		})
 	end
 end
 
+local function getGiftSlotPosition(slotIndex: number): Vector3
+	local floorY = Boss66Config.Coordinates.BossArenaFloorY
+	local arenaCenter = Boss66Config.Coordinates.BossArena
+	local slotPart = toBasePart(findFirst("GiftSlot_" .. tostring(slotIndex)))
+	if slotPart ~= nil then
+		return Vector3.new(slotPart.Position.X, floorY + 3.2, slotPart.Position.Z)
+	end
+	local rigPart = toBasePart(findFirst(Boss66Config.Scene.RealGiftRig))
+	if rigPart ~= nil then
+		return Vector3.new(
+			rigPart.Position.X + (slotIndex - 2) * 5,
+			floorY + 3.2,
+			rigPart.Position.Z
+		)
+	end
+	local map = Workspace:FindFirstChild("Map")
+	local hasArena = map ~= nil and map:FindFirstChild(Boss66Config.Scene.ArenaName) ~= nil
+	if not hasArena then
+		local room = Boss66Config.Coordinates.FinaleNewYearRoom
+		return Vector3.new(room.X + (slotIndex - 2) * 4, room.Y + 3.2, room.Z + 4)
+	end
+	return Vector3.new(arenaCenter.X + (slotIndex - 2) * 5, floorY + 3.2, arenaCenter.Z + 8)
+end
+
+local function createDynamicGiftBox(roleKey: FriendKey, slotIndex: number): (Model, BasePart)
+	local position = getGiftSlotPosition(slotIndex)
+	local model = Instance.new("Model")
+	model.Name = "GiftBox_Dynamic_" .. tostring(roleKey)
+
+	local box = Instance.new("Part")
+	box.Name = "Box"
+	box.Size = Vector3.new(3.2, 3.2, 3.2)
+	box.Position = position
+	box.Anchored = true
+	box.CanCollide = true
+	box.Color = Color3.fromRGB(178, 38, 44)
+	box.Material = Enum.Material.SmoothPlastic
+	box.TopSurface = Enum.SurfaceType.Smooth
+	box.BottomSurface = Enum.SurfaceType.Smooth
+	box.Parent = model
+
+	local ribbon = Instance.new("Part")
+	ribbon.Name = "Ribbon"
+	ribbon.Size = Vector3.new(0.7, 3.3, 3.3)
+	ribbon.Position = position
+	ribbon.Anchored = true
+	ribbon.CanCollide = false
+	ribbon.Color = Color3.fromRGB(245, 214, 120)
+	ribbon.Material = Enum.Material.Neon
+	ribbon.Parent = box
+
+	local bow = Instance.new("Part")
+	bow.Name = "Bow"
+	bow.Size = Vector3.new(1.6, 0.7, 1.6)
+	bow.Position = position + Vector3.new(0, 1.95, 0)
+	bow.Anchored = true
+	bow.CanCollide = false
+	bow.Color = Color3.fromRGB(250, 220, 120)
+	bow.Material = Enum.Material.Neon
+	bow.Parent = box
+
+	model.PrimaryPart = box
+	model.Parent = Workspace
+	return model, box
+end
+
+local function setupGiftBox(roleKey: FriendKey, box: BasePart)
+	local displayName = getRoleDisplayName(roleKey)
+	local prompt = box:FindFirstChildOfClass("ProximityPrompt")
+	if prompt == nil then
+		local p = Instance.new("ProximityPrompt")
+		p.Name = "GiftPrompt"
+		p.ActionText = "Открыть подарок"
+		p.ObjectText = displayName
+		p.HoldDuration = 0
+		p.MaxActivationDistance = 9
+		p.ClickablePrompt = true
+		p.RequiresLineOfSight = false
+		p.Parent = box
+		prompt = p
+	end
+	if prompt ~= nil then
+		prompt.ActionText = "Открыть подарок"
+		prompt.ObjectText = displayName
+		prompt.ClickablePrompt = true
+		prompt.RequiresLineOfSight = false
+		_boxPrompts[roleKey] = prompt
+	end
+
+	local oldBb = box:FindFirstChild("GiftNameBillboard")
+	if oldBb ~= nil then
+		oldBb:Destroy()
+	end
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "GiftNameBillboard"
+	bb.Size = UDim2.fromScale(3.1, 0.85)
+	bb.StudsOffset = Vector3.new(0, 1.65, 0)
+	bb.MaxDistance = 30
+	bb.AlwaysOnTop = true
+	bb.Parent = box
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundColor3 = Color3.fromRGB(38, 28, 22)
+	lbl.BackgroundTransparency = 0.2
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextScaled = true
+	lbl.TextColor3 = Color3.fromRGB(255, 236, 180)
+	lbl.Text = displayName
+	lbl.Parent = bb
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = lbl
+	_giftBillboards[roleKey] = lbl
+
+	if prompt ~= nil and not _connectedGiftPrompts[prompt] then
+		_connectedGiftPrompts[prompt] = true
+		_serviceTrove:Connect(prompt.Triggered, function(plr: Player)
+			onGiftTriggered(plr, box, roleKey)
+		end)
+	end
+end
+
+local function setBoxVisibility(box: BasePart, visible: boolean)
+	local transparency = if visible then 0 else 1
+	box.Transparency = transparency
+	for _, descendant in ipairs(box:GetDescendants()) do
+		if descendant:IsA("BasePart") then
+			descendant.Transparency = transparency
+		end
+	end
+end
+
+local function ensureGiftBox(roleKey: FriendKey): BasePart?
+	local existing = _boxes[roleKey]
+	if existing ~= nil and existing.Parent ~= nil then
+		return existing
+	end
+	local inter = Workspace:FindFirstChild("Interactables")
+	local oldBox = if inter ~= nil then inter:FindFirstChild(ROLE_TO_BOX[roleKey]) else nil
+	if oldBox ~= nil and oldBox:IsA("BasePart") then
+		_boxes[roleKey] = oldBox
+		return oldBox
+	end
+	local slotIndex = 1
+	for index, key in ipairs(ROLE_KEYS) do
+		if key == roleKey then
+			slotIndex = index
+			break
+		end
+	end
+	local model, box = createDynamicGiftBox(roleKey, slotIndex)
+	_serviceTrove:Add(model)
+	_spawnedBoxes[roleKey] = model
+	_boxes[roleKey] = box
+	return box
+end
+
+local function deactivateGiftBox(roleKey: FriendKey)
+	local spawned = _spawnedBoxes[roleKey]
+	if spawned ~= nil then
+		_serviceTrove:Remove(spawned)
+		spawned:Destroy()
+		_spawnedBoxes[roleKey] = nil
+		_boxes[roleKey] = nil
+		_giftBillboards[roleKey] = nil
+		_boxPrompts[roleKey] = nil
+	end
+	local box = _boxes[roleKey]
+	if box ~= nil and box.Parent ~= nil then
+		local prompt = box:FindFirstChildOfClass("ProximityPrompt")
+		if prompt ~= nil then
+			prompt.Enabled = false
+		end
+		local bb = box:FindFirstChild("GiftNameBillboard")
+		if bb ~= nil and bb:IsA("BillboardGui") then
+			bb.Enabled = false
+		end
+		setBoxVisibility(box, false)
+	end
+end
+
+local function refreshActiveGiftBoxes()
+	refreshRoleAssignments()
+	for _, key in ipairs(ROLE_KEYS) do
+		if _rolePlayer[key] ~= nil then
+			local box = ensureGiftBox(key)
+			if box ~= nil then
+				setBoxVisibility(box, true)
+				setupGiftBox(key, box)
+				local prompt = _boxPrompts[key]
+				if prompt ~= nil and prompt.Parent ~= nil then
+					prompt.Enabled = true
+				end
+			end
+		else
+			deactivateGiftBox(key)
+		end
+	end
+	refreshGiftLabels()
+end
+
+-- ---------------------------------------------------------------------------
+-- Fake gift trap hook (FinaleService -> Boss66Service without cyclic require)
+-- ---------------------------------------------------------------------------
+
+function FinaleService.SetBossTrapHandler(handler: ((Player) -> ())?)
+	_trapHandler = handler
+end
+
+local function findFakeGiftPrompt(): ProximityPrompt?
+	local map = Workspace:FindFirstChild(Boss66Config.Scene.MapName)
+	local scope: Instance = if map ~= nil then map else Workspace
+	local direct = scope:FindFirstChild(Boss66Config.Scene.FakeGiftPromptName, true)
+	if direct ~= nil and direct:IsA("ProximityPrompt") then
+		return direct
+	end
+	return nil
+end
+
+local function ensureFakeGiftPrompt(): ProximityPrompt?
+	local existing = findFakeGiftPrompt()
+	if existing ~= nil then
+		return existing
+	end
+	local map = Workspace:FindFirstChild(Boss66Config.Scene.MapName)
+	local scope: Instance = if map ~= nil then map else Workspace
+	local fakeGift = scope:FindFirstChild(Boss66Config.Scene.FakeGiftName, true)
+	local host = toBasePart(fakeGift)
+	if host == nil then
+		return nil
+	end
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = Boss66Config.Scene.FakeGiftPromptName
+	prompt.ActionText = Boss66Config.Prompts.FakeGiftAction
+	prompt.ObjectText = Boss66Config.Prompts.FakeGiftObject
+	prompt.HoldDuration = Boss66Config.Prompts.FakeGiftHold
+	prompt.MaxActivationDistance = Boss66Config.Prompts.FakeGiftRange
+	prompt.ClickablePrompt = true
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = host
+	_serviceTrove:Add(prompt)
+	return prompt
+end
+
+local function tryWireFakeGiftPrompt(): boolean
+	local prompt = ensureFakeGiftPrompt()
+	if prompt == nil then
+		return false
+	end
+	prompt.HoldDuration = Boss66Config.Prompts.FakeGiftHold
+	prompt.MaxActivationDistance = Boss66Config.Prompts.FakeGiftRange
+	prompt.ClickablePrompt = true
+	prompt.RequiresLineOfSight = false
+	if not _fakeGiftPromptsWired[prompt] then
+		_fakeGiftPromptsWired[prompt] = true
+		_serviceTrove:Connect(prompt.Triggered, function(player: Player)
+			if RoundClock.IsPaused() then
+				return
+			end
+			local now = RoundClock.Now()
+			local last = _fakeGiftCooldown[player]
+			if last ~= nil and now - last < Boss66Config.Trap.PromptCooldownSeconds then
+				return
+			end
+			_fakeGiftCooldown[player] = now
+			local handler = _trapHandler
+			if handler ~= nil then
+				handler(player)
+			end
+		end)
+	end
+	return true
+end
+
+-- ---------------------------------------------------------------------------
+-- Celebrations
+-- ---------------------------------------------------------------------------
+
+local function getCelebrationBurstPos(): Vector3
+	local map = Workspace:FindFirstChild(Boss66Config.Scene.MapName)
+	local arena = if map ~= nil then map:FindFirstChild(Boss66Config.Scene.ArenaName) else nil
+	local anchor: Vector3
+	if arena ~= nil then
+		local part = toBasePart(arena)
+		anchor = if part ~= nil then part.Position else Boss66Config.Coordinates.BossArena
+	else
+		anchor = Boss66Config.Coordinates.FinaleNewYearRoom
+	end
+	return anchor + Vector3.new(math.random(-10, 10), 16 + math.random(0, 4), math.random(-10, 10))
+end
+
+local function startArenaFireworks(trove: any)
+	trove:Add(task.spawn(function()
+		while _trueCelebrationActive do
+			fireFinaleEventAll({
+				Kind = "Firework",
+				Position = getCelebrationBurstPos(),
+				Color = FIREWORK_COLORS[math.random(1, #FIREWORK_COLORS)],
+				Small = false,
+			})
+			task.wait(Boss66Config.Progress.CelebrationFireworkInterval)
+		end
+	end))
+end
+
+local function revealRealGiftRig(trove: any)
+	local rig = findFirst(Boss66Config.Scene.RealGiftRig)
+	if rig == nil then
+		return
+	end
+	local targetY = Boss66Config.Coordinates.RealGiftRigEndY
+	local duration = Boss66Config.Progress.RigDescentSeconds
+	if rig:IsA("Model") then
+		local model = rig
+		local startPivot = model:GetPivot()
+		local targetPivot = startPivot + Vector3.new(0, targetY - startPivot.Position.Y, 0)
+		trove:Add(task.spawn(function()
+			local elapsed = 0
+			local step = 1 / 30
+			while elapsed < duration do
+				if not _trueCelebrationActive or model.Parent == nil then
+					return
+				end
+				elapsed += step
+				local alpha = math.clamp(elapsed / duration, 0, 1)
+				local eased = 1 - (1 - alpha) * (1 - alpha)
+				model:PivotTo(startPivot:Lerp(targetPivot, eased))
+				task.wait(step)
+			end
+			if model.Parent ~= nil then
+				model:PivotTo(targetPivot)
+			end
+		end))
+	elseif rig:IsA("BasePart") then
+		local part = rig
+		local startCf = part.CFrame
+		local targetCf = CFrame.new(Vector3.new(startCf.X, targetY, startCf.Z))
+			* (startCf - startCf.Position)
+		trove:Add(task.spawn(function()
+			local elapsed = 0
+			local step = 1 / 30
+			while elapsed < duration do
+				if not _trueCelebrationActive or part.Parent == nil then
+					return
+				end
+				elapsed += step
+				local alpha = math.clamp(elapsed / duration, 0, 1)
+				local eased = 1 - (1 - alpha) * (1 - alpha)
+				part.CFrame = startCf:Lerp(targetCf, eased)
+				task.wait(step)
+			end
+			if part.Parent ~= nil then
+				part.CFrame = targetCf
+			end
+		end))
+	end
+end
+
+-- Called by Boss66Service after DefeatShutdown + 2s silence.
+function FinaleService.StartTrueCelebration()
+	_trueCelebrationActive = true
+	if _finaleTrove ~= nil then
+		_finaleTrove:Clean()
+		_finaleTrove = nil
+	end
+	if _trueFinaleTrove ~= nil then
+		_trueFinaleTrove:Clean()
+	end
+	local trove = Trove.new()
+	_trueFinaleTrove = trove
+
+	table.clear(_openedGifts)
+	refreshActiveGiftBoxes()
+	refreshGiftLabels()
+	revealRealGiftRig(trove)
+	startArenaFireworks(trove)
+
+	fireFinaleEventAll({
+		Kind = "TrueCelebration",
+		Text = Boss66Config.Texts.RebootApology,
+		AllGiftsToast = Boss66Config.Texts.AllGiftsOpened,
+	})
+end
+
 local function startFinaleCelebration()
+	if _trueCelebrationActive then
+		return
+	end
 	if _finaleTrove ~= nil then
 		_finaleTrove:Clean()
 	end
@@ -234,12 +734,13 @@ local function startFinaleCelebration()
 	refreshGiftLabels()
 
 	-- Праздничный салют в Новогодней комнате (останавливается при выходе из Finale)
+	local room = Boss66Config.Coordinates.FinaleNewYearRoom
 	_finaleTrove:Add(task.spawn(function()
-		while GameStateService.GetCurrentPhase() == "Finale" do
+		while GameStateService.GetCurrentPhase() == "Finale" and not _trueCelebrationActive do
 			local burstPos = Vector3.new(
-				-17 + math.random(-10, 10),
-				15 + math.random(0, 4),
-				-76 + math.random(-10, 10)
+				room.X + math.random(-10, 10),
+				room.Y + 9 + math.random(0, 4),
+				room.Z + 2 + math.random(-10, 10)
 			)
 			fireFinaleEventAll({
 				Kind = "Firework",
@@ -247,74 +748,20 @@ local function startFinaleCelebration()
 				Color = FIREWORK_COLORS[math.random(1, #FIREWORK_COLORS)],
 				Small = false,
 			})
-			task.wait(3.2)
+			task.wait(Boss66Config.Progress.CelebrationFireworkInterval)
 		end
 	end))
 end
 
 local function stopFinaleCelebration()
+	_trueCelebrationActive = false
 	if _finaleTrove ~= nil then
 		_finaleTrove:Clean()
 		_finaleTrove = nil
 	end
-end
-
-local function wireGiftBoxes()
-	local inter = Workspace:FindFirstChild("Interactables")
-	if inter == nil then
-		return
-	end
-	for boxName, roleKey in pairs(BOX_TO_ROLE) do
-		local box = inter:FindFirstChild(boxName)
-		if box ~= nil and box:IsA("BasePart") then
-			local prompt = box:FindFirstChildOfClass("ProximityPrompt")
-			if prompt == nil then
-				local p = Instance.new("ProximityPrompt")
-				p.ActionText = "Открыть подарок"
-				p.ObjectText = getRoleDisplayName(roleKey)
-				p.HoldDuration = 0
-				p.MaxActivationDistance = 9
-				p.ClickablePrompt = true
-				p.RequiresLineOfSight = false
-				p.Parent = box
-				prompt = p
-			else
-				prompt.ClickablePrompt = true
-				prompt.RequiresLineOfSight = false
-			end
-
-			local oldBb = box:FindFirstChild("GiftNameBillboard")
-			if oldBb ~= nil then
-				oldBb:Destroy()
-			end
-			local bb = Instance.new("BillboardGui")
-			bb.Name = "GiftNameBillboard"
-			bb.Size = UDim2.fromScale(3.1, 0.85)
-			bb.StudsOffset = Vector3.new(0, 1.65, 0)
-			bb.MaxDistance = 30
-			bb.AlwaysOnTop = true
-			bb.Parent = box
-
-			local lbl = Instance.new("TextLabel")
-			lbl.Size = UDim2.fromScale(1, 1)
-			lbl.BackgroundColor3 = Color3.fromRGB(38, 28, 22)
-			lbl.BackgroundTransparency = 0.2
-			lbl.Font = Enum.Font.GothamBold
-			lbl.TextScaled = true
-			lbl.TextColor3 = Color3.fromRGB(255, 236, 180)
-			lbl.Text = getRoleDisplayName(roleKey)
-			lbl.Parent = bb
-			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 6)
-			corner.Parent = lbl
-			_giftBillboards[roleKey] = lbl
-
-			if prompt ~= nil then
-				_serviceTrove:Connect(prompt.Triggered, function(plr: Player)
-					onGiftTriggered(plr, box, roleKey)
-				end)
-			end
-		end
+	if _trueFinaleTrove ~= nil then
+		_trueFinaleTrove:Clean()
+		_trueFinaleTrove = nil
 	end
 end
 
@@ -326,8 +773,13 @@ function FinaleService.Init()
 end
 
 function FinaleService.Start()
-	wireGiftBoxes()
-	refreshGiftLabels()
+	refreshActiveGiftBoxes()
+	tryWireFakeGiftPrompt()
+	_serviceTrove:Add(task.spawn(function()
+		while not tryWireFakeGiftPrompt() do
+			task.wait(1.0)
+		end
+	end))
 
 	_serviceTrove:Connect(GameStateService.PhaseChanged, function(phase: string)
 		if phase == "Finale" then
@@ -339,17 +791,21 @@ function FinaleService.Start()
 
 	local function bindPlayerRole(player: Player)
 		_serviceTrove:Connect(player:GetAttributeChangedSignal("StoryRole"), function()
-			refreshGiftLabels()
+			refreshActiveGiftBoxes()
 		end)
-		refreshGiftLabels()
+		refreshActiveGiftBoxes()
 	end
 
 	for _, p in ipairs(Players:GetPlayers()) do
 		bindPlayerRole(p)
 	end
-	_serviceTrove:Connect(Players.PlayerAdded, bindPlayerRole)
-	_serviceTrove:Connect(Players.PlayerRemoving, function()
-		task.defer(refreshGiftLabels)
+	_serviceTrove:Connect(Players.PlayerAdded, function(player: Player)
+		bindPlayerRole(player)
+		refreshActiveGiftBoxes()
+	end)
+	_serviceTrove:Connect(Players.PlayerRemoving, function(player: Player)
+		_fakeGiftCooldown[player] = nil
+		task.defer(refreshActiveGiftBoxes)
 	end)
 
 	if GameStateService.GetCurrentPhase() == "Finale" then
@@ -360,6 +816,12 @@ end
 function FinaleService.Destroy()
 	stopFinaleCelebration()
 	_serviceTrove:Clean()
+	table.clear(_connectedGiftPrompts)
+	table.clear(_fakeGiftPromptsWired)
+	table.clear(_spawnedBoxes)
+	table.clear(_boxes)
+	table.clear(_boxPrompts)
+	table.clear(_giftBillboards)
 end
 
 return FinaleService

@@ -8,6 +8,7 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 
 local ArchiveMinigameService = require(script.Services.ArchiveMinigameService)
 local ArchiveMonsterService = require(script.Services.ArchiveMonsterService)
+local Boss66Service = require(script.Services.Boss66Service)
 local DialogueService = require(script.Services.DialogueService)
 local EconomyService = require(script.Services.EconomyService)
 local ElevatorService = require(script.Services.ElevatorService)
@@ -88,6 +89,7 @@ local services = {
 	ItemService,
 	FuseBoxService,
 	FinaleService,
+	Boss66Service,
 }
 
 for _, service in ipairs(services) do

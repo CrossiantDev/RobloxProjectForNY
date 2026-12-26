@@ -1,0 +1,1129 @@
+--!strict
+-- Client controller for Boss "Дежурный №66":
+-- compact mobile boss HUD, live CRT face on BossScreenPart (with "ДИСКЕТА США-99" glitches),
+-- attack telegraphs (ScanSweep, TentacleSlam, SectorSurge), Phase 2 relay toggles,
+-- Phase 3 final antivirus button, and Reboot2027 festive lighting + hatch snow.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+
+local Boss66Config = require(ReplicatedStorage.Shared.Config.Boss66Config)
+local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
+local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
+local Trove = require(ReplicatedStorage.Packages.Trove)
+
+local AudioController = require(script.Parent.AudioController)
+
+local Boss66Controller = {}
+
+local PALETTE = {
+	FrameBg = Color3.fromRGB(22, 18, 16),
+	CrtDark = Color3.fromRGB(10, 18, 12),
+	Cream = Color3.fromRGB(244, 236, 214),
+	Amber = Color3.fromRGB(245, 192, 68),
+	AlertRed = Color3.fromRGB(220, 52, 42),
+	GlowGreen = Color3.fromRGB(92, 238, 128),
+	WarnYellow = Color3.fromRGB(255, 224, 96),
+	SparkBlue = Color3.fromRGB(120, 214, 255),
+	Steel = Color3.fromRGB(58, 56, 52),
+	FestiveGold = Color3.fromRGB(255, 214, 120),
+}
+
+local _trove = Trove.new()
+local _vfxTrove: any = nil
+local _crtTrove: any = nil
+local _initialized = false
+
+-- Latest replicated state
+local _active = false
+local _stunned = false
+local _completed = false
+local _phase = 0
+local _phaseTitle = ""
+local _hp = Boss66Config.Phases[1].HpStart
+local _maxHp = Boss66Config.Phases[1].HpStart
+local _nodes: { boolean } = { false, false, false }
+local _relays: { boolean } = { false, false, false }
+local _nodesRequired = 0
+local _phase3EndsAt: number? = nil
+local _screenMode = Boss66Config.Texts.ScreenModes.Smug
+local _lineSeq = 0
+local _glitchIdx = 1
+local _glitchTimer = 0
+local _lastPhase3Sec = -1
+local _snowAnchor: Part? = nil
+local _festivalApplied = false
+
+-- UI handles
+local _bossBarFrame: Frame? = nil
+local _titleLabel: TextLabel? = nil
+local _hpFill: Frame? = nil
+local _objectiveLabel: TextLabel? = nil
+local _phasePips: { Frame } = {}
+local _bannerLabel: TextLabel? = nil
+local _relayPanel: Frame? = nil
+local _relayButtons: { TextButton } = {}
+local _antivirusBtn: TextButton? = nil
+
+-- CRT handles
+local _crtSurface: SurfaceGui? = nil
+local _crtBg: Frame? = nil
+local _crtFace: TextLabel? = nil
+local _crtStatus: TextLabel? = nil
+local _crtGlitchBar: Frame? = nil
+local _crtBoundPart: BasePart? = nil
+
+local function addCorner(parent: Instance, radius: number)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+end
+
+local function addStroke(parent: Instance, color: Color3, thickness: number)
+	local s = Instance.new("UIStroke")
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Color = color
+	s.Thickness = thickness
+	s.Parent = parent
+end
+
+local function addTextConstraint(obj: TextLabel | TextButton, minSize: number, maxSize: number)
+	local c = Instance.new("UITextSizeConstraint")
+	c.MinTextSize = minSize
+	c.MaxTextSize = maxSize
+	c.Parent = obj
+end
+
+local function sendAction(payload: { [string]: any })
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.Boss66Action)
+	if evt ~= nil then
+		evt:FireServer(payload)
+	end
+end
+
+local function isLocalDowned(): boolean
+	return Players.LocalPlayer:GetAttribute("IsDowned") == true
+end
+
+local function countTrue(list: { boolean }): number
+	local n = 0
+	for i = 1, 3 do
+		if list[i] == true then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function ensureVfxFolder(): Folder
+	local existing = Workspace:FindFirstChild("Boss66ClientVFX")
+	if existing ~= nil and existing:IsA("Folder") then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "Boss66ClientVFX"
+	folder.Parent = Workspace
+	return folder
+end
+
+local function findBasePartByName(name: string): BasePart?
+	local inst = Workspace:FindFirstChild(name, true)
+	if inst == nil then
+		return nil
+	end
+	if inst:IsA("BasePart") then
+		return inst
+	end
+	if inst:IsA("Model") then
+		if inst.PrimaryPart ~= nil then
+			return inst.PrimaryPart
+		end
+		for _, desc in ipairs(inst:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				return desc
+			end
+		end
+	end
+	return nil
+end
+
+local function getBossOrigin(): Vector3
+	local screen = findBasePartByName(Boss66Config.Scene.BossScreenPart)
+	if screen ~= nil then
+		return screen.Position
+	end
+	local rig = findBasePartByName(Boss66Config.Scene.BossRig)
+	if rig ~= nil then
+		return rig.Position
+	end
+	local center = Boss66Config.Coordinates.BossArena
+	return Vector3.new(center.X, Boss66Config.Coordinates.BossArenaFloorY + 18, center.Z - 30)
+end
+
+local function showBanner(text: string, color: Color3?, duration: number?)
+	if _bannerLabel == nil or text == "" then
+		return
+	end
+	_lineSeq += 1
+	local seq = _lineSeq
+	_bannerLabel.Text = text
+	_bannerLabel.TextColor3 = if color ~= nil then color else PALETTE.Cream
+	_bannerLabel.Visible = true
+	local hold = if duration ~= nil then duration else 4.2
+	task.delay(hold, function()
+		if _lineSeq == seq and _bannerLabel ~= nil then
+			_bannerLabel.Visible = false
+		end
+	end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Live CRT Screen on BossScreenPart
+-- ---------------------------------------------------------------------------
+
+local function applyCrtMode(mode: string)
+	_screenMode = mode
+	if _crtBg == nil or _crtFace == nil or _crtStatus == nil or _crtGlitchBar == nil then
+		return
+	end
+	local modes = Boss66Config.Texts.ScreenModes
+	if mode == modes.Happy2027 then
+		_crtBg.BackgroundColor3 = Color3.fromRGB(16, 36, 22)
+		_crtFace.Text = "^ _ ^"
+		_crtFace.TextColor3 = PALETTE.FestiveGold
+		_crtStatus.Text = "ВИРУС УДАЛЁН · С НОВЫМ 2027 ГОДОМ!"
+		_crtStatus.TextColor3 = PALETTE.GlowGreen
+		_crtGlitchBar.Visible = false
+	elseif mode == modes.Overloaded then
+		_crtBg.BackgroundColor3 = Color3.fromRGB(48, 22, 10)
+		_crtFace.Text = "X _ X"
+		_crtFace.TextColor3 = PALETTE.WarnYellow
+		_crtStatus.Text = "ПЕРЕГРУЗКА · СБОЙ ПИТАНИЯ"
+		_crtStatus.TextColor3 = PALETTE.WarnYellow
+		_crtGlitchBar.Visible = true
+	elseif mode == modes.Angry then
+		_crtBg.BackgroundColor3 = Color3.fromRGB(40, 10, 10)
+		_crtFace.Text = ">:D"
+		_crtFace.TextColor3 = PALETTE.AlertRed
+		_crtStatus.Text = "РЕГЛАМЕНТ НАРУШЕН"
+		_crtStatus.TextColor3 = PALETTE.AlertRed
+		_crtGlitchBar.Visible = false
+	elseif mode == modes.Glitch then
+		_crtBg.BackgroundColor3 = Color3.fromRGB(28, 8, 12)
+		_crtFace.Text = "@_#"
+		_crtFace.TextColor3 = PALETTE.AlertRed
+		local lines = Boss66Config.Texts.GlitchLines
+		_crtStatus.Text = lines[_glitchIdx] or "ОШИБКА: ИМПОРТНЫЙ ВИРУС"
+		_crtStatus.TextColor3 = PALETTE.WarnYellow
+		_crtGlitchBar.Visible = true
+	else
+		_crtBg.BackgroundColor3 = PALETTE.CrtDark
+		_crtFace.Text = "• ‿ •"
+		_crtFace.TextColor3 = PALETTE.GlowGreen
+		_crtStatus.Text = "ДЕЖУРНЫЙ №66 · ГОТОВ К СМЕНЕ"
+		_crtStatus.TextColor3 = PALETTE.GlowGreen
+		_crtGlitchBar.Visible = false
+	end
+end
+
+local function detachCrt()
+	if _crtTrove ~= nil then
+		_crtTrove:Clean()
+		_crtTrove = nil
+	end
+	_crtSurface = nil
+	_crtBg = nil
+	_crtFace = nil
+	_crtStatus = nil
+	_crtGlitchBar = nil
+	_crtBoundPart = nil
+end
+
+local function attachCrtTo(part: BasePart)
+	if _crtBoundPart == part and _crtSurface ~= nil and _crtSurface.Parent ~= nil then
+		return
+	end
+	detachCrt()
+	_crtBoundPart = part
+	_crtTrove = Trove.new()
+
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "Boss66ScreenGui"
+	sg.Adornee = part
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 36
+	sg.LightInfluence = 0.05
+	sg.AlwaysOnTop = false
+	sg.ResetOnSpawn = false
+	sg.Parent = part
+	_crtTrove:Add(sg)
+	_crtSurface = sg
+
+	local bg = Instance.new("Frame")
+	bg.Name = "CrtRoot"
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = PALETTE.CrtDark
+	bg.BorderSizePixel = 0
+	bg.Parent = sg
+	_crtBg = bg
+
+	local face = Instance.new("TextLabel")
+	face.Name = "Face"
+	face.Position = UDim2.fromScale(0.06, 0.14)
+	face.Size = UDim2.fromScale(0.88, 0.50)
+	face.BackgroundTransparency = 1
+	face.Font = Enum.Font.Code
+	face.TextScaled = true
+	face.TextColor3 = PALETTE.GlowGreen
+	face.Text = "• ‿ •"
+	face.Parent = bg
+	_crtFace = face
+
+	local status = Instance.new("TextLabel")
+	status.Name = "Status"
+	status.Position = UDim2.fromScale(0.05, 0.68)
+	status.Size = UDim2.fromScale(0.90, 0.22)
+	status.BackgroundTransparency = 1
+	status.Font = Enum.Font.Code
+	status.TextScaled = true
+	status.TextWrapped = true
+	status.TextColor3 = PALETTE.GlowGreen
+	status.Text = "ДЕЖУРНЫЙ №66"
+	status.Parent = bg
+	_crtStatus = status
+
+	local glitchBar = Instance.new("Frame")
+	glitchBar.Name = "GlitchBar"
+	glitchBar.Visible = false
+	glitchBar.Position = UDim2.fromScale(0, 0.42)
+	glitchBar.Size = UDim2.fromScale(1, 0.09)
+	glitchBar.BackgroundColor3 = PALETTE.AlertRed
+	glitchBar.BackgroundTransparency = 0.45
+	glitchBar.BorderSizePixel = 0
+	glitchBar.Parent = bg
+	_crtGlitchBar = glitchBar
+
+	applyCrtMode(_screenMode)
+end
+
+local function tryBindCrt()
+	local part = findBasePartByName(Boss66Config.Scene.BossScreenPart)
+	if part ~= nil then
+		attachCrtTo(part)
+	end
+end
+
+-- ---------------------------------------------------------------------------
+-- Client Attack & Celebration VFX
+-- ---------------------------------------------------------------------------
+
+local function spawnTempPart(
+	size: Vector3,
+	cframe: CFrame,
+	color: Color3,
+	transparency: number
+): Part
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Material = Enum.Material.Neon
+	p.Color = color
+	p.Transparency = transparency
+	p.Size = size
+	p.CFrame = cframe
+	p.Parent = ensureVfxFolder()
+	return p
+end
+
+local function showScanSweepVfx(duration: number)
+	local origin = getBossOrigin()
+	local center = Boss66Config.Coordinates.BossArena
+	local floorY = Boss66Config.Coordinates.BossArenaFloorY + 3.0
+	local length = 72
+	local beam = spawnTempPart(
+		Vector3.new(2.2, 1.4, length),
+		CFrame.lookAt(origin, Vector3.new(center.X - 24, floorY, center.Z + 12))
+			* CFrame.new(0, 0, -length * 0.5),
+		PALETTE.AlertRed,
+		0.45
+	)
+	local leftCF = CFrame.lookAt(origin, Vector3.new(center.X - 36, floorY, center.Z + 14))
+		* CFrame.new(0, 0, -length * 0.5)
+	local rightCF = CFrame.lookAt(origin, Vector3.new(center.X + 36, floorY, center.Z + 14))
+		* CFrame.new(0, 0, -length * 0.5)
+	beam.CFrame = leftCF
+	TweenService:Create(
+		beam,
+		TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+		{ CFrame = rightCF }
+	):Play()
+	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.25 })
+	task.delay(duration + 0.15, function()
+		if beam.Parent ~= nil then
+			beam:Destroy()
+		end
+	end)
+end
+
+local function showTentacleSlamTelegraph(pos: Vector3, radius: number, duration: number)
+	local ringY = Boss66Config.Coordinates.BossArenaFloorY + 0.4
+	local ringPos = Vector3.new(pos.X, ringY, pos.Z)
+	local outer = spawnTempPart(
+		Vector3.new(0.25, radius * 2, radius * 2),
+		CFrame.new(ringPos) * CFrame.Angles(0, 0, math.pi * 0.5),
+		PALETTE.AlertRed,
+		0.72
+	)
+	outer.Shape = Enum.PartType.Cylinder
+
+	local fill = spawnTempPart(
+		Vector3.new(0.32, 0.8, 0.8),
+		CFrame.new(ringPos) * CFrame.Angles(0, 0, math.pi * 0.5),
+		PALETTE.WarnYellow,
+		0.38
+	)
+	fill.Shape = Enum.PartType.Cylinder
+	TweenService:Create(
+		fill,
+		TweenInfo.new(duration, Enum.EasingStyle.Linear),
+		{ Size = Vector3.new(0.32, radius * 2, radius * 2), Color = PALETTE.AlertRed }
+	):Play()
+
+	task.delay(duration + 0.12, function()
+		if outer.Parent ~= nil then
+			outer:Destroy()
+		end
+		if fill.Parent ~= nil then
+			fill:Destroy()
+		end
+	end)
+end
+
+local function showTentacleSlamImpact(pos: Vector3, radius: number)
+	AudioController.PlaySfx("FirecrackerBlast", {
+		Position = pos,
+		VolumeScale = 0.45,
+		PlaybackSpeed = 0.65,
+	})
+	local flash = spawnTempPart(
+		Vector3.new(0.6, radius * 2.1, radius * 2.1),
+		CFrame.new(pos.X, Boss66Config.Coordinates.BossArenaFloorY + 0.6, pos.Z)
+			* CFrame.Angles(0, 0, math.pi * 0.5),
+		Color3.fromRGB(255, 190, 120),
+		0.2
+	)
+	flash.Shape = Enum.PartType.Cylinder
+	TweenService:Create(
+		flash,
+		TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ Transparency = 1 }
+	):Play()
+	task.delay(0.5, function()
+		if flash.Parent ~= nil then
+			flash:Destroy()
+		end
+	end)
+end
+
+local function resolveSegmentPart(segmentIndex: number, segmentName: string?): BasePart?
+	local name = if segmentName ~= nil and segmentName ~= ""
+		then segmentName
+		else Boss66Config.Scene.FloorSegments[segmentIndex]
+	if name == nil then
+		return nil
+	end
+	return findBasePartByName(name)
+end
+
+local function showSectorSurgeTelegraph(
+	segmentIndex: number,
+	segmentName: string?,
+	duration: number
+)
+	local seg = resolveSegmentPart(segmentIndex, segmentName)
+	local marker: Part
+	if seg ~= nil then
+		marker = spawnTempPart(
+			Vector3.new(seg.Size.X, 0.35, seg.Size.Z),
+			seg.CFrame + Vector3.new(0, seg.Size.Y * 0.5 + 0.25, 0),
+			PALETTE.Amber,
+			0.62
+		)
+	else
+		local center = Boss66Config.Coordinates.BossArena
+		local angle = ((segmentIndex - 0.5) / 3) * math.pi * 2
+		local pos = Vector3.new(
+			center.X + math.cos(angle) * 24,
+			Boss66Config.Coordinates.BossArenaFloorY + 0.4,
+			center.Z + math.sin(angle) * 24
+		)
+		marker = spawnTempPart(
+			Vector3.new(0.35, 32, 32),
+			CFrame.new(pos) * CFrame.Angles(0, 0, math.pi * 0.5),
+			PALETTE.Amber,
+			0.65
+		)
+		marker.Shape = Enum.PartType.Cylinder
+	end
+	TweenService:Create(
+		marker,
+		TweenInfo.new(duration, Enum.EasingStyle.Linear),
+		{ Color = PALETTE.AlertRed, Transparency = 0.28 }
+	):Play()
+	task.delay(duration + 0.1, function()
+		if marker.Parent ~= nil then
+			marker:Destroy()
+		end
+	end)
+end
+
+local function showSectorSurgeDischarge(segmentIndex: number, segmentName: string?)
+	local seg = resolveSegmentPart(segmentIndex, segmentName)
+	local pos: Vector3
+	local size: Vector3
+	local cf: CFrame
+	if seg ~= nil then
+		pos = seg.Position
+		size = Vector3.new(seg.Size.X, 1.2, seg.Size.Z)
+		cf = seg.CFrame + Vector3.new(0, seg.Size.Y * 0.5 + 0.6, 0)
+	else
+		local center = Boss66Config.Coordinates.BossArena
+		local angle = ((segmentIndex - 0.5) / 3) * math.pi * 2
+		pos = Vector3.new(
+			center.X + math.cos(angle) * 24,
+			Boss66Config.Coordinates.BossArenaFloorY + 0.8,
+			center.Z + math.sin(angle) * 24
+		)
+		size = Vector3.new(1.0, 32, 32)
+		cf = CFrame.new(pos) * CFrame.Angles(0, 0, math.pi * 0.5)
+	end
+	local bolt = spawnTempPart(size, cf, PALETTE.SparkBlue, 0.15)
+	if seg == nil then
+		bolt.Shape = Enum.PartType.Cylinder
+	end
+	AudioController.PlaySfx("BreakerSnap", { Position = pos, VolumeScale = 0.6 })
+	TweenService:Create(
+		bolt,
+		TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ Transparency = 1 }
+	):Play()
+	task.delay(0.45, function()
+		if bolt.Parent ~= nil then
+			bolt:Destroy()
+		end
+	end)
+end
+
+local function applyFestiveAtmosphere()
+	if _festivalApplied then
+		return
+	end
+	_festivalApplied = true
+
+	-- Warm any lights under FestivalLights in BossArena66
+	local arena = Workspace:FindFirstChild(Boss66Config.Scene.ArenaName, true)
+	if arena ~= nil then
+		for _, desc in ipairs(arena:GetDescendants()) do
+			if desc:IsA("Light") then
+				local parentName = if desc.Parent ~= nil then desc.Parent.Name else ""
+				if
+					string.find(parentName, "Festival") ~= nil
+					or string.find(desc.Name, "Festival") ~= nil
+				then
+					desc.Enabled = true
+					desc.Color = PALETTE.FestiveGold
+					desc.Brightness = math.max(desc.Brightness, 2.2)
+				elseif desc.Color.R > 0.7 and desc.Color.G < 0.35 then
+					TweenService:Create(
+						desc,
+						TweenInfo.new(1.2),
+						{ Color = PALETTE.FestiveGold, Brightness = 1.6 }
+					):Play()
+				end
+			end
+		end
+	end
+
+	-- Snow / confetti falling from the open ceiling hatch
+	local hatch = findBasePartByName("CeilingHatchOpening")
+	local topPos = if hatch ~= nil
+		then hatch.Position
+		else Vector3.new(
+			Boss66Config.Coordinates.BossArena.X,
+			Boss66Config.Coordinates.BossArenaCeilingY - 1,
+			Boss66Config.Coordinates.BossArena.Z
+		)
+
+	if _snowAnchor ~= nil and _snowAnchor.Parent ~= nil then
+		_snowAnchor:Destroy()
+	end
+	local anchor = Instance.new("Part")
+	anchor.Name = "Boss66SnowSource"
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.CastShadow = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(14, 1, 14)
+	anchor.Position = topPos
+	anchor.Parent = ensureVfxFolder()
+	_snowAnchor = anchor
+
+	local snow = Instance.new("ParticleEmitter")
+	snow.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(0.6, PALETTE.FestiveGold),
+		ColorSequenceKeypoint.new(1, PALETTE.SparkBlue),
+	})
+	snow.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.25),
+		NumberSequenceKeypoint.new(1, 0.12),
+	})
+	snow.Lifetime = NumberRange.new(4.5, 7.0)
+	snow.Rate = 26
+	snow.Speed = NumberRange.new(4, 9)
+	snow.SpreadAngle = Vector2.new(25, 25)
+	snow.EmissionDirection = Enum.NormalId.Bottom
+	snow.LightEmission = 0.65
+	snow.Parent = anchor
+end
+
+local function clearVfx()
+	if _snowAnchor ~= nil and _snowAnchor.Parent ~= nil then
+		_snowAnchor:Destroy()
+		_snowAnchor = nil
+	end
+	_festivalApplied = false
+	local folder = Workspace:FindFirstChild("Boss66ClientVFX")
+	if folder ~= nil then
+		folder:Destroy()
+	end
+end
+
+-- ---------------------------------------------------------------------------
+-- UI refresh & builder
+-- ---------------------------------------------------------------------------
+
+local function updateHud()
+	if _bossBarFrame == nil then
+		return
+	end
+	local showBar = _active or _completed
+	_bossBarFrame.Visible = showBar
+
+	if _hpFill ~= nil then
+		local ratio = math.clamp(if _maxHp > 0 then _hp / _maxHp else 0, 0, 1)
+		TweenService:Create(
+			_hpFill,
+			TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Size = UDim2.fromScale(ratio, 1) }
+		):Play()
+		_hpFill.BackgroundColor3 = if _completed
+			then PALETTE.GlowGreen
+			elseif _stunned then PALETTE.Amber
+			else PALETTE.AlertRed
+	end
+
+	if _titleLabel ~= nil then
+		if _completed then
+			_titleLabel.Text = "ВИРУС УДАЛЁН · С НОВЫМ 2027 ГОДОМ!"
+			_titleLabel.TextColor3 = PALETTE.FestiveGold
+		elseif _stunned then
+			_titleLabel.Text = "ДЕЖУРНЫЙ №66 · ПЕРЕГРУЗКА"
+			_titleLabel.TextColor3 = PALETTE.Amber
+		else
+			_titleLabel.Text = string.format(
+				"ДЕЖУРНЫЙ №66 · ФАЗА %d: %s",
+				math.max(1, _phase),
+				_phaseTitle
+			)
+			_titleLabel.TextColor3 = PALETTE.Cream
+		end
+	end
+
+	for i, pip in ipairs(_phasePips) do
+		if _completed or i < _phase then
+			pip.BackgroundColor3 = PALETTE.GlowGreen
+		elseif i == _phase then
+			pip.BackgroundColor3 = PALETTE.AlertRed
+		else
+			pip.BackgroundColor3 = PALETTE.Steel
+		end
+	end
+
+	local nodesActive = countTrue(_nodes)
+	local relaysActive = countTrue(_relays)
+	if _objectiveLabel ~= nil then
+		if _completed then
+			_objectiveLabel.Text = "Встречайте подарки в центре зала!"
+		elseif _stunned then
+			_objectiveLabel.Text =
+				"Перегрузка активна — готовьтесь к следующей фазе!"
+		elseif _phase == 1 then
+			_objectiveLabel.Text = string.format(
+				"Энергоузлы: %d/%d → рубильник перегрузки",
+				nodesActive,
+				_nodesRequired
+			)
+		elseif _phase == 2 then
+			_objectiveLabel.Text = string.format(
+				"Реле: %d/3 · Узлы: %d/%d → рубильник",
+				relaysActive,
+				nodesActive,
+				_nodesRequired
+			)
+		elseif _phase == 3 then
+			if nodesActive >= 3 then
+				_objectiveLabel.Text = "Жмите: " .. Boss66Config.Texts.FinalButton
+			elseif _phase3EndsAt ~= nil then
+				local rem = math.max(0, math.ceil(_phase3EndsAt - Workspace:GetServerTimeNow()))
+				_objectiveLabel.Text = string.format(
+					"Узлы: %d/3 · Окно удержания: %d с",
+					nodesActive,
+					rem
+				)
+			else
+				_objectiveLabel.Text = string.format(
+					"Замкните все 3 энергоузла (%d/3)",
+					nodesActive
+				)
+			end
+		end
+	end
+
+	local downed = isLocalDowned()
+	if _relayPanel ~= nil then
+		_relayPanel.Visible = _active and not _stunned and _phase == 2 and not downed
+		for i, btn in ipairs(_relayButtons) do
+			local done = _relays[i] == true
+			btn.BackgroundColor3 = if done then Color3.fromRGB(36, 118, 62) else PALETTE.Steel
+			btn.Text = if done
+				then string.format("РЕЛЕ %d ✓", i)
+				else string.format("СБРОС %d", i)
+		end
+	end
+
+	if _antivirusBtn ~= nil then
+		_antivirusBtn.Visible = _active
+			and not _stunned
+			and _phase == 3
+			and nodesActive >= 3
+			and not downed
+	end
+end
+
+local function buildGui(playerGui: PlayerGui)
+	local existing = playerGui:FindFirstChild("Boss66UI")
+	if existing ~= nil then
+		existing:Destroy()
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "Boss66UI"
+	gui.ResetOnSpawn = false
+	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.DisplayOrder = 22
+	gui.Parent = playerGui
+	_trove:Add(gui)
+
+	-- Compact top boss bar
+	local bar = Instance.new("Frame")
+	bar.Name = "BossBarFrame"
+	bar.Visible = false
+	bar.AnchorPoint = Vector2.new(0.5, 0)
+	bar.Position = UDim2.fromScale(0.5, 0.015)
+	bar.Size = UDim2.fromScale(0.62, 0.115)
+	bar.BackgroundColor3 = PALETTE.FrameBg
+	bar.BackgroundTransparency = 0.12
+	bar.BorderSizePixel = 0
+	bar.Parent = gui
+	addCorner(bar, 10)
+	addStroke(bar, PALETTE.Amber, 2)
+	local barSize = Instance.new("UISizeConstraint")
+	barSize.MaxSize = Vector2.new(560, 84)
+	barSize.Parent = bar
+	_bossBarFrame = bar
+
+	local title = Instance.new("TextLabel")
+	title.Name = "BossTitle"
+	title.Position = UDim2.fromScale(0.03, 0.06)
+	title.Size = UDim2.fromScale(0.76, 0.34)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.Code
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.TextScaled = true
+	title.TextColor3 = PALETTE.Cream
+	title.Text = "ДЕЖУРНЫЙ №66 · ИМПОРТНЫЙ ВИРУС"
+	title.Parent = bar
+	addTextConstraint(title, 10, 17)
+	_titleLabel = title
+
+	-- 3 phase pips top-right
+	_phasePips = {}
+	for i = 1, 3 do
+		local pip = Instance.new("Frame")
+		pip.Name = "PhasePip_" .. tostring(i)
+		pip.Position = UDim2.fromScale(0.81 + (i - 1) * 0.06, 0.13)
+		pip.Size = UDim2.fromScale(0.048, 0.22)
+		pip.BackgroundColor3 = PALETTE.Steel
+		pip.BorderSizePixel = 0
+		pip.Parent = bar
+		addCorner(pip, 4)
+		table.insert(_phasePips, pip)
+	end
+
+	local hpTrack = Instance.new("Frame")
+	hpTrack.Name = "HpTrack"
+	hpTrack.Position = UDim2.fromScale(0.03, 0.44)
+	hpTrack.Size = UDim2.fromScale(0.94, 0.20)
+	hpTrack.BackgroundColor3 = Color3.fromRGB(40, 34, 32)
+	hpTrack.BorderSizePixel = 0
+	hpTrack.Parent = bar
+	addCorner(hpTrack, 6)
+
+	local hpFill = Instance.new("Frame")
+	hpFill.Name = "HpFill"
+	hpFill.Size = UDim2.fromScale(1, 1)
+	hpFill.BackgroundColor3 = PALETTE.AlertRed
+	hpFill.BorderSizePixel = 0
+	hpFill.Parent = hpTrack
+	addCorner(hpFill, 6)
+	_hpFill = hpFill
+
+	local objLbl = Instance.new("TextLabel")
+	objLbl.Name = "Objective"
+	objLbl.Position = UDim2.fromScale(0.03, 0.68)
+	objLbl.Size = UDim2.fromScale(0.94, 0.28)
+	objLbl.BackgroundTransparency = 1
+	objLbl.Font = Enum.Font.GothamBold
+	objLbl.TextScaled = true
+	objLbl.TextColor3 = PALETTE.Amber
+	objLbl.Text = ""
+	objLbl.Parent = bar
+	addTextConstraint(objLbl, 9, 14)
+	_objectiveLabel = objLbl
+
+	-- Dialogue / event banner
+	local banner = Instance.new("TextLabel")
+	banner.Name = "BossBanner"
+	banner.Visible = false
+	banner.AnchorPoint = Vector2.new(0.5, 0)
+	banner.Position = UDim2.fromScale(0.5, 0.145)
+	banner.Size = UDim2.fromScale(0.72, 0.08)
+	banner.BackgroundColor3 = PALETTE.FrameBg
+	banner.BackgroundTransparency = 0.14
+	banner.Font = Enum.Font.GothamBold
+	banner.TextScaled = true
+	banner.TextWrapped = true
+	banner.TextColor3 = PALETTE.Cream
+	banner.Text = ""
+	banner.Parent = gui
+	addCorner(banner, 8)
+	addStroke(banner, PALETTE.AlertRed, 2)
+	addTextConstraint(banner, 10, 16)
+	_bannerLabel = banner
+
+	-- Phase 2 tactile relay panel (positioned above jump button, right-center)
+	local relayPanel = Instance.new("Frame")
+	relayPanel.Name = "RelayPanel"
+	relayPanel.Visible = false
+	relayPanel.AnchorPoint = Vector2.new(1, 0.5)
+	relayPanel.Position = UDim2.fromScale(0.97, 0.48)
+	relayPanel.Size = UDim2.fromScale(0.24, 0.34)
+	relayPanel.BackgroundColor3 = PALETTE.FrameBg
+	relayPanel.BackgroundTransparency = 0.1
+	relayPanel.BorderSizePixel = 0
+	relayPanel.Parent = gui
+	addCorner(relayPanel, 10)
+	addStroke(relayPanel, PALETTE.Amber, 2)
+	local relayRatio = Instance.new("UIAspectRatioConstraint")
+	relayRatio.AspectRatio = 0.9
+	relayRatio.DominantAxis = Enum.DominantAxis.Height
+	relayRatio.Parent = relayPanel
+	_relayPanel = relayPanel
+
+	local relayTitle = Instance.new("TextLabel")
+	relayTitle.Position = UDim2.fromScale(0.06, 0.04)
+	relayTitle.Size = UDim2.fromScale(0.88, 0.16)
+	relayTitle.BackgroundTransparency = 1
+	relayTitle.Font = Enum.Font.Code
+	relayTitle.TextScaled = true
+	relayTitle.TextColor3 = PALETTE.Amber
+	relayTitle.Text = "СБРОС РЕЛЕ"
+	relayTitle.Parent = relayPanel
+	addTextConstraint(relayTitle, 10, 15)
+
+	_relayButtons = {}
+	for i = 1, 3 do
+		local btn = Instance.new("TextButton")
+		btn.Name = "RelayBtn_" .. tostring(i)
+		btn.Position = UDim2.fromScale(0.08, 0.22 + (i - 1) * 0.25)
+		btn.Size = UDim2.fromScale(0.84, 0.21)
+		btn.BackgroundColor3 = PALETTE.Steel
+		btn.Font = Enum.Font.GothamBlack
+		btn.TextScaled = true
+		btn.TextColor3 = PALETTE.Cream
+		btn.Text = string.format("СБРОС %d", i)
+		btn.Parent = relayPanel
+		addCorner(btn, 8)
+		addStroke(btn, PALETTE.Amber, 1.5)
+		addTextConstraint(btn, 10, 15)
+		local idx = i
+		_trove:Connect(btn.Activated, function()
+			AudioController.PlaySfx("ButtonClick", { VolumeScale = 0.55 })
+			sendAction({ Kind = "ToggleRelay", Index = idx })
+		end)
+		table.insert(_relayButtons, btn)
+	end
+
+	-- Phase 3 final antivirus button
+	local antiBtn = Instance.new("TextButton")
+	antiBtn.Name = "AntivirusButton"
+	antiBtn.Visible = false
+	antiBtn.AnchorPoint = Vector2.new(0.5, 1)
+	antiBtn.Position = UDim2.fromScale(0.5, 0.86)
+	antiBtn.Size = UDim2.fromScale(0.56, 0.11)
+	antiBtn.BackgroundColor3 = PALETTE.AlertRed
+	antiBtn.Font = Enum.Font.GothamBlack
+	antiBtn.TextScaled = true
+	antiBtn.TextColor3 = PALETTE.Cream
+	antiBtn.Text = Boss66Config.Texts.FinalButton
+	antiBtn.Parent = gui
+	addCorner(antiBtn, 12)
+	addStroke(antiBtn, PALETTE.WarnYellow, 3)
+	addTextConstraint(antiBtn, 11, 20)
+	local antiMin = Instance.new("UISizeConstraint")
+	antiMin.MinSize = Vector2.new(210, 48)
+	antiMin.Parent = antiBtn
+	_antivirusBtn = antiBtn
+
+	_trove:Connect(antiBtn.Activated, function()
+		AudioController.PlaySfx("TurbineSyncLock", { VolumeScale = 0.7 })
+		sendAction({ Kind = "PressAntivirus" })
+	end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Server event handler
+-- ---------------------------------------------------------------------------
+
+local function applySnapshot(data: { [string]: any })
+	if typeof(data.Active) == "boolean" then
+		_active = data.Active
+	end
+	if typeof(data.Stunned) == "boolean" then
+		_stunned = data.Stunned
+	end
+	if typeof(data.Completed) == "boolean" then
+		_completed = data.Completed
+	end
+	if typeof(data.Phase) == "number" then
+		_phase = data.Phase
+	end
+	if typeof(data.PhaseTitle) == "string" then
+		_phaseTitle = data.PhaseTitle
+	end
+	if typeof(data.Hp) == "number" then
+		_hp = data.Hp
+	end
+	if typeof(data.MaxHp) == "number" then
+		_maxHp = data.MaxHp
+	end
+	if typeof(data.NodesRequired) == "number" then
+		_nodesRequired = data.NodesRequired
+	end
+	if typeof(data.Nodes) == "table" then
+		for i = 1, 3 do
+			_nodes[i] = data.Nodes[i] == true
+		end
+	end
+	if typeof(data.Relays) == "table" then
+		for i = 1, 3 do
+			_relays[i] = data.Relays[i] == true
+		end
+	end
+	if typeof(data.Phase3WindowEndsAt) == "number" then
+		_phase3EndsAt = data.Phase3WindowEndsAt
+	else
+		_phase3EndsAt = nil
+	end
+end
+
+local function handleStateEvent(payload: unknown)
+	if typeof(payload) ~= "table" then
+		return
+	end
+	local data = payload :: { [string]: any }
+	applySnapshot(data)
+
+	local ev = data.Event
+	local modes = Boss66Config.Texts.ScreenModes
+	if typeof(data.ScreenMode) == "string" then
+		applyCrtMode(data.ScreenMode)
+	end
+
+	if ev == "TrapReveal" then
+		applyCrtMode(modes.Smug)
+		showBanner(tostring(data.Line or Boss66Config.Texts.TrapReveal), PALETTE.Amber, 4.5)
+		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.55 })
+	elseif ev == "VirusReveal" then
+		applyCrtMode(modes.Glitch)
+		showBanner(tostring(data.Line or Boss66Config.Texts.VirusReveal), PALETTE.AlertRed, 5.0)
+		AudioController.PlaySfx("MetalDoorOpen", { VolumeScale = 0.65 })
+	elseif ev == "PlayersFalling" then
+		AudioController.PlaySfx("MonsterGrowl", { VolumeScale = 0.35 })
+	elseif ev == "FightStart" or ev == "PhaseChanged" then
+		tryBindCrt()
+		local mode = if _phase == 1 then modes.Angry else modes.Glitch
+		applyCrtMode(mode)
+		if typeof(data.Line) == "string" then
+			showBanner(data.Line, PALETTE.Amber, 5.5)
+		end
+	elseif ev == "NodeActivated" then
+		AudioController.PlaySfx("TurbineSyncLock", { VolumeScale = 0.55 })
+		if typeof(data.Line) == "string" then
+			showBanner(data.Line, PALETTE.GlowGreen, 4.0)
+		end
+	elseif ev == "RelayToggled" then
+		AudioController.PlaySfx("BreakerSnap", { VolumeScale = 0.5 })
+	elseif ev == "ActionDenied" and typeof(data.Reason) == "string" then
+		showBanner(data.Reason, PALETTE.WarnYellow, 2.8)
+	elseif ev == "Telegraph" then
+		local attack = data.Attack
+		local dur = if typeof(data.Duration) == "number" then data.Duration else 1.4
+		if attack == "ScanSweep" then
+			showScanSweepVfx(dur)
+		elseif attack == "TentacleSlam" and typeof(data.Position) == "Vector3" then
+			local radius = if typeof(data.Radius) == "number" then data.Radius else 11
+			showTentacleSlamTelegraph(data.Position, radius, dur)
+		elseif attack == "SectorSurge" and typeof(data.SegmentIndex) == "number" then
+			showSectorSurgeTelegraph(
+				data.SegmentIndex,
+				if typeof(data.SegmentName) == "string" then data.SegmentName else nil,
+				dur
+			)
+		end
+	elseif ev == "TentacleSlamImpact" and typeof(data.Position) == "Vector3" then
+		local radius = if typeof(data.Radius) == "number" then data.Radius else 11
+		showTentacleSlamImpact(data.Position, radius)
+	elseif ev == "SectorSurgeDischarge" and typeof(data.SegmentIndex) == "number" then
+		showSectorSurgeDischarge(
+			data.SegmentIndex,
+			if typeof(data.SegmentName) == "string" then data.SegmentName else nil
+		)
+	elseif ev == "OverloadStunStart" then
+		applyCrtMode(modes.Overloaded)
+		AudioController.PlaySfx("FirecrackerBlast", { VolumeScale = 0.6, PlaybackSpeed = 0.75 })
+		if typeof(data.Line) == "string" then
+			showBanner(data.Line, PALETTE.WarnYellow, 3.8)
+		end
+	elseif ev == "PhaseReset" or ev == "Phase3WindowExpired" then
+		if typeof(data.Line) == "string" then
+			showBanner(data.Line, PALETTE.AlertRed, 4.0)
+		end
+	elseif ev == "DefeatShutdown" then
+		applyCrtMode(modes.Overloaded)
+		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.65 })
+	elseif ev == "Reboot2027" then
+		applyCrtMode(modes.Happy2027)
+		applyFestiveAtmosphere()
+		AudioController.PlaySfx("LiftArriveChime", { VolumeScale = 0.7 })
+		showBanner(
+			tostring(data.Line or Boss66Config.Texts.RebootApology),
+			PALETTE.FestiveGold,
+			7.0
+		)
+	elseif ev == "Aborted" then
+		clearVfx()
+		applyCrtMode(modes.Smug)
+	end
+
+	updateHud()
+end
+
+function Boss66Controller.Init()
+	if _initialized then
+		return
+	end
+	_initialized = true
+	_vfxTrove = Trove.new()
+end
+
+function Boss66Controller.Start()
+	local localPlayer = Players.LocalPlayer
+	local playerGui = SafeWait.WaitForChildWarn(localPlayer, "PlayerGui")
+	if playerGui == nil or not playerGui:IsA("PlayerGui") then
+		return
+	end
+
+	buildGui(playerGui)
+	tryBindCrt()
+
+	_trove:Connect(Workspace.DescendantAdded, function(inst: Instance)
+		if inst.Name == Boss66Config.Scene.BossScreenPart and inst:IsA("BasePart") then
+			attachCrtTo(inst)
+		end
+	end)
+
+	_trove:Connect(localPlayer:GetAttributeChangedSignal("IsDowned"), updateHud)
+
+	local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.Boss66StateChanged)
+	if stateEvt ~= nil then
+		_trove:Connect(stateEvt.OnClientEvent, handleStateEvent)
+	end
+
+	-- Animate CRT glitch bar + phase 3 countdown
+	_trove:Connect(RunService.Heartbeat, function(dt: number)
+		if _screenMode == Boss66Config.Texts.ScreenModes.Glitch and _crtGlitchBar ~= nil then
+			_glitchTimer += dt
+			if _glitchTimer >= 0.45 then
+				_glitchTimer = 0
+				local lines = Boss66Config.Texts.GlitchLines
+				_glitchIdx = (_glitchIdx % #lines) + 1
+				if _crtStatus ~= nil then
+					_crtStatus.Text = lines[_glitchIdx]
+				end
+				_crtGlitchBar.Position = UDim2.fromScale(0, 0.12 + math.random() * 0.72)
+			end
+		end
+		if _active and _phase == 3 and _phase3EndsAt ~= nil and countTrue(_nodes) < 3 then
+			local rem = math.max(0, math.ceil(_phase3EndsAt - Workspace:GetServerTimeNow()))
+			if rem ~= _lastPhase3Sec then
+				_lastPhase3Sec = rem
+				if _objectiveLabel ~= nil then
+					_objectiveLabel.Text = string.format(
+						"Узлы: %d/3 · Окно удержания: %d с",
+						countTrue(_nodes),
+						rem
+					)
+				end
+			end
+		else
+			_lastPhase3Sec = -1
+		end
+	end)
+
+	sendAction({ Kind = "RequestState" })
+	updateHud()
+end
+
+function Boss66Controller.Destroy()
+	detachCrt()
+	clearVfx()
+	if _vfxTrove ~= nil then
+		_vfxTrove:Clean()
+		_vfxTrove = nil
+	end
+	_trove:Clean()
+end
+
+return Boss66Controller

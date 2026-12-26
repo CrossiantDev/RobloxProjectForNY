@@ -33,6 +33,8 @@ RemoteNames.Events = {
 	PultCommand = "PultCommand",
 	PultState = "PultState",
 	FinaleEvent = "FinaleEvent",
+	Boss66StateChanged = "Boss66StateChanged",
+	Boss66Action = "Boss66Action",
 }
 
 RemoteNames.Functions = {
