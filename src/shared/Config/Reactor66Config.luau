@@ -134,9 +134,24 @@ Reactor66Config.Water = {
 	ShockSlowSeconds = 2.5,
 }
 
+-- Contact times are in source seconds. VictimKill and Kill share the same clock.
+Reactor66Config.Motion = {
+	Beacon = {
+		Peek = 1.8,
+		RunStart = 0.5,
+		Grab = 0.45,
+		Kill = 0.90,
+		Charred = 2,
+		Release = 2.30,
+		Length = 3,
+	},
+	Boiler = { Kill = 10 / 30, Length = 1.8 },
+	Eel = { Kill = 10 / 30, Length = 1.5, Lunge = 0.8, Recovery = 2.2, StrikeRange = 15 },
+}
+
 Reactor66Config.Monsters = {
 	Zone2_Boiler = {
-		PatrolSpeed = 8.5,
+		PatrolSpeed = 5.6,
 		ChaseSpeed = 17.2,
 		DetectRange = 62,
 		HearingRange = 18,
@@ -150,7 +165,7 @@ Reactor66Config.Monsters = {
 		OrbitMaxDist = 90,
 	},
 	Zone1_Cooling = {
-		PatrolSpeed = 10.5,
+		PatrolSpeed = 7.2,
 		ChaseSpeed = 17.8,
 		DetectRange = 54,
 		HearingRange = 24,
@@ -170,9 +185,9 @@ Reactor66Config.Monsters = {
 		HearingRange = 20,
 		NoiseRange = 96,
 		KillRange = 6.8,
-		PeekDuration = 0.75,
-		RunStartDuration = 0.40,
-		RunStartSpeed = 12.5,
+		PeekDuration = Reactor66Config.Motion.Beacon.Peek,
+		RunStartDuration = Reactor66Config.Motion.Beacon.RunStart,
+		RunStartSpeed = 15,
 		StalkIdleSeconds = 10,
 		OrbitMinDist = 42,
 		OrbitMaxDist = 90,

@@ -7,6 +7,7 @@
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
@@ -24,6 +25,8 @@ local NoiseService = require(script.Parent.NoiseService)
 local ReviveService = require(script.Parent.ReviveService)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
+local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
+local ReactorMotion = require(script.Parent.Parent.Util.ReactorMotion)
 
 local RadioTowerMinigameService = {}
 
@@ -65,6 +68,13 @@ type MonsterEntry = {
 	IsUnderwater: boolean,
 	IsBeacon: boolean,
 	SpotLights: { SpotLight },
+	Swim: any?,
+	Grip: any?,
+	KillToken: number,
+	KillStart: number,
+	KillVictim: Player?,
+	NextLungeAt: number,
+	LungeBitten: boolean,
 }
 
 type PortalRef = {
@@ -942,6 +952,8 @@ local function buildFallbackRig(
 	return model, root, nil
 end
 
+local cancelMonsterKill: (any, boolean) -> ()
+
 local function spawnZoneMonster(zoneId: string, waypoints: { Vector3 })
 	if #waypoints == 0 or _zoneTrove == nil then
 		return
@@ -1169,6 +1181,61 @@ local function spawnZoneMonster(zoneId: string, waypoints: { Vector3 })
 
 	model.Parent = Workspace
 	_zoneTrove:Add(model)
+	_zoneTrove:Connect(RunService.Heartbeat, function(frameDt: number)
+		local m = _monster
+		if
+			m == nil
+			or m.Model ~= model
+			or not _active
+			or _phase ~= "InZone"
+			or Workspace:GetAttribute("Paused") == true
+		then
+			return
+		end
+		local simNow = RoundClock.Now()
+		if simNow < m.StunUntil then
+			if m.Grip ~= nil or m.KillVictim ~= nil then
+				cancelMonsterKill(m, true)
+			end
+			return
+		end
+		if m.Grip ~= nil then
+			local grip = m.Grip
+			local victim = m.KillVictim
+			if
+				victim == nil
+				or victim.Parent ~= Players
+				or grip.Root.Parent == nil
+				or victim.Character ~= grip.Root.Parent
+				or not _active
+				or _phase ~= "InZone"
+			then
+				cancelMonsterKill(m, true)
+			else
+				local elapsed = simNow - m.KillStart
+				if elapsed >= ReactorCfg.Motion.Beacon.Length then
+					m.Grip = nil
+					m.KillVictim = nil
+					ReactorMotion.release(grip)
+					if #m.Waypoints > 0 then
+						m.TargetIndex = math.random(1, #m.Waypoints)
+					end
+				else
+					ReactorMotion.hold(grip, elapsed)
+				end
+			end
+		end
+		if m.IsUnderwater and m.Swim ~= nil and simNow >= m.KillUntil then
+			ReactorMotion.swim(
+				m.Swim,
+				m.Model,
+				m.Root,
+				_waterVolume,
+				math.min(frameDt, 0.1),
+				simNow
+			)
+		end
+	end)
 
 	_monster = {
 		Zone = zoneId,
@@ -1192,6 +1259,13 @@ local function spawnZoneMonster(zoneId: string, waypoints: { Vector3 })
 		IsUnderwater = meta.IsUnderwater,
 		IsBeacon = isBeacon,
 		SpotLights = spotLights,
+		Swim = if meta.IsUnderwater then ReactorMotion.newSwim(model, _waterVolume) else nil,
+		Grip = nil,
+		KillToken = 0,
+		KillStart = 0,
+		KillVictim = nil,
+		NextLungeAt = 0,
+		LungeBitten = false,
 	}
 end
 
@@ -1217,19 +1291,107 @@ local function setBeaconLights(
 end
 
 local function triggerMonsterAction(model: Model, clip: string, loop: boolean)
+	local now = RoundClock.Now()
 	local seq = (tonumber(model:GetAttribute("KfsActionSeq")) or 0) + 1
 	model:SetAttribute("KfsActionSeq", seq)
 	model:SetAttribute("KfsActionClip", clip)
 	model:SetAttribute("KfsActionLoop", loop)
+	model:SetAttribute("KfsActionSpeed", 1)
+	model:SetAttribute("KfsActionStartedAt", RoundClock.ToServerTime(now))
+	model:SetAttribute("KfsPauseBase", Workspace:GetAttribute("RoundPausedSeconds") or 0)
 end
 
-local function stepMonster(dt: number, now: number)
+cancelMonsterKill = function(m: MonsterEntry, restoreRoot: boolean)
+	local victim = m.KillVictim
+	local wasActive = (m.Grip ~= nil) or victim ~= nil
+	m.KillToken += 1
+	m.KillUntil = 0
+	m.KillVictim = nil
+	if m.Grip then
+		local grip = m.Grip
+		m.Grip = nil
+		if restoreRoot and grip.Root.Parent ~= nil then
+			grip.Root.CFrame = grip.Start
+		end
+		ReactorMotion.release(grip)
+	end
+	if wasActive and victim ~= nil and m.IsBeacon then
+		local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+		if evt ~= nil then
+			evt:FireAllClients({ Kind = "FinisherCancel", TargetUserId = victim.UserId })
+		end
+	end
+end
+
+local function stunMonster(m: MonsterEntry, untilTime: number)
+	if untilTime > m.StunUntil then
+		m.StunUntil = untilTime
+	end
+	m.HadTarget = false
+	m.PeekUntil = 0
+	m.RunStartUntil = 0
+	cancelMonsterKill(m, true)
+	if m.Swim ~= nil then
+		m.Swim.Goal = nil
+		m.Swim.Speed = 0
+		m.Swim.LungeAt = -math.huge
+		m.Swim.Avoid = nil
+	end
+	m.LungeBitten = false
+	m.NextLungeAt = 0
+	if m.Humanoid ~= nil then
+		m.Humanoid.WalkSpeed = 0
+		m.Humanoid:MoveTo(m.Root.Position)
+	end
+	if m.Model:GetAttribute("KfsActionClip") ~= "Stunned" then
+		triggerMonsterAction(m.Model, "Stunned", true)
+	end
+end
+
+local function broadcastBeaconStart(m: MonsterEntry, victim: Player, now: number)
+	local char = victim.Character
+	local tRoot = char and char:FindFirstChild("HumanoidRootPart")
+	if tRoot == nil or not tRoot:IsA("BasePart") then
+		return
+	end
+	local flat = (tRoot.Position - m.Root.Position) * Vector3.new(1, 0, 1)
+	if flat.Magnitude > 0.05 then
+		m.Model:PivotTo(CFrame.lookAt(m.Root.Position, m.Root.Position + flat.Unit))
+	end
+	m.KillToken += 1
+	m.KillStart = now
+	m.KillVictim = victim
+	m.Grip = ReactorMotion.grip(m.Model, m.Root, tRoot)
+	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+	if evt ~= nil then
+		evt:FireAllClients({
+			Kind = "FinisherStart",
+			TargetUserId = victim.UserId,
+			MonsterRoot = m.Root,
+			Monster = m.Model,
+			StartedAt = RoundClock.ToServerTime(now),
+			Duration = ReactorCfg.Motion.Beacon.Length,
+			GrabTime = ReactorCfg.Motion.Beacon.Grab,
+			ImpactTime = ReactorCfg.Motion.Beacon.Kill,
+			ReleaseTime = ReactorCfg.Motion.Beacon.Release,
+			ImpactDelay = ReactorCfg.Motion.Beacon.Kill,
+			PairedClip = "Beacon66Animations/VictimKill",
+		})
+	end
+end
+
+local function stepMonster(_dt: number, now: number)
 	local m = _monster
 	if m == nil or m.Model.Parent == nil or m.Root.Parent == nil then
 		return
 	end
 	if now < m.StunUntil then
+		if m.Grip ~= nil or m.KillVictim ~= nil then
+			cancelMonsterKill(m, true)
+		end
 		m.HadTarget = false
+		m.PeekUntil = 0
+		m.RunStartUntil = 0
 		m.Model:SetAttribute("KfsLocoClip", if m.IsUnderwater then "Swim" else "Walk")
 		if m.Model:GetAttribute("KfsActionClip") ~= "Stunned" then
 			triggerMonsterAction(m.Model, "Stunned", true)
@@ -1255,6 +1417,8 @@ local function stepMonster(dt: number, now: number)
 			m.Humanoid.WalkSpeed = 0
 		end
 		return
+	elseif m.KillVictim ~= nil and m.Grip == nil then
+		m.KillVictim = nil
 	end
 
 	local cfg = ReactorCfg.Monsters[m.Zone]
@@ -1339,10 +1503,22 @@ local function stepMonster(dt: number, now: number)
 	end
 
 	if targetPlayer ~= nil and targetPos ~= nil and bestDist <= cfg.KillRange then
-		local killDur = if m.IsBeacon then 3.0 else 2.4
-		local impactDelay = if m.IsBeacon then 0.90 else 0.35
+		local motionCfg = ReactorCfg.Motion
+		local killDur = if m.IsBeacon
+			then motionCfg.Beacon.Length
+			elseif m.IsUnderwater then motionCfg.Eel.Length
+			else motionCfg.Boiler.Length
+		local impactDelay = if m.IsBeacon
+			then motionCfg.Beacon.Kill
+			elseif m.IsUnderwater then motionCfg.Eel.Kill
+			else motionCfg.Boiler.Kill
 		m.KillUntil = now + killDur
+		m.KillToken += 1
+		local killToken = m.KillToken
 		m.HadTarget = false
+		m.PeekUntil = 0
+		m.RunStartUntil = 0
+		m.KillVictim = targetPlayer
 		triggerMonsterAction(m.Model, "Kill", false)
 		if m.IsBeacon then
 			playSoundAt(m.Root, AudioConfig.Sfx.BeaconKill.SoundId, 0.95, 1.0)
@@ -1352,30 +1528,109 @@ local function stepMonster(dt: number, now: number)
 			playSoundAt(m.Root, AudioConfig.Sfx.MonsterHit.SoundId, 0.9, 0.9)
 		end
 		local victim = targetPlayer
+		local victimChar = victim.Character
+		local victimRoot = if victimChar ~= nil
+			then victimChar:FindFirstChild("HumanoidRootPart")
+			else nil
 		_playerRepairing[victim] = nil
-		if m.IsBeacon and #m.SpotLights > 0 then
-			RoundLifecycle.Delay(0.45, function()
-				setBeaconLights(m.SpotLights, 3.2, Color3.fromRGB(255, 240, 194), 24, 34)
+		if m.IsBeacon then
+			broadcastBeaconStart(m, victim, now)
+			RoundLifecycle.Delay(motionCfg.Beacon.Grab, function()
+				if
+					_monster == m
+					and m.KillToken == killToken
+					and _active
+					and _phase == "InZone"
+					and #m.SpotLights > 0
+				then
+					setBeaconLights(m.SpotLights, 3.2, Color3.fromRGB(255, 240, 194), 24, 34)
+				end
 			end)
-			RoundLifecycle.Delay(0.90, function()
-				setBeaconLights(m.SpotLights, 5.8, Color3.fromRGB(255, 250, 222), 20, 42)
-				playSoundAt(m.Root, AudioConfig.Sfx.EmpBlast.SoundId, 0.85, 0.72)
+			RoundLifecycle.Delay(motionCfg.Beacon.Kill, function()
+				if
+					_monster ~= m
+					or m.KillToken ~= killToken
+					or not _active
+					or _phase ~= "InZone"
+					or victim.Parent ~= Players
+					or victim.Character ~= victimChar
+					or victimChar == nil
+					or victimRoot == nil
+					or not victimRoot:IsA("BasePart")
+					or not victimChar:IsDescendantOf(Workspace)
+					or m.Grip == nil
+					or m.Grip.Root ~= victimRoot
+					or ReviveService.IsDowned(victim)
+				then
+					return
+				end
+				if
+					not CombatGeometry.Clear(
+						m.Root.Position,
+						victimRoot.Position,
+						m.Model,
+						victimChar
+					)
+				then
+					cancelMonsterKill(m, true)
+					return
+				end
+				if #m.SpotLights > 0 then
+					setBeaconLights(m.SpotLights, 5.8, Color3.fromRGB(255, 250, 222), 20, 42)
+					playSoundAt(m.Root, AudioConfig.Sfx.EmpBlast.SoundId, 0.85, 0.72)
+				end
+				ReviveService.DownPlayer(victim)
+				local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+				if evt ~= nil then
+					evt:FireAllClients({
+						Kind = "FinisherImpact",
+						TargetUserId = victim.UserId,
+						AttackerPos = m.Root.Position,
+						Instakill = true,
+						Lethal = victim:GetAttribute("IsDowned") == true,
+					})
+				end
 			end)
-			RoundLifecycle.Delay(2.30, function()
-				setBeaconLights(m.SpotLights, 1.65, Color3.fromRGB(255, 208, 139), 32, 38)
+			RoundLifecycle.Delay(motionCfg.Beacon.Release, function()
+				if _monster == m and m.KillToken == killToken and _active and #m.SpotLights > 0 then
+					setBeaconLights(m.SpotLights, 1.65, Color3.fromRGB(255, 208, 139), 32, 38)
+				end
+			end)
+		else
+			RoundLifecycle.Delay(impactDelay, function()
+				if
+					_monster ~= m
+					or m.KillToken ~= killToken
+					or not _active
+					or _phase ~= "InZone"
+					or victim.Parent ~= Players
+					or victim.Character ~= victimChar
+					or victimChar == nil
+					or not victimChar:IsDescendantOf(Workspace)
+					or ReviveService.IsDowned(victim)
+				then
+					return
+				end
+				local hrp = victimChar:FindFirstChild("HumanoidRootPart")
+				if hrp == nil or not hrp:IsA("BasePart") then
+					return
+				end
+				if (hrp.Position - m.Root.Position).Magnitude > cfg.KillRange + 2 then
+					cancelMonsterKill(m, true)
+					return
+				end
+				ReviveService.DownPlayer(victim)
+				local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+				if evt ~= nil then
+					evt:FireAllClients({
+						Kind = "FinisherImpact",
+						TargetUserId = victim.UserId,
+						AttackerPos = m.Root.Position,
+						Lethal = true,
+					})
+				end
 			end)
 		end
-		RoundLifecycle.Delay(impactDelay, function()
-			if
-				_active
-				and _phase == "InZone"
-				and victim.Parent == Players
-				and not ReviveService.IsDowned(victim)
-			then
-				ReviveService.DownPlayer(victim)
-				m.TargetIndex = math.random(1, #m.Waypoints)
-			end
-		end)
 		return
 	end
 
@@ -1416,21 +1671,34 @@ local function stepMonster(dt: number, now: number)
 		else patrolGoal
 
 	if m.IsUnderwater then
-		local toGoal = goal - m.Root.Position
-		local dist = toGoal.Magnitude
-		if dist < 6 and targetPos == nil then
-			if m.AlertPos ~= nil then
-				m.AlertPos = nil
-				m.AlertUntil = 0
-			else
-				m.TargetIndex = (m.TargetIndex % #m.Waypoints) + 1
+		local swim = m.Swim
+		if swim ~= nil then
+			local motionCfg = ReactorCfg.Motion
+			local delta = targetPos and targetPos - m.Root.Position or (goal - m.Root.Position)
+			if
+				targetPos ~= nil
+				and bestDist <= motionCfg.Eel.StrikeRange
+				and now >= m.NextLungeAt
+				and now >= m.StunUntil
+				and now >= m.KillUntil
+			then
+				swim.LungeAt = now
+				m.LungeBitten = false
+				m.NextLungeAt = now + motionCfg.Eel.Recovery
+				if delta.Magnitude > 0.1 then
+					swim.Heading = delta.Unit
+				end
+				playSoundAt(m.Root, AudioConfig.Sfx.EelLunge.SoundId, 0.92, 1.0)
 			end
-		elseif dist > 0.5 then
-			local spd = if targetPos ~= nil then cfg.ChaseSpeed else cfg.PatrolSpeed
-			local nextPos = m.Root.Position + toGoal.Unit * math.min(dist, spd * dt)
-			m.Model:PivotTo(CFrame.lookAt(nextPos, goal))
+			swim.Goal = goal
+			swim.Pursuing = targetPos ~= nil
+			local lungeAge = now - swim.LungeAt
+			local lunging = lungeAge >= 0 and lungeAge < 0.50
+			if m.Model:GetAttribute("KfsLocoClip") ~= (if lunging then "Lunge" else "Swim") then
+				m.Model:SetAttribute("KfsLocoClip", if lunging then "Lunge" else "Swim")
+				m.Model:SetAttribute("KfsLocoSpeed", 1)
+			end
 		end
-		m.Model:SetAttribute("KfsLocoClip", if targetPos ~= nil then "Lunge" else "Swim")
 	elseif m.Humanoid ~= nil then
 		local flat =
 			Vector3.new(goal.X - m.Root.Position.X, 0, goal.Z - m.Root.Position.Z).Magnitude
@@ -2352,7 +2620,7 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 				pe.Enabled = false
 			end
 			if _monster ~= nil then
-				_monster.StunUntil = now + 7.0
+				stunMonster(_monster, now + 7.0)
 				_monster.TargetIndex = math.random(1, #_monster.Waypoints)
 			end
 			if _coreGlow ~= nil then
@@ -2374,7 +2642,7 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 			})
 		elseif abilityId == "SwitchgearFlash" then
 			if _monster ~= nil then
-				_monster.StunUntil = now + 6.0
+				stunMonster(_monster, now + 6.0)
 			end
 			for _, l in ipairs(_flashLamps) do
 				local orig = l.Brightness
@@ -2417,7 +2685,7 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 					return
 				end
 				if _monster ~= nil then
-					_monster.StunUntil = RoundClock.Now() + 8.0
+					stunMonster(_monster, RoundClock.Now() + 8.0)
 					playSoundAt(_monster.Root, AudioConfig.Sfx.EmpBlast.SoundId, 0.88, 0.9)
 				end
 				for _, fp in ipairs(_fieldPlayers) do

@@ -5,14 +5,19 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Boss66Config = require(ReplicatedStorage.Shared.Config.Boss66Config)
+local Motion = require(ReplicatedStorage.Shared.Util.Boss66Motion)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+local Carry = require(script.Parent.Parent.Util.Boss66Carry)
+local Claw = require(script.Parent.Parent.Util.Boss66Claw)
+local GameStateService = require(script.Parent.GameStateService)
 local FinaleService = require(script.Parent.FinaleService)
 local ReviveService = require(script.Parent.ReviveService)
 
@@ -208,7 +213,10 @@ local function buildState(): { [string]: any }
 		Nodes = { _nodes[1] == true, _nodes[2] == true, _nodes[3] == true },
 		Relays = { _relays[1] == true, _relays[2] == true, _relays[3] == true },
 		NodesRequired = if phaseDef ~= nil then phaseDef.NodesRequired else 0,
-		Phase3WindowEndsAt = _phase3WindowEndsAt,
+		Phase3WindowEndsAt = if _phase3WindowEndsAt
+			then RoundClock.ToServerTime(_phase3WindowEndsAt)
+			else nil,
+		PauseBase = Workspace:GetAttribute("RoundPausedSeconds") or 0,
 		FinalButtonText = Boss66Config.Texts.FinalButton,
 	}
 end
@@ -219,6 +227,7 @@ local function sendState(extra: { [string]: any }?)
 		return
 	end
 	local payload = buildState()
+	payload.StartedAt = Workspace:GetServerTimeNow()
 	if extra ~= nil then
 		for key, value in pairs(extra) do
 			payload[key] = value
@@ -261,6 +270,7 @@ local function clearSceneIndicators()
 end
 
 local function resetPhaseProgress()
+	Carry.Cancel()
 	_nodes = { [1] = false, [2] = false, [3] = false }
 	_relays = { [1] = false, [2] = false, [3] = false }
 	_phase3WindowEndsAt = nil
@@ -285,15 +295,15 @@ local function consumeActionCooldown(player: Player): boolean
 end
 
 local function validateActorState(player: Player, anchorPos: Vector3?): boolean
-	if player.Parent ~= Players or ReviveService.IsDowned(player) then
+	if
+		not table.find(_participants, player)
+		or Carry.Has(player)
+		or not isParticipantAlive(player)
+	then
 		return false
 	end
 	local char = player.Character
 	if char == nil then
-		return false
-	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum == nil or hum.Health <= 0 then
 		return false
 	end
 	if anchorPos ~= nil then
@@ -567,6 +577,9 @@ local function beginOverload(player: Player, phaseDef: Boss66Config.PhaseDef): b
 		return false
 	end
 	_stunned = true
+	_attackEpoch += 1
+	Carry.Cancel()
+	_phase3WindowEndsAt = nil
 	_hp = math.max(phaseDef.HpEnd, _hp - Boss66Config.Overload.HpDamage)
 	refreshPrompts()
 	local nextPhase = phaseDef.Index + 1

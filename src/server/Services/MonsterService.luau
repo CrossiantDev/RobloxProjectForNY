@@ -31,8 +31,6 @@ MonsterService.Stunned = Signal.new()
 local STUCK_TIME_LIMIT = 1.25
 local DIRECT_CHASE_MAX_DIST = 26
 local DIRECT_BLOCK_AFTER_STUCK = 2.4
-local GATE_BREACH_RANGE = 15
-local GATE_BREACH_SECONDS = GameConfig.LISTENER_BREACH_DURATION
 local HEARING_RANGE = 48
 local HEARING_MIN_SPEED = 9.2
 
@@ -42,10 +40,14 @@ local _state: MonsterState = "Patrol"
 local _warehouseMode = true
 
 local function isOnDuty(): boolean
-	return not _warehouseMode or Workspace:GetAttribute("ActiveRound") == "Warehouse"
+	return not Workspace:GetAttribute("FinaleActive")
+		and (not _warehouseMode or Workspace:GetAttribute("ActiveRound") == "Warehouse")
 end
-local _breachingGate = false
+-- The identity of the action survives a pause, but never a stun, reset or role swap.
+type Action = { target: Player?, held: BasePart?, gate: BasePart? }
+local _action: Action? = nil
 local _combatLock = false
+local _preRagdollWalkSpeed: { [Player]: number } = {}
 local _monsterModel: Model? = nil
 local _monsterHumanoid: Humanoid? = nil
 local _monsterRoot: BasePart? = nil
@@ -57,7 +59,6 @@ local _lastSeenTime = 0
 local _directMoveBlockedUntil = 0
 local _stunUntil = 0
 local _lastAttackTime = 0
-local _preRagdollWalkSpeed: { [Player]: number } = {}
 local _animHandle: MonsterAnimHelper.AnimHandle? = nil
 local _warehouseBreachUntil = 0
 local _warehouseBreachTargetPos: Vector3? = nil
@@ -104,6 +105,53 @@ local function setState(nextState: MonsterState)
 	syncMotion()
 	if _monsterModel ~= nil then
 		_monsterModel:SetAttribute("State", nextState)
+	end
+end
+
+local function releaseGrip(action: Action)
+	local root, target = action.held, action.target
+	action.held = nil
+	if not root or not root.Parent or not target then
+		return
+	end
+	-- A locker or the last-life freeze may already own this anchor.
+	local role = target:GetAttribute("WarehouseRole")
+	if
+		target.Character == root.Parent
+		and (
+			target:GetAttribute("IsHiding")
+			or (
+				_warehouseMode
+				and (WarehouseLives.IsBreached() or role == "Dispatcher" or role == "Coordinator")
+			)
+		)
+	then
+		return
+	end
+	root.Anchored = false
+end
+
+local function clearAction()
+	local action = _action
+	if not action then
+		return
+	end
+	_action = nil
+	if action.held and action.target then
+		releaseGrip(action)
+		broadcastCombat({
+			Kind = "FinisherCancel",
+			TargetUserId = action.target.UserId,
+			Listener = _warehouseMode,
+		})
+	end
+	breachTime = nil
+	if _monsterModel then
+		_monsterModel:SetAttribute("BreachStart", nil)
+		_monsterModel:SetAttribute("BreachPoint", nil)
+		_monsterModel:SetAttribute("BreachGate", nil)
+		_monsterModel:SetAttribute("ContactRange", nil)
+		_monsterModel:SetAttribute("StrikeDirection", nil)
 	end
 end
 
@@ -199,7 +247,7 @@ local function distXZ(a: Vector3, b: Vector3): number
 end
 
 local function isPlayerTargetable(player: Player): boolean
-	if not isOnDuty() then
+	if player.Parent ~= Players or not isOnDuty() then
 		return false
 	end
 	if
@@ -218,7 +266,7 @@ local function isPlayerTargetable(player: Player): boolean
 		return false
 	end
 	local char = player.Character
-	if char == nil then
+	if char == nil or not char:IsDescendantOf(Workspace) then
 		return false
 	end
 	local root = char:FindFirstChild("HumanoidRootPart")
@@ -230,73 +278,16 @@ local function isPlayerTargetable(player: Player): boolean
 		if root.Position.Z > -280 then
 			return false
 		end
-		local role = player:GetAttribute("WarehouseRole")
-		if typeof(role) == "string" and role ~= "" and role ~= "Runner" then
-			return false
-		end
-		if WarehouseLives.IsSafe(player) then
+		if
+			player:GetAttribute("WarehouseRole") ~= "Runner"
+			or Workspace:GetAttribute("WarehouseBriefingUntil") ~= nil
+			or WarehouseLives.IsBreached()
+			or WarehouseLives.IsSafe(player)
+		then
 			return false
 		end
 	end
 	return true
-end
-
-local function tryBreachClosedWarehouseGate()
-	if not _warehouseMode or _breachingGate or _state == "Stunned" or _combatLock then
-		return
-	end
-	local mRoot = _monsterRoot
-	local hum = _monsterHumanoid
-	if mRoot == nil or hum == nil then
-		return
-	end
-	local map = Workspace:FindFirstChild("Map")
-	local wh = if map ~= nil then map:FindFirstChild("Warehouse") else nil
-	local gates = if wh ~= nil then wh:FindFirstChild("Gates") else nil
-	if gates == nil then
-		return
-	end
-
-	for _, gate in ipairs(gates:GetChildren()) do
-		if gate:IsA("BasePart") and gate:GetAttribute("IsOpen") == false then
-			if distXZ(gate.Position, mRoot.Position) <= GATE_BREACH_RANGE then
-				_breachingGate = true
-				local prevSpeed = hum.WalkSpeed
-				local prevTrack = if _animHandle ~= nil then _animHandle:GetLocomotion() else nil
-				local origColor = gate.Color
-				hum.WalkSpeed = 0
-				hum:MoveTo(mRoot.Position)
-				setLocomotionTrack(nil)
-				playActionTrack("Attack", 0.85)
-				breachTime = RoundClock.Now()
-				if _monsterModel then
-					_monsterModel:SetAttribute("BreachPoint", gate.Position)
-				end
-				syncMotion()
-				gate.Color = Color3.fromRGB(220, 45, 45)
-				RoundClock.Wait(GATE_BREACH_SECONDS)
-				breachTime = nil
-				syncMotion()
-				if _monsterModel then
-					_monsterModel:SetAttribute("BreachPoint", nil)
-				end
-				if _state ~= "Stunned" and isOnDuty() then
-					gate:SetAttribute("IsOpen", true)
-					gate.CanCollide = false
-					gate.Transparency = 0.78
-				end
-				gate.Color = origColor
-				_breachingGate = false
-				if _state ~= "Stunned" and not _combatLock then
-					hum.WalkSpeed = prevSpeed
-					if prevTrack ~= nil then
-						setLocomotionTrack(prevTrack)
-					end
-				end
-				return
-			end
-		end
-	end
 end
 
 local function buildObstacleRaycastParams(extraExclude: Instance?): RaycastParams
@@ -561,6 +552,14 @@ local function getSafeRelocateWaypoint(fromPos: Vector3, minPlayerDist: number):
 	return best.Position
 end
 
+local function computeHorizontalDir(fromPos: Vector3, toPos: Vector3): Vector3
+	local flat = Vector3.new(toPos.X - fromPos.X, 0, toPos.Z - fromPos.Z)
+	if flat.Magnitude < 0.05 then
+		return Vector3.new(0, 0, -1)
+	end
+	return flat.Unit
+end
+
 local function facePositionXZ(mRoot: BasePart, targetPos: Vector3)
 	local flatTarget = Vector3.new(targetPos.X, mRoot.Position.Y, targetPos.Z)
 	if (flatTarget - mRoot.Position).Magnitude > 0.1 and _monsterModel ~= nil then
@@ -568,12 +567,128 @@ local function facePositionXZ(mRoot: BasePart, targetPos: Vector3)
 	end
 end
 
-local function computeHorizontalDir(fromPos: Vector3, toPos: Vector3): Vector3
-	local flat = Vector3.new(toPos.X - fromPos.X, 0, toPos.Z - fromPos.Z)
-	if flat.Magnitude < 0.05 then
-		return Vector3.new(0, 0, -1)
+local function inStrikeArea(mRoot: BasePart, point: Vector3, direction: Vector3): boolean
+	local delta = point - mRoot.Position
+	local forward = delta:Dot(direction)
+	local lateral = math.abs(delta:Dot(direction:Cross(Vector3.yAxis)))
+	-- A narrow strip at full extension and a cone up close. Turning during
+	-- wind-up cannot sweep the strip around to catch a dodge.
+	return delta.Magnitude <= GameConfig.MONSTER_ATTACK_RANGE
+		and math.abs(delta.Y) <= GameConfig.LISTENER_HIT_MAX_HEIGHT
+		and forward > 0.05
+		and lateral <= math.min(forward, GameConfig.LISTENER_HIT_HALF_WIDTH)
+end
+
+local function canStrike(mRoot: BasePart, char: Model, point: Vector3, direction: Vector3): boolean
+	local facing = mRoot.CFrame.LookVector * Vector3.new(1, 0, 1)
+	if not inStrikeArea(mRoot, point, direction) or not inStrikeArea(mRoot, point, facing) then
+		return false
 	end
-	return flat.Unit
+	local delta = point - mRoot.Position
+	local contact = mRoot.Position + direction * delta:Dot(direction) + Vector3.yAxis * delta.Y
+	return CombatGeometry.Clear(mRoot.Position, point, mRoot.Parent, char)
+		and CombatGeometry.Clear(mRoot.Position, contact, mRoot.Parent, char)
+end
+
+-- Aim at the near face, even when the watcher is near the end of a wide gate.
+-- The first solid hit must be that gate, both now and on the breaking blow.
+local function gateContact(mRoot: BasePart, gate: BasePart): Vector3?
+	if gate:GetAttribute("IsOpen") ~= false or not gate.CanCollide then
+		return nil
+	end
+	local origin = mRoot.Position - Vector3.yAxis * 0.46
+	local half = gate.Size * 0.5
+	local localPos = gate.CFrame:PointToObjectSpace(origin)
+	local near = gate.CFrame:PointToWorldSpace(localPos:Max(-half):Min(half))
+	local ray = near - origin
+	if
+		ray.Magnitude < 0.05
+		or ray.Magnitude > GameConfig.MONSTER_ATTACK_RANGE
+		or math.abs(ray.Y) > 0.5
+	then
+		return nil
+	end
+	local hit = Workspace:Raycast(
+		origin,
+		ray + ray.Unit * 0.15,
+		CombatGeometry.SolidParams(mRoot.Parent, nil, true)
+	)
+	return if hit and hit.Instance == gate then hit.Position else nil
+end
+
+local function tryBreachClosedWarehouseGate(): boolean
+	if
+		not _warehouseMode
+		or _action
+		or _combatLock
+		or _state == "Stunned"
+		or not isOnDuty()
+		or isWarehouseBreachActive()
+	then
+		return false
+	end
+	local mRoot, hum, model = _monsterRoot, _monsterHumanoid, _monsterModel
+	local map = Workspace:FindFirstChild("Map")
+	local wh = map and map:FindFirstChild("Warehouse")
+	local gates = wh and wh:FindFirstChild("Gates")
+	if not mRoot or not hum or not model or not gates then
+		return false
+	end
+	for _, gate in gates:GetChildren() do
+		if not gate:IsA("BasePart") then
+			continue
+		end
+		local point = gateContact(mRoot, gate)
+		if not point or distXZ(point, mRoot.Position) < 0.1 then
+			continue
+		end
+		local action: Action = { gate = gate }
+		_action = action
+		hum.WalkSpeed = 0
+		hum:MoveTo(mRoot.Position)
+		setLocomotionTrack(nil)
+		facePositionXZ(mRoot, point)
+		local started = RoundClock.Now()
+		breachTime = started
+		model:SetAttribute("BreachGate", gate.Name)
+		model:SetAttribute("BreachPoint", point)
+		syncMotion()
+		playActionTrack("Attack", 0.85)
+		local impactAt = started + GameConfig.LISTENER_BREACH_IMPACT
+		while _action == action and RoundClock.Now() < impactAt do
+			if gate.Parent ~= gates or gate:GetAttribute("IsOpen") ~= false or not isOnDuty() then
+				clearAction()
+				return true
+			end
+			RoundClock.Wait(math.min(0.05, impactAt - RoundClock.Now()))
+		end
+		if _action ~= action then
+			return true
+		end
+		local hit = if gate.Parent == gates
+				and gate:IsDescendantOf(Workspace)
+				and isOnDuty()
+			then gateContact(mRoot, gate)
+			else nil
+		if
+			hit
+			and (hit - point).Magnitude <= 1
+			and inStrikeArea(mRoot, point, mRoot.CFrame.LookVector)
+		then
+			gate:SetAttribute("IsOpen", true)
+			gate.CanCollide = false
+			gate.Transparency = 0.78
+			RoundClock.Wait(
+				math.max(0, started + GameConfig.LISTENER_BREACH_DURATION - RoundClock.Now())
+			)
+		end
+		if _action == action then
+			clearAction()
+		end
+		-- Always leave the old path: a stun or a reset may have moved its owner.
+		return true
+	end
+	return false
 end
 
 local function performRegularAttack(target: Player)
@@ -592,8 +707,10 @@ local function performRegularAttack(target: Player)
 	_combatLock = true
 	_lastAttackTime = RoundClock.Now()
 	local attackTime = _lastAttackTime
+	local attackDir = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	if _monsterModel then
 		_monsterModel:SetAttribute("ContactRange", distXZ(mRoot.Position, tRoot.Position))
+		_monsterModel:SetAttribute("StrikeDirection", attackDir)
 	end
 	setState("Attacking")
 	hum.WalkSpeed = 0
@@ -612,12 +729,7 @@ local function performRegularAttack(target: Player)
 		local curRoot = if curChar ~= nil then curChar:FindFirstChild("HumanoidRootPart") else nil
 		local curHum = if curChar ~= nil then curChar:FindFirstChildOfClass("Humanoid") else nil
 		if curRoot ~= nil and curRoot:IsA("BasePart") and curHum ~= nil then
-			local dist = (curRoot.Position - mRoot.Position).Magnitude
-			if
-				dist <= GameConfig.MONSTER_ATTACK_RANGE + 3.2
-				and curChar
-				and CombatGeometry.Clear(mRoot.Position, curRoot.Position, mRoot.Parent, curChar)
-			then
+			if curChar and canStrike(mRoot, curChar, curRoot.Position, attackDir) then
 				local newHealth = math.max(1, curHum.Health - GameConfig.MONSTER_ATTACK_DAMAGE)
 				curHum.Health = newHealth
 				local preRagdollWalkSpeed = curHum.WalkSpeed
@@ -665,6 +777,9 @@ local function performRegularAttack(target: Player)
 		return
 	end
 	_combatLock = false
+	if _monsterModel then
+		_monsterModel:SetAttribute("StrikeDirection", nil)
+	end
 	if _state == "Attacking" then
 		if isPlayerTargetable(target) then
 			_chaseTarget = target
@@ -1141,6 +1256,11 @@ function MonsterService.Investigate(position: Vector3)
 end
 
 function MonsterService.Stun(durationSeconds: number?)
+	if _monsterModel == nil or _monsterRoot == nil then
+		return
+	end
+	clearAction()
+	_combatLock = false
 	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
 	if _monsterModel then
 		_monsterModel:SetAttribute("StunDuration", dur)
@@ -1169,6 +1289,7 @@ function MonsterService.ResetToFarWaypoint()
 	if mModel == nil or mRoot == nil then
 		return
 	end
+	clearAction()
 	_combatLock = false
 	_directMoveBlockedUntil = 0
 	setState("Patrol")
@@ -1189,7 +1310,7 @@ function MonsterService.StartWarehouseBreach(durationSeconds: number?)
 	local duration = durationSeconds or WarehouseLives.BreachDuration
 	_warehouseBreachUntil = RoundClock.Now() + duration
 	_warehouseBreachTargetPos = nil
-	_breachingGate = false
+	clearAction()
 	_combatLock = false
 	_stunUntil = 0
 	_chaseTarget = nil
@@ -1522,6 +1643,7 @@ end
 
 function MonsterService.Destroy()
 	table.clear(_preRagdollWalkSpeed)
+	_action = nil
 	_trove:Clean()
 end
 

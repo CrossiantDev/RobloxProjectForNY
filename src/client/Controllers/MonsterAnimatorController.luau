@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
+local CabinArchiveMotion = require(script.Parent.Parent.Util.CabinArchiveMotion)
 
 type BoneKey = {
 	Time: number,
@@ -212,6 +213,53 @@ local function closeLegacyCycle(clip: ParsedClip)
 	end
 end
 
+local sampleTrack: ({ BoneKey }, number) -> CFrame
+
+local function synthesizeEelStun(swim: ParsedClip): ParsedClip
+	local stun: ParsedClip = { Length = 2.0, BoneTracks = {} }
+	local index = 0
+	for name, keys in swim.BoneTracks do
+		index += 1
+		local track: { BoneKey } = {}
+		local isJaw = name == "Jaw"
+		local isSkull = name == "Skull" or string.find(name, "Neck") ~= nil
+		local isTail = string.find(name, "Tail") ~= nil
+		for i = 0, 60 do
+			local t = i / 30
+			local base = sampleTrack(keys, (t % 1) * math.max(swim.Length, 0.04))
+			local pulse = math.max(0, math.sin(math.pi * t * 5 + index * 0.37)) ^ 3
+			if isJaw then
+				base *= CFrame.Angles(
+					math.rad(9 + 17 * pulse * (0.5 + 0.5 * math.sin(math.pi * t * 13))),
+					0,
+					0
+				)
+			elseif isSkull then
+				base *= CFrame.Angles(
+					math.rad(math.sin(math.pi * t * 14 + index) * 5.5 * (0.4 + pulse)),
+					math.rad(math.sin(math.pi * t * 9 + index * 0.6) * 6),
+					math.rad(math.sin(math.pi * t * 11 + index * 0.3) * 4.5)
+				)
+			elseif isTail then
+				base *= CFrame.Angles(
+					math.rad(math.sin(math.pi * t * 10 + index * 0.9) * 5 * (0.4 + pulse)),
+					0,
+					math.rad(math.sin(math.pi * t * 8 + index * 0.55) * 9 * (0.5 + pulse))
+				)
+			elseif name == "Core" then
+				base *= CFrame.Angles(
+					math.rad(math.sin(math.pi * t * 7) * 3 * pulse),
+					0,
+					math.rad(math.sin(math.pi * t * 6) * 4 * pulse)
+				)
+			end
+			table.insert(track, { Time = t, CF = base })
+		end
+		stun.BoneTracks[name] = track
+	end
+	return stun
+end
+
 local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 	local cached = _clipCache[folderName]
 	if cached ~= nil then
@@ -251,6 +299,16 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 			map[child.Name] = clip
 		end
 	end
+	if folderName == "Linekeeper66Animations" or folderName == "Archivist66Animations" then
+		CabinArchiveMotion.prepare(folderName, map)
+	elseif folderName == "CoolantEel66Animations" then
+		if map.Lunge ~= nil then
+			closeLegacyCycle(map.Lunge)
+		end
+		if map.Swim ~= nil and map.Stunned == nil then
+			map.Stunned = synthesizeEelStun(map.Swim)
+		end
+	end
 	if next(map) == nil then
 		_nextFolderCheckAt[folderName] = now + 0.35
 		return map
@@ -260,7 +318,7 @@ local function ensureFolderLoaded(folderName: string): { [string]: ParsedClip }
 	return map
 end
 
-local function sampleTrack(keys: { BoneKey }, timePos: number): CFrame
+sampleTrack = function(keys: { BoneKey }, timePos: number): CFrame
 	local n = #keys
 	if n == 0 then
 		return CFrame.identity

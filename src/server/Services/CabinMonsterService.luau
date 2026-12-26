@@ -2,6 +2,7 @@
 
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
+local CabinArchiveGrab = require(script.Parent.Parent.Util.CabinArchiveGrab)
 
 local PathfindingService = game:GetService("PathfindingService")
 local PhysicsService = game:GetService("PhysicsService")
@@ -68,6 +69,9 @@ local _lastAttackTime = 0
 local _directMoveBlockedUntil = 0
 local _animHandle: MonsterAnimHelper.AnimHandle? = nil
 local _isLinekeeper = false
+local _crawlActive = false
+local _crawlSeq = 0
+local _crawlRoot: BasePart? = nil
 
 local function ensureCollisionGroups()
 	pcall(function()
@@ -173,6 +177,27 @@ local function stopActionTrack(trackName: string)
 	if _animHandle ~= nil then
 		_animHandle:StopAction(trackName)
 	end
+end
+
+local function cancelCrawl()
+	if not _crawlActive then
+		return
+	end
+	_crawlActive = false
+	_crawlSeq += 1
+	local mRoot = _crawlRoot or _monsterRoot
+	_crawlRoot = nil
+	stopActionTrack("CrawlWindow")
+	if mRoot ~= nil and mRoot.Parent ~= nil then
+		mRoot.AssemblyLinearVelocity = Vector3.zero
+		mRoot.AssemblyAngularVelocity = Vector3.zero
+		mRoot.Anchored = false
+		pcall(function()
+			mRoot:SetNetworkOwner(nil)
+		end)
+	end
+	_holdMoveUntil = 0
+	_combatLock = false
 end
 
 local function broadcastCombat(payload: { [string]: any })
@@ -440,7 +465,7 @@ local function performRegularAttack(target: Player)
 	setState("Attacking")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
-	setLocomotionTrack(nil)
+	setLocomotionTrack("Idle", 1.0)
 	facePositionXZ(mRoot, tRoot.Position)
 	playActionTrack("Attack", 1.25)
 
@@ -508,16 +533,216 @@ local function performRegularAttack(target: Player)
 	end
 end
 
-local function performFinisher(target: Player)
+local function performLinekeeperFinisher(target: Player)
 	local mRoot = _monsterRoot
 	local hum = _monsterHumanoid
 	local mModel = _monsterModel
 	if mRoot == nil or hum == nil or mModel == nil then
 		return
 	end
+	if not isPlayerTargetable(target) then
+		return
+	end
 	local char = target.Character
-	local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-	local tHum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if char == nil then
+		return
+	end
+	local tRoot = char:FindFirstChild("HumanoidRootPart")
+	local tHum = char:FindFirstChildOfClass("Humanoid")
+	if tRoot == nil or not tRoot:IsA("BasePart") or tHum == nil then
+		return
+	end
+	local timeline = CabinArchiveGrab.Linekeeper
+
+	_combatLock = true
+	_lastAttackTime = RoundClock.Now()
+	local attackTime = _lastAttackTime
+	setState("Finisher")
+	hum.WalkSpeed = 0
+	hum:MoveTo(mRoot.Position)
+	setLocomotionTrack("Idle", 1.0)
+	playActionTrack("Kill", 1.0)
+
+	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
+	local monsterPos = mRoot.Position
+	local victimPos =
+		CombatGeometry.FinisherPosition(mRoot, tRoot, dirToVictim, timeline.StartSpacing)
+	local startCf = CFrame.lookAt(victimPos, victimPos - dirToVictim)
+	mModel:PivotTo(CFrame.lookAt(monsterPos, monsterPos + dirToVictim))
+
+	RagdollService.Unragdoll(target)
+	tHum.WalkSpeed = 0
+	tHum.JumpPower = 0
+	tRoot.Anchored = true
+	char:PivotTo(startCf)
+	startCf = tRoot.CFrame
+
+	local startSim = RoundClock.Now()
+	local impactAt = startSim + timeline.ImpactTime
+	local releaseAt = startSim + timeline.ReleaseTime
+	local endAt = startSim + timeline.Duration
+
+	broadcastCombat(CabinArchiveGrab.BuildStartPayload(timeline, target, mRoot, mModel))
+
+	local impactApplied = false
+	local released = false
+	local cancelled = false
+
+	local function restoreWalkSpeed(): number
+		local speedMult = target:GetAttribute("SpeedMultiplier")
+		local mult = if typeof(speedMult) == "number" then speedMult else 1
+		return 16 * mult
+	end
+
+	local function isActiveFinisher(): boolean
+		return _active
+			and _state == "Finisher"
+			and mRoot == _monsterRoot
+			and attackTime == _lastAttackTime
+			and target.Parent ~= nil
+			and target.Character == char
+			and char.Parent ~= nil
+			and tRoot.Parent == char
+	end
+
+	local function restoreVictim()
+		if tRoot.Parent ~= char then
+			return
+		end
+		if char.Parent ~= nil then
+			char:PivotTo(startCf)
+		end
+		tRoot.Anchored = false
+		if
+			tHum.Parent ~= nil
+			and not ReviveService.IsDowned(target)
+			and target:GetAttribute("IsRagdolled") ~= true
+		then
+			tHum.WalkSpeed = restoreWalkSpeed()
+			tHum.JumpPower = 50
+		end
+	end
+
+	local function cancelFinisher()
+		if cancelled then
+			return
+		end
+		cancelled = true
+		if not impactApplied then
+			restoreVictim()
+		elseif tRoot.Parent == char and tRoot.Anchored then
+			tRoot.Anchored = false
+			if ReviveService.IsDowned(target) and not RagdollService.IsRagdolled(target) then
+				RagdollService.ApplyKnockbackRagdoll(target, Vector3.zero, nil, true)
+			end
+		end
+		stopActionTrack("Kill")
+		setLocomotionTrack("Idle", 1.0)
+		broadcastCombat(CabinArchiveGrab.BuildCancelPayload(target))
+	end
+
+	while true do
+		local now = RoundClock.Now()
+		if not isActiveFinisher() then
+			cancelFinisher()
+			break
+		end
+		if now >= endAt then
+			break
+		end
+		if not released then
+			local elapsed = math.min(now - startSim, timeline.ReleaseTime)
+			if elapsed > timeline.GrabTime then
+				char:PivotTo(CabinArchiveGrab.ComputeVictimCF(timeline, mRoot, startCf, elapsed))
+			end
+		end
+		if not impactApplied and now >= impactAt then
+			char:PivotTo(
+				CabinArchiveGrab.ComputeVictimCF(timeline, mRoot, startCf, timeline.ImpactTime)
+			)
+			if
+				isPlayerTargetable(target)
+				and CabinArchiveGrab.ContactClear(mModel, mRoot, char, tRoot)
+			then
+				impactApplied = true
+				tHum.Health = 1
+				ReviveService.DownPlayer(target)
+				broadcastCombat({
+					Kind = "FinisherImpact",
+					TargetUserId = target.UserId,
+					AttackerPos = mRoot.Position,
+					KnockbackVelocity = Vector3.zero,
+				})
+			else
+				cancelFinisher()
+				break
+			end
+		end
+		if impactApplied and not released and now >= releaseAt then
+			char:PivotTo(
+				CabinArchiveGrab.ComputeVictimCF(timeline, mRoot, startCf, timeline.ReleaseTime)
+			)
+			released = true
+			if tRoot.Parent == char then
+				tRoot.Anchored = false
+				if ReviveService.IsDowned(target) then
+					RagdollService.ApplyKnockbackRagdoll(
+						target,
+						CabinArchiveGrab.ThrowVelocity(dirToVictim),
+						nil,
+						true
+					)
+				elseif tHum.Parent ~= nil then
+					tHum.WalkSpeed = restoreWalkSpeed()
+					tHum.JumpPower = 50
+				end
+			end
+		end
+		RoundClock.Wait(0.03)
+	end
+
+	if impactApplied and not released and not cancelled then
+		released = true
+		if tRoot.Parent == char then
+			tRoot.Anchored = false
+			if ReviveService.IsDowned(target) then
+				RagdollService.ApplyKnockbackRagdoll(target, Vector3.zero, nil, true)
+			end
+		end
+	end
+
+	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
+		return
+	end
+	_combatLock = false
+	if _state == "Finisher" then
+		_chaseTarget = nil
+		_lastKnownTargetPos = nil
+		setLocomotionTrack("Idle", 1.0)
+		setState("Patrol")
+	end
+end
+
+local function performFinisher(target: Player)
+	if _isLinekeeper then
+		performLinekeeperFinisher(target)
+		return
+	end
+	local mRoot = _monsterRoot
+	local hum = _monsterHumanoid
+	local mModel = _monsterModel
+	if mRoot == nil or hum == nil or mModel == nil then
+		return
+	end
+	if not isPlayerTargetable(target) then
+		return
+	end
+	local char = target.Character
+	if char == nil then
+		return
+	end
+	local tRoot = char:FindFirstChild("HumanoidRootPart")
+	local tHum = char:FindFirstChildOfClass("Humanoid")
 	if tRoot == nil or not tRoot:IsA("BasePart") or tHum == nil then
 		return
 	end
@@ -528,14 +753,10 @@ local function performFinisher(target: Player)
 	setState("Finisher")
 	hum.WalkSpeed = 0
 	hum:MoveTo(mRoot.Position)
-	setLocomotionTrack(nil)
-	local finisherDur = if _isLinekeeper then 1.80 else GameConfig.MONSTER_FINISHER_DURATION
-	local impactDelay = if _isLinekeeper then 0.333 else GameConfig.MONSTER_FINISHER_IMPACT_DELAY
-	if _isLinekeeper then
-		playActionTrack("Kill", 1.0)
-	else
-		playActionTrack("Attack", 0.85)
-	end
+	setLocomotionTrack("Idle", 1.0)
+	local finisherDur = GameConfig.MONSTER_FINISHER_DURATION
+	local impactDelay = GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+	playActionTrack("Attack", 0.85)
 
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
@@ -587,14 +808,8 @@ local function performFinisher(target: Player)
 		and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mModel, char)
 	then
 		tHum.Health = 1
-		-- A grab drops the victim where the team can reach them.
-		local finisherKnockback = if _isLinekeeper
-			then Vector3.zero
-			else dirToVictim * (GameConfig.MONSTER_KNOCKBACK_SPEED * 1.45) + Vector3.new(
-				0,
-				GameConfig.MONSTER_KNOCKBACK_UP * 1.25,
-				0
-			)
+		local finisherKnockback = dirToVictim * (GameConfig.MONSTER_KNOCKBACK_SPEED * 1.45)
+			+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP * 1.25, 0)
 
 		RagdollService.ApplyKnockbackRagdoll(target, finisherKnockback, nil, true)
 		ReviveService.DownPlayer(target)
@@ -608,11 +823,14 @@ local function performFinisher(target: Player)
 
 		local remainingAnim = math.max(0.1, finisherDur - impactDelay)
 		RoundClock.Wait(remainingAnim)
-	elseif tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
-		local speedMult = target:GetAttribute("SpeedMultiplier")
-		local mult = if typeof(speedMult) == "number" then speedMult else 1
-		tHum.WalkSpeed = 16 * mult
-		tHum.JumpPower = 50
+	else
+		broadcastCombat(CabinArchiveGrab.BuildCancelPayload(target))
+		if tHum.Parent ~= nil and not ReviveService.IsDowned(target) then
+			local speedMult = target:GetAttribute("SpeedMultiplier")
+			local mult = if typeof(speedMult) == "number" then speedMult else 1
+			tHum.WalkSpeed = 16 * mult
+			tHum.JumpPower = 50
+		end
 	end
 
 	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
@@ -622,6 +840,7 @@ local function performFinisher(target: Player)
 	if _state == "Finisher" then
 		_chaseTarget = nil
 		_lastKnownTargetPos = nil
+		setLocomotionTrack("Idle", 1.0)
 		setState("Patrol")
 	end
 end
@@ -1108,7 +1327,7 @@ function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
 		if _isLinekeeper and _moveGoal then
 			mPos = Vector3.new(_moveGoal.X, _moveGoal.Y + YARD_OFFSET, _moveGoal.Z)
 			_monsterRoot.AssemblyLinearVelocity = Vector3.zero
-			setLocomotionTrack(nil)
+			setLocomotionTrack("Idle", 1.0)
 		end
 		local flatTarget = Vector3.new(lookTargetPos.X, mPos.Y, lookTargetPos.Z)
 		if (flatTarget - mPos).Magnitude > 0.2 then
@@ -1169,18 +1388,25 @@ function CabinMonsterService.PlayWindowCrawl(
 		return
 	end
 
+	cancelCrawl()
 	_combatLock = true
 	_holdMoveUntil = RoundClock.Now() + 2.1
+	_crawlActive = true
+	_crawlSeq += 1
+	local crawlSeq = _crawlSeq
+	_crawlRoot = mRoot
 	if hum ~= nil then
 		hum.WalkSpeed = 0
 		hum:MoveTo(mRoot.Position)
 	end
-	setLocomotionTrack(nil)
+	setLocomotionTrack("Idle", 1.0)
 
 	-- OutsidePoint is 0.5 above snow. The clip ends one stud higher.
 	local startPos = outsidePos + Vector3.yAxis * YARD_OFFSET
 	local landing = Vector3.new(insidePos.X, startPos.Y + 1, insidePos.Z)
 	insideTargetCf = CFrame.lookAt(landing, landing + dir)
+	mRoot.AssemblyLinearVelocity = Vector3.zero
+	mRoot.AssemblyAngularVelocity = Vector3.zero
 	mRoot.Anchored = true
 	mModel:PivotTo(CFrame.lookAt(startPos, startPos + dir))
 	playActionTrack("CrawlWindow", 1.0)
@@ -1199,24 +1425,44 @@ function CabinMonsterService.PlayWindowCrawl(
 		end)
 	end
 
-	task.spawn(function()
+	local crawlThread = task.spawn(function()
 		RoundClock.Wait(2.0)
-		if _monsterRoot ~= mRoot then
+		if not _crawlActive or _crawlSeq ~= crawlSeq or _crawlRoot ~= mRoot then
 			return
 		end
+		-- Отмена проверяется до PivotTo: оглушение/деактивация не должны переносить монстра внутрь.
+		if
+			not _active
+			or _state == "Stunned"
+			or _monsterModel ~= mModel
+			or _monsterRoot ~= mRoot
+			or mModel.Parent == nil
+			or mRoot.Parent == nil
+		then
+			cancelCrawl()
+			return
+		end
+		_crawlActive = false
+		_crawlRoot = nil
 		stopActionTrack("CrawlWindow")
-		if _active and mModel.Parent ~= nil then
-			mModel:PivotTo(insideTargetCf)
-		end
+		mModel:PivotTo(insideTargetCf)
 		if mRoot.Parent ~= nil then
+			mRoot.AssemblyLinearVelocity = Vector3.zero
+			mRoot.AssemblyAngularVelocity = Vector3.zero
 			mRoot.Anchored = false
-			mRoot:SetNetworkOwner(nil)
+			pcall(function()
+				mRoot:SetNetworkOwner(nil)
+			end)
 		end
+		_holdMoveUntil = 0
 		_combatLock = false
 		if _active and _state ~= "Stunned" and onComplete ~= nil then
 			onComplete()
 		end
 	end)
+	if _activeTrove ~= nil then
+		_activeTrove:Add(crawlThread)
+	end
 end
 
 function CabinMonsterService.TeleportTo(targetCFrame: CFrame)
@@ -1262,6 +1508,7 @@ function CabinMonsterService.Stun(durationSeconds: number?)
 	if not _active then
 		return
 	end
+	cancelCrawl()
 	local dur = durationSeconds or GameConfig.PETARD_STUN_DURATION
 	setState("Stunned")
 	_stunUntil = RoundClock.Now() + dur
@@ -1270,7 +1517,7 @@ function CabinMonsterService.Stun(durationSeconds: number?)
 	if _monsterHumanoid ~= nil then
 		_monsterHumanoid.WalkSpeed = 0
 	end
-	setLocomotionTrack(nil)
+	setLocomotionTrack("Idle", 1.0)
 	playActionTrack(if _isLinekeeper then "Stunned" else "Stun", 1.0)
 	CabinMonsterService.Stunned:Fire()
 end
@@ -1280,6 +1527,7 @@ function CabinMonsterService.ResetToFarWaypoint()
 	if mModel == nil then
 		return
 	end
+	cancelCrawl()
 	_combatLock = false
 	setState("Patrol")
 	_chaseTarget = nil
@@ -1370,7 +1618,7 @@ function CabinMonsterService.Activate(
 		hum.HipHeight = defaultHip
 	end
 	loadCabinAnimations(clone, hum)
-	setLocomotionTrack(if _isLinekeeper then nil else "Idle", 1.0)
+	setLocomotionTrack("Idle", 1.0)
 
 	CabinMonsterService.ResetToFarWaypoint()
 
@@ -1488,9 +1736,7 @@ function CabinMonsterService.Activate(
 
 			if _state == "Stunned" or _combatLock then
 				humLoop.WalkSpeed = 0
-				if _state ~= "Stunned" then
-					setLocomotionTrack(nil)
-				end
+				setLocomotionTrack("Idle", 1.0)
 				RoundClock.Wait(0.15)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
 				humLoop.WalkSpeed = CABIN_CHASE_SPEED
@@ -1578,6 +1824,7 @@ function CabinMonsterService.Activate(
 end
 
 function CabinMonsterService.Deactivate()
+	cancelCrawl()
 	_active = false
 	_combatLock = false
 	_chaseTarget = nil

@@ -2,6 +2,7 @@
 
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
+local CabinArchiveGrab = require(script.Parent.Parent.Util.CabinArchiveGrab)
 
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
@@ -73,6 +74,8 @@ local _directMoveBlockedUntil = 0
 local _animHandle: MonsterAnimHelper.AnimHandle? = nil
 local _manualTurnSeq = 0
 local _faceTargetPos: Vector3? = nil
+local _listenPoseActive = false
+local _listenSeq = 0
 local MANUAL_TURN_DEGREES_PER_SECOND = 720
 local ARCHIVIST_YAW_DEGREES_PER_SECOND = 540
 local ARCHIVIST_YAW_RADIANS_PER_SECOND = math.rad(ARCHIVIST_YAW_DEGREES_PER_SECOND)
@@ -242,6 +245,16 @@ local function stopActionTrack(trackName: string)
 	end
 end
 
+local function stopListenPose()
+	if not _listenPoseActive then
+		return
+	end
+	_listenPoseActive = false
+	_listenSeq += 1
+	stopActionTrack("Listen")
+	Workspace:SetAttribute("ArchiveListenPulse", false)
+end
+
 local function broadcastCombat(payload: { [string]: any })
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
 	if evt ~= nil then
@@ -265,6 +278,9 @@ end
 local function setState(nextState: ArchiveMonsterState)
 	if _state == nextState then
 		return
+	end
+	if nextState ~= "Patrol" and _listenPoseActive then
+		stopListenPose()
 	end
 	_state = nextState
 	if nextState ~= "Finisher" then
@@ -334,6 +350,76 @@ local function findListenPulseTarget(origin: Vector3): Vector3?
 		end
 	end
 	return bestPos
+end
+
+local function runListenPose(
+	modelRef: Model,
+	stateSnap: ArchiveMonsterState,
+	heardSeqSnap: number,
+	checkMoving: boolean
+): (boolean, Vector3?)
+	local hum = _monsterHumanoid
+	local mRoot = _monsterRoot
+	if
+		not _active
+		or hum == nil
+		or mRoot == nil
+		or _monsterModel ~= modelRef
+		or _listenPoseActive
+	then
+		return false, nil
+	end
+	_listenPoseActive = true
+	_listenSeq += 1
+	local seq = _listenSeq
+	hum.WalkSpeed = 0
+	hum:MoveTo(mRoot.Position)
+	Workspace:SetAttribute("ArchiveListenPulse", true)
+	playActionTrack("Listen", 1.0)
+	local listenSpec = AudioConfig.Sfx.ArchivistListen
+	if listenSpec ~= nil then
+		local ls = Instance.new("Sound")
+		ls.SoundId = listenSpec.SoundId
+		ls.Volume = listenSpec.Volume
+		ls.RollOffMaxDistance = listenSpec.RollOffMaxDistance or 120
+		ls.Parent = mRoot
+		ls:Play()
+		task.delay(4.5, function()
+			if ls.Parent ~= nil then
+				ls:Destroy()
+			end
+		end)
+	end
+	local startedAt = RoundClock.Now()
+	local checked = false
+	local foundPos: Vector3? = nil
+	local completed = false
+	while true do
+		local elapsed = RoundClock.Now() - startedAt
+		local interrupted = not _active
+			or _monsterModel ~= modelRef
+			or _state ~= stateSnap
+			or _combatLock
+			or _heardSeq ~= heardSeqSnap
+			or not _listenPoseActive
+			or _listenSeq ~= seq
+		if interrupted then
+			break
+		end
+		if checkMoving and not checked and elapsed >= ARCHIVIST_LISTEN_CHECK_DELAY then
+			checked = true
+			foundPos = findListenPulseTarget(mRoot.Position)
+		end
+		if elapsed >= ARCHIVIST_LISTEN_DURATION then
+			completed = true
+			break
+		end
+		RoundClock.Wait(0.03)
+	end
+	if _listenPoseActive and _listenSeq == seq then
+		stopListenPose()
+	end
+	return completed, foundPos
 end
 
 local function buildObstacleRaycastParams(extraExclude: Instance?): RaycastParams
@@ -482,16 +568,204 @@ local function findStrikeTargetInRange(): Player?
 	return bestPlayer
 end
 
-local function performInstakill(target: Player)
+local function performArchivistFinisher(target: Player)
 	local mRoot = _monsterRoot
 	local hum = _monsterHumanoid
 	local mModel = _monsterModel
 	if mRoot == nil or hum == nil or mModel == nil then
 		return
 	end
+	if not isPlayerTargetable(target) then
+		return
+	end
 	local char = target.Character
-	local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
-	local tHum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if char == nil then
+		return
+	end
+	local tRoot = char:FindFirstChild("HumanoidRootPart")
+	local tHum = char:FindFirstChildOfClass("Humanoid")
+	if tRoot == nil or not tRoot:IsA("BasePart") or tHum == nil then
+		return
+	end
+	local timeline = CabinArchiveGrab.Archivist
+
+	_combatLock = true
+	_lastAttackTime = RoundClock.Now()
+	local attackTime = _lastAttackTime
+	setState("Finisher")
+	hum.WalkSpeed = 0
+	hum:MoveTo(mRoot.Position)
+	setLocomotionTrack(nil)
+
+	local killPlayed = playActionTrack("Kill", 1.0)
+	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
+	local monsterPos = mRoot.Position
+	local victimPos =
+		CombatGeometry.FinisherPosition(mRoot, tRoot, dirToVictim, timeline.StartSpacing)
+	local startCf = CFrame.lookAt(victimPos, victimPos - dirToVictim)
+	_manualTurnSeq += 1
+	_faceTargetPos = nil
+	if killPlayed then
+		_faceTargetPos = victimPos
+	else
+		pivotWithLimitedTurn(
+			mModel,
+			CFrame.lookAt(
+				monsterPos + dirToVictim * 1.4,
+				Vector3.new(victimPos.X, monsterPos.Y, victimPos.Z)
+			) * CFrame.Angles(math.rad(-16), 0, 0)
+		)
+	end
+
+	RagdollService.Unragdoll(target)
+	tHum.WalkSpeed = 0
+	tHum.JumpPower = 0
+	tRoot.Anchored = true
+	char:PivotTo(startCf)
+	startCf = tRoot.CFrame
+
+	local startSim = RoundClock.Now()
+	local impactAt = startSim + timeline.ImpactTime
+	local releaseAt = startSim + timeline.ReleaseTime
+	local endAt = startSim + timeline.Duration
+
+	broadcastCombat(CabinArchiveGrab.BuildStartPayload(timeline, target, mRoot, mModel))
+
+	local impactApplied = false
+	local released = false
+	local cancelled = false
+
+	local function isActiveFinisher(): boolean
+		return _active
+			and _state == "Finisher"
+			and mRoot == _monsterRoot
+			and attackTime == _lastAttackTime
+			and target.Parent ~= nil
+			and target.Character == char
+			and char.Parent ~= nil
+			and tRoot.Parent == char
+	end
+
+	local function restoreVictim()
+		if tRoot.Parent ~= char then
+			return
+		end
+		if char.Parent ~= nil then
+			char:PivotTo(startCf)
+		end
+		tRoot.Anchored = false
+		if
+			tHum.Parent ~= nil
+			and target:GetAttribute("ArchiveDead") ~= true
+			and not ReviveService.IsDowned(target)
+		then
+			local speedMult = target:GetAttribute("SpeedMultiplier")
+			local mult = if typeof(speedMult) == "number" then speedMult else 1
+			tHum.WalkSpeed = ARCH_CFG.NormalWalkSpeed * mult
+			tHum.JumpPower = 50
+		end
+	end
+
+	local function cancelFinisher()
+		if cancelled then
+			return
+		end
+		cancelled = true
+		if not impactApplied then
+			restoreVictim()
+		elseif tRoot.Parent == char then
+			tRoot.Anchored = false
+		end
+		broadcastCombat(CabinArchiveGrab.BuildCancelPayload(target))
+	end
+
+	while true do
+		local now = RoundClock.Now()
+		if not isActiveFinisher() then
+			cancelFinisher()
+			break
+		end
+		if now >= endAt then
+			break
+		end
+		if not released then
+			local elapsed = math.min(now - startSim, timeline.ReleaseTime)
+			if elapsed > timeline.GrabTime then
+				char:PivotTo(CabinArchiveGrab.ComputeVictimCF(timeline, mRoot, startCf, elapsed))
+			end
+		end
+		if not impactApplied and now >= impactAt then
+			char:PivotTo(
+				CabinArchiveGrab.ComputeVictimCF(timeline, mRoot, startCf, timeline.ImpactTime)
+			)
+			if
+				isPlayerTargetable(target)
+				and CabinArchiveGrab.ContactClear(mModel, mRoot, char, tRoot)
+			then
+				impactApplied = true
+				broadcastCombat({
+					Kind = "FinisherImpact",
+					TargetUserId = target.UserId,
+					AttackerPos = mRoot.Position,
+					Instakill = true,
+				})
+				if _onPlayerKilled ~= nil then
+					_onPlayerKilled(target)
+				end
+			else
+				cancelFinisher()
+				break
+			end
+		end
+		if impactApplied and not released and now >= releaseAt then
+			char:PivotTo(
+				CabinArchiveGrab.ComputeVictimCF(timeline, mRoot, startCf, timeline.ReleaseTime)
+			)
+			released = true
+			if tRoot.Parent == char then
+				tRoot.Anchored = false
+			end
+		end
+		RoundClock.Wait(0.03)
+	end
+
+	if impactApplied and not released and not cancelled then
+		released = true
+		if tRoot.Parent == char then
+			tRoot.Anchored = false
+		end
+	end
+
+	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
+		return
+	end
+	_combatLock = false
+	if _state == "Finisher" then
+		_heardPos = nil
+		setState("Patrol")
+	end
+end
+
+local function performInstakill(target: Player)
+	if _isArchivist66 then
+		performArchivistFinisher(target)
+		return
+	end
+	local mRoot = _monsterRoot
+	local hum = _monsterHumanoid
+	local mModel = _monsterModel
+	if mRoot == nil or hum == nil or mModel == nil then
+		return
+	end
+	if not isPlayerTargetable(target) then
+		return
+	end
+	local char = target.Character
+	if char == nil then
+		return
+	end
+	local tRoot = char:FindFirstChild("HumanoidRootPart")
+	local tHum = char:FindFirstChildOfClass("Humanoid")
 	if tRoot == nil or not tRoot:IsA("BasePart") or tHum == nil then
 		return
 	end
@@ -506,8 +780,8 @@ local function performInstakill(target: Player)
 
 	local killPlayed = playActionTrack("Kill", 1.0)
 
-	local finisherDur = if _isArchivist66 then 1.8 else GameConfig.MONSTER_FINISHER_DURATION
-	local impactDelay = if _isArchivist66 then 0.333 else GameConfig.MONSTER_FINISHER_IMPACT_DELAY
+	local finisherDur = GameConfig.MONSTER_FINISHER_DURATION
+	local impactDelay = GameConfig.MONSTER_FINISHER_IMPACT_DELAY
 
 	local dirToVictim = computeHorizontalDir(mRoot.Position, tRoot.Position)
 	local monsterPos = mRoot.Position
@@ -523,18 +797,15 @@ local function performInstakill(target: Player)
 	end
 	_manualTurnSeq += 1
 	_faceTargetPos = nil
-	if _isArchivist66 and killPlayed then
-		-- Плавный доворот к жертве выполняет только updateArchivistYaw (<=540°/с).
-		_faceTargetPos = tRoot.Position
-	else
-		pivotWithLimitedTurn(mModel, targetCf)
-	end
+	pivotWithLimitedTurn(mModel, targetCf)
 
 	RagdollService.Unragdoll(target)
 	tHum.WalkSpeed = 0
 	tHum.JumpPower = 0
 	tRoot.Anchored = true
-	char:PivotTo(CFrame.lookAt(victimPos, victimPos - dirToVictim))
+	local startCf = CFrame.lookAt(victimPos, victimPos - dirToVictim)
+	char:PivotTo(startCf)
+	startCf = tRoot.CFrame
 
 	broadcastCombat({
 		Kind = "FinisherStart",
@@ -587,11 +858,27 @@ local function performInstakill(target: Player)
 
 		local remainingAnim = math.max(0.1, finisherDur - impactDelay)
 		RoundClock.Wait(remainingAnim)
-	elseif tHum.Parent ~= nil and target:GetAttribute("ArchiveDead") ~= true then
-		local speedMult = target:GetAttribute("SpeedMultiplier")
-		local mult = if typeof(speedMult) == "number" then speedMult else 1
-		tHum.WalkSpeed = ARCH_CFG.NormalWalkSpeed * mult
-		tHum.JumpPower = 50
+	else
+		broadcastCombat(CabinArchiveGrab.BuildCancelPayload(target))
+		if
+			tRoot.Parent == char
+			and char.Parent ~= nil
+			and target:GetAttribute("ArchiveDead") ~= true
+			and not ReviveService.IsDowned(target)
+		then
+			char:PivotTo(startCf)
+			tRoot.Anchored = false
+		end
+		if
+			tHum.Parent ~= nil
+			and target:GetAttribute("ArchiveDead") ~= true
+			and not ReviveService.IsDowned(target)
+		then
+			local speedMult = target:GetAttribute("SpeedMultiplier")
+			local mult = if typeof(speedMult) == "number" then speedMult else 1
+			tHum.WalkSpeed = ARCH_CFG.NormalWalkSpeed * mult
+			tHum.JumpPower = 50
+		end
 	end
 
 	if mRoot ~= _monsterRoot or attackTime ~= _lastAttackTime then
@@ -731,6 +1018,9 @@ local function findFreeNearbyFloorPos(
 end
 
 local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, _avoidGoalPos: Vector3?)
+	if _listenPoseActive then
+		return
+	end
 	_directMoveBlockedUntil = RoundClock.Now() + DIRECT_BLOCK_AFTER_STUCK
 	local startPos = mRoot.Position
 	local escapePos = findFreeNearbyFloorPos(startPos, 4.5, 9.5)
@@ -741,7 +1031,13 @@ local function recoverFromStuck(hum: Humanoid, mRoot: BasePart, _avoidGoalPos: V
 	hum:MoveTo(escapePos)
 	RoundClock.Wait(0.22)
 
-	if not _active or _state == "Stunned" or _combatLock or mRoot.Parent == nil then
+	if
+		not _active
+		or _state == "Stunned"
+		or _combatLock
+		or _listenPoseActive
+		or mRoot.Parent == nil
+	then
 		return
 	end
 
@@ -830,6 +1126,7 @@ local function moveAlongPath(
 			not _active
 			or _state ~= expectedState
 			or _combatLock
+			or _listenPoseActive
 			or RoundClock.Now() - startTime > maxStepSeconds
 			or (expectedHeardSeq ~= nil and _heardSeq ~= expectedHeardSeq)
 		then
@@ -846,6 +1143,7 @@ local function moveAlongPath(
 				not _active
 				or _state ~= expectedState
 				or _combatLock
+				or _listenPoseActive
 				or RoundClock.Now() - startTime > maxStepSeconds
 				or (expectedHeardSeq ~= nil and _heardSeq ~= expectedHeardSeq)
 			then
@@ -1020,6 +1318,8 @@ function ArchiveMonsterService.Activate(
 	_lastAttackTime = 0
 	_directMoveBlockedUntil = 0
 	_faceTargetPos = nil
+	_listenPoseActive = false
+	_listenSeq += 1
 
 	clone:SetAttribute("State", _state)
 	pcall(function()
@@ -1106,7 +1406,11 @@ function ArchiveMonsterService.Activate(
 				continue
 			end
 
-			if _state == "Stunned" or _combatLock then
+			if _listenPoseActive then
+				humLoop.WalkSpeed = 0
+				humLoop:MoveTo(mRoot.Position)
+				RoundClock.Wait(0.1)
+			elseif _state == "Stunned" or _combatLock then
 				humLoop.WalkSpeed = 0
 				if _state ~= "Stunned" then
 					setLocomotionTrack(nil)
@@ -1158,18 +1462,28 @@ function ArchiveMonsterService.Activate(
 					humLoop.WalkSpeed = 0
 					humLoop:MoveTo(mRoot.Position)
 					setLocomotionTrack(if _isArchivist66 then nil else "Idle", 1.0)
-					local listenUntil = RoundClock.Now() + 1.8
-					while
-						_active
-						and RoundClock.Now() < listenUntil
-						and _heardSeq == seqSnap
-						and _state == stateSnap
-						and not _combatLock
-					do
-						RoundClock.Wait(0.15)
+					local completed = false
+					if _isArchivist66 and _monsterModel ~= nil then
+						completed = runListenPose(_monsterModel, stateSnap, seqSnap, false)
+					else
+						local listenUntil = RoundClock.Now() + ARCHIVIST_LISTEN_DURATION
+						while
+							_active
+							and RoundClock.Now() < listenUntil
+							and _heardSeq == seqSnap
+							and _state == stateSnap
+							and not _combatLock
+						do
+							RoundClock.Wait(0.15)
+						end
+						completed = _active
+							and _heardSeq == seqSnap
+							and _state == stateSnap
+							and not _combatLock
 					end
 					if
-						_active
+						completed
+						and _active
 						and _heardSeq == seqSnap
 						and _state == stateSnap
 						and not _combatLock
@@ -1217,76 +1531,32 @@ function ArchiveMonsterService.Activate(
 				end
 				local humLoop = _monsterHumanoid
 				local mRoot = _monsterRoot
-				if humLoop == nil or mRoot == nil or _state ~= "Patrol" or _combatLock then
+				if
+					humLoop == nil
+					or mRoot == nil
+					or _state ~= "Patrol"
+					or _combatLock
+					or _listenPoseActive
+				then
 					continue
 				end
+				local stateSnap = _state
 				local seqSnap = _heardSeq
-				local prevSpeed = humLoop.WalkSpeed
-				humLoop.WalkSpeed = 0
-				humLoop:MoveTo(mRoot.Position)
-				Workspace:SetAttribute("ArchiveListenPulse", true)
-				playActionTrack("Listen", 1.0)
-				local listenSpec = AudioConfig.Sfx.ArchivistListen
-				if listenSpec ~= nil then
-					local ls = Instance.new("Sound")
-					ls.SoundId = listenSpec.SoundId
-					ls.Volume = listenSpec.Volume
-					ls.RollOffMaxDistance = listenSpec.RollOffMaxDistance or 120
-					ls.Parent = mRoot
-					ls:Play()
-					task.delay(4.5, function()
-						if ls.Parent ~= nil then
-							ls:Destroy()
-						end
-					end)
-				end
-
-				local pulseStart = RoundClock.Now()
-				local checkAt = pulseStart + ARCHIVIST_LISTEN_CHECK_DELAY
-				while RoundClock.Now() < checkAt do
-					if
-						not _active
-						or _monsterModel ~= modelRef
-						or _state ~= "Patrol"
-						or _combatLock
-						or _heardSeq ~= seqSnap
-					then
-						break
-					end
-					RoundClock.Wait(0.05)
-				end
-
+				local completed, heardPos = runListenPose(modelRef, stateSnap, seqSnap, true)
 				if
-					_active
+					completed
+					and heardPos ~= nil
+					and _active
 					and _monsterModel == modelRef
-					and _state == "Patrol"
+					and _state == stateSnap
 					and not _combatLock
 					and _heardSeq == seqSnap
 				then
-					local heardPos = findListenPulseTarget(mRoot.Position)
-					if heardPos ~= nil then
-						_heardPos = heardPos
-						_heardAt = RoundClock.Now()
-						_heardSeq += 1
-						setState("Hunt")
-					end
-				end
-
-				local remaining = pulseStart + ARCHIVIST_LISTEN_DURATION - RoundClock.Now()
-				if remaining > 0 then
-					RoundClock.Wait(remaining)
-				end
-				if _monsterModel == modelRef then
-					stopActionTrack("Listen")
-					Workspace:SetAttribute("ArchiveListenPulse", false)
-					if
-						_active
-						and _state == "Patrol"
-						and not _combatLock
-						and _heardSeq == seqSnap
-					then
-						humLoop.WalkSpeed = prevSpeed
-					end
+					-- Дослушал Locate до конца клипа 1.6 с и только потом переходит в рывок.
+					_heardPos = heardPos
+					_heardAt = RoundClock.Now()
+					_heardSeq += 1
+					setState("Hunt")
 				end
 			end
 		end))
@@ -1296,6 +1566,9 @@ function ArchiveMonsterService.Activate(
 end
 
 function ArchiveMonsterService.Deactivate()
+	stopListenPose()
+	_listenPoseActive = false
+	_listenSeq += 1
 	_manualTurnSeq += 1
 	_active = false
 	_combatLock = false

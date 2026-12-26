@@ -2,10 +2,13 @@
 -- Вид изнутри шкафа (через вентиляционные жалюзи), шкала воздуха O2 и
 -- ритмичная миниигра «ЗАДЕРЖИ ДЫХАНИЕ», когда Дежурный проходит рядом.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+
+local CameraShot = require(script.Parent.CameraShot)
 
 local LockerView = {}
 
@@ -194,8 +197,10 @@ function LockerView.Attach(playerGui: PlayerGui, send: SendAction, scope: any)
 	exitStroke.Parent = exitBtn
 
 	local active = false
-	local savedCamType: Enum.CameraType? = nil
-	local savedFov: number? = nil
+	local lockerName = ""
+	local locker: BasePart? = nil
+	local camera: Camera? = nil
+	local restore: (() -> ())? = nil
 	local breathPhase = 0
 	local zoneStart = 0.36
 	local breathDeadline = 0
@@ -205,11 +210,11 @@ function LockerView.Attach(playerGui: PlayerGui, send: SendAction, scope: any)
 	local function resetBreathBeat()
 		zoneStart = 0.15 + math.random() * (0.7 - BREATH_ZONE_WIDTH)
 		calmZone.Position = UDim2.fromScale(zoneStart, 0)
-		breathDeadline = os.clock() + BREATH_TIMEOUT
+		breathDeadline = swayTime + BREATH_TIMEOUT
 	end
 
 	local function attemptBreath()
-		if not active or not breathActive then
+		if not active or not breathActive or Workspace:GetAttribute("Paused") then
 			return
 		end
 		local pos = 0.5 + 0.5 * math.sin(breathPhase)
@@ -243,51 +248,71 @@ function LockerView.Attach(playerGui: PlayerGui, send: SendAction, scope: any)
 		end
 	end)
 
-	local function setHidingActive(isHiding: boolean)
-		if active == isHiding then
-			return
+	local function releaseCamera()
+		if restore then
+			restore()
 		end
-		active = isHiding
-		gui.Enabled = isHiding
-		local cam = Workspace.CurrentCamera
-		if isHiding then
-			swayTime = 0
-			breathActive = false
-			breathPanel.Visible = false
-			if cam ~= nil then
-				savedCamType = cam.CameraType
-				savedFov = cam.FieldOfView
-				cam.CameraType = Enum.CameraType.Scriptable
-				cam.FieldOfView = 64
-			end
-		else
-			breathActive = false
-			breathPanel.Visible = false
-			if cam ~= nil then
-				cam.CameraType = savedCamType or Enum.CameraType.Custom
-				cam.FieldOfView = savedFov or 70
-			end
-			savedCamType = nil
-			savedFov = nil
+		restore, camera = nil, nil
+	end
+
+	local function closeLocker()
+		releaseCamera()
+		lockerName, locker = "", nil
+		active, gui.Enabled = false, false
+		breathActive, breathPanel.Visible = false, false
+		breathPhase, swayTime = 0, 0
+	end
+
+	local function refreshLocker()
+		local name = lp:GetAttribute("HidingLockerName")
+		if
+			Workspace:GetAttribute("ActiveRound") ~= "Warehouse"
+			or Workspace:GetAttribute("FinaleActive")
+			or lp:GetAttribute("IsHiding") ~= true
+			or not lp.Character
+			or typeof(name) ~= "string"
+			or not string.match(name, "^HideLocker_")
+		then
+			closeLocker()
+		elseif name ~= lockerName then
+			closeLocker()
+			lockerName = name
+			-- Keep Exit available even if the part hasn't streamed in yet.
+			active, gui.Enabled = true, true
 		end
 	end
 
-	scope:Connect(lp:GetAttributeChangedSignal("IsHiding"), function()
-		setHidingActive(lp:GetAttribute("IsHiding") == true)
-	end)
+	scope:Connect(lp:GetAttributeChangedSignal("IsHiding"), refreshLocker)
+	scope:Connect(lp:GetAttributeChangedSignal("HidingLockerName"), refreshLocker)
+	scope:Connect(lp.CharacterRemoving, closeLocker)
+	scope:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), refreshLocker)
+	scope:Connect(Workspace:GetAttributeChangedSignal("FinaleActive"), refreshLocker)
+	scope:Connect(Workspace:GetPropertyChangedSignal("CurrentCamera"), releaseCamera)
+	scope:Add(releaseCamera)
 
 	scope:Connect(RunService.RenderStepped, function(dt: number)
 		if not active then
 			return
 		end
+		if not locker or not locker:IsDescendantOf(Workspace) then
+			releaseCamera()
+			locker = findLocker(lockerName)
+		end
+		if Workspace:GetAttribute("Paused") then
+			return
+		end
 		swayTime += dt
+		local still = GuiService.ReducedMotionEnabled
+			or Workspace:GetAttribute("ScreamerMode") == "Off"
 		local airRaw = lp:GetAttribute("LockerAir")
 		local air = if typeof(airRaw) == "number" then math.clamp(airRaw, 0, 100) else 100
 		airLabel.Text = string.format("ВОЗДУХ В ШКАФУ: %d%%", math.floor(air + 0.5))
 		airFill.Size = UDim2.fromScale(air / 100, 1)
 		if air <= 25 then
 			airFill.BackgroundColor3 = Color3.fromRGB(224, 68, 58)
-			vignette.BackgroundTransparency = 0.25 + 0.12 * math.sin(swayTime * 8)
+			vignette.BackgroundTransparency = if still
+				then 0.3
+				else 0.25 + 0.12 * math.sin(swayTime * 8)
 		elseif air <= 50 then
 			airFill.BackgroundColor3 = Color3.fromRGB(224, 174, 72)
 			vignette.BackgroundTransparency = 0.45
@@ -310,26 +335,38 @@ function LockerView.Attach(playerGui: PlayerGui, send: SendAction, scope: any)
 			breathPhase += dt * BREATH_SPEED * math.pi
 			local pos = 0.5 + 0.5 * math.sin(breathPhase)
 			cursor.Position = UDim2.fromScale(pos, 0.5)
-			if os.clock() >= breathDeadline then
+			if swayTime >= breathDeadline then
 				send({ Action = "LockerBreathResult", Success = false })
 				breathActive = false
 				breathPanel.Visible = false
 			end
 		end
 
-		local lockerName = lp:GetAttribute("HidingLockerName")
-		local locker = if typeof(lockerName) == "string" then findLocker(lockerName) else nil
 		local cam = Workspace.CurrentCamera
-		if locker ~= nil and cam ~= nil then
-			local eye = locker.Position + Vector3.new(0, 1.85, 0) + locker.CFrame.LookVector * 0.65
-			local yawSway = math.sin(swayTime * 1.4) * math.rad(4)
-			local pitchSway = math.sin(swayTime * 2.3) * math.rad(1.4)
-			local baseCF = CFrame.lookAt(eye, eye + locker.CFrame.LookVector * 12)
-			cam.CFrame = baseCF * CFrame.Angles(pitchSway, yawSway, 0)
+		if not locker or not cam then
+			return
 		end
+		if camera ~= cam or cam.CameraType ~= Enum.CameraType.Scriptable then
+			releaseCamera()
+			restore = CameraShot.Take(cam, 64)
+			if not restore then
+				return
+			end
+			camera = cam
+		end
+		local eye = locker.Position + Vector3.new(0, 1.85, 0) + locker.CFrame.LookVector * 0.65
+		local sway = if still
+			then 0
+			elseif Workspace:GetAttribute("ScreamerMode") == "Soft" then 0.3
+			else 1
+		local yawSway = math.sin(swayTime * 1.4) * math.rad(4) * sway
+		local pitchSway = math.sin(swayTime * 2.3) * math.rad(1.4) * sway
+		local baseCF = CFrame.lookAt(eye, eye + locker.CFrame.LookVector * 12)
+		cam.CFrame = baseCF * CFrame.Angles(pitchSway, yawSway, 0)
+		cam.Focus = cam.CFrame * CFrame.new(0, 0, -12)
 	end)
 
-	setHidingActive(lp:GetAttribute("IsHiding") == true)
+	refreshLocker()
 end
 
 return LockerView

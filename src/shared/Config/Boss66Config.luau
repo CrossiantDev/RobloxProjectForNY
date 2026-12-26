@@ -188,7 +188,11 @@ Boss66Config.Phases = {
 Boss66Config.Attacks = {
 	ScanSweep = {
 		TelegraphSeconds = 1.0,
-		DurationSeconds = 2.2,
+		SweepEnd = 3.2,
+		Retract = 3.6,
+		DurationSeconds = 4,
+		AdapterDrop = 4.36,
+		OpticBind = Vector3.new(0, -2.465, -1.434),
 	},
 	TentacleSlam = {
 		TelegraphSeconds = 1.4,
@@ -198,6 +202,8 @@ Boss66Config.Attacks = {
 	FloorHammer = {
 		TelegraphSeconds = 1.4,
 		DurationSeconds = 3.2,
+		DeckHeight = 0.163,
+		Reach = 4.89877,
 		Radius = 11.5,
 		KnockbackHorizontal = 64,
 		KnockbackUp = 28,
@@ -205,22 +211,41 @@ Boss66Config.Attacks = {
 	WallBlade = {
 		TelegraphSeconds = 1.4,
 		DurationSeconds = 3.0,
+		LowerSeconds = 0.4,
+		RaiseAt = 2.7,
+		WorkingHeight = 4.5,
+		HeightTolerance = 3,
+		-- Frames 36..44: Drive01 + distributed bend, Knuckle yaw (weapons.py).
+		SwipeStart = 36 / 30,
+		SwipeEnd = 44 / 30,
+		SwipeYaw = { -67.5, -65.5, -58, -45, -28, -9, 12, 41, 67.5 },
+		EdgeReach = 11.955,
 		Range = 13.5,
 		ArcHalfAngleDeg = 68,
 		SwipeKnockback = 52,
 		SwipeUp = 22,
 	},
 	ClawGrabThrow = {
+		-- The Studio marker rounds to frame 25; the source grab is at 25.5.
 		TelegraphSeconds = 0.85,
-		HoldSeconds = 0.65,
+		ThrowAt = 1.5,
+		GripOffset = 0.85,
+		CaptureSeconds = 0.14,
 		DurationSeconds = 2.6,
 		GrabRadius = 9.5,
 		ThrowHorizontal = 76,
 		ThrowUp = 34,
 	},
 	SectorSurge = {
+		Peak = 1.5,
 		TelegraphSeconds = 1.8,
 		DurationSeconds = 2.4,
+		PylonDuration = 2.8,
+		-- Grille vertices from arena/build.py (Blender +Y maps to world -Z).
+		InnerRadius = 9.54,
+		OuterRadius = 35,
+		HalfAngle = 60,
+		HeightTolerance = 8,
 	},
 }
 
@@ -240,7 +265,9 @@ Boss66Config.Trap = {
 	LineDelaySeconds = 0.5,
 	DoorsOpenSeconds = 0.8,
 	FallSeconds = 1.2,
-	LandedHeightAboveFloor = 5,
+	ShaftSlotOffset = 1.85,
+	LandingRadius = 8,
+	MatHeight = 0.2,
 	PromptCooldownSeconds = 1.0,
 }
 
