@@ -17,7 +17,7 @@ local collectiveWorldModelModule = zoneControllerModule.CollectiveWorldModel
 local ZoneController = require(zoneControllerModule)
 local referenceLocation = (game:GetService("RunService"):IsClient() and "Client") or "Server"
 local referencePresent = referenceObject and referenceObject:FindFirstChild(referenceLocation)
-if referencePresent then
+if referencePresent and referenceObject.Value ~= script then
 	return require(referenceObject.Value)
 end
 

@@ -466,3 +466,9 @@
 - Play: старт 74,49°/кадр (4481°/с), клиентский лимит не сработал (54,76°/кадр), серверный патруль 5,18°/кадр (~300°/с), отклонение до 130° при MoveDirection=0 → velocity fallback. Финал: финишер сервер 607,5°/с PASS (клиент 1141°/с — кость/репликация, удар достигает); патруль 51,5 studs за 12с без дрожания; отклонение до 0,13с; НО скачок 54° за 12с (сервер 3160°/с, клиент 3435°/с) — вероятно служебный телепорт, не подтверждено. Клиент 0 ошибок; серверный DataStore отключён Studio API.
 - Ранее: StationWatcher PASS 177,6→23,13°/кадр, дубли экранов 4→1, CRT ростер 1 carrier валиден. Aborted/сброс TrueFinaleTransition в Play не проверялись.
 - Статика: stylua/selene 0/0/rojo sourcemap/git diff --check PASS. Остается: источник скачка 54°, мобильные и кооп, визуал.
+## 2026-12-27 — переработка анимаций: этап 9 и Play-смоук (5909d82)
+- Босс: завершены и закоммичены геометрия/синхронизация атак (WallBlade, FloorHammer, CeilingTurret, ClawGrabThrow, SectorSurge), падение команды, Abort/CRT, отмена FinaleService.CancelTrueCelebration; Boss66Controller синхронизирован по KfsActionStartedAt и ClipDuration.
+- Play-смоук: найден и исправлен рекурсивный require ZonePlus в клиенте; после фикса сервер и клиент стартуют без Luau-ошибок, снят непустой кадр лобби.
+- Проверки: stylua --check PASS, selene 0/0, git diff --check PASS, загрузка новых модулей в Studio Edit OK.
+- Отчёт готовности: docs/reports/animation-overhaul/status.md (этапы 1-12; CrouchIdle, этапы 7/8/10/11 и визуальные Play-тесты остаются открытыми). Детали: eel-beacon.md, boss-arena.md.
+- Следующий шаг: целевые Play-тесты монстров с записью, исправить CrouchIdle/камеру приседа, закрыть этапы 7/8/10/11 и собрать showcase.html.
