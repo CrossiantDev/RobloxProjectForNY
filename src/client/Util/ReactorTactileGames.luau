@@ -270,6 +270,8 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 
 		local progress = 0.0
 		local dragging = false
+		local wheelDragged = false
+		local dragProgress = 0.0
 		local lastAng: number? = nil
 		local totalRad = (math.pi * 2 * ReactorCfg.Tactile.WheelTurns)
 			/ (if assist then 1.6 else 1.0)
@@ -280,11 +282,17 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 				or inp.UserInputType == Enum.UserInputType.MouseButton1
 			then
 				dragging = true
+				wheelDragged = false
+				dragProgress = 0.0
 				local c = wheel.AbsolutePosition + wheel.AbsoluteSize * 0.5
 				lastAng = math.atan2(inp.Position.Y - c.Y, inp.Position.X - c.X)
 			end
 		end)
 		gameScope:Connect(hit.Activated, function()
+			if wheelDragged then
+				wheelDragged = false
+				return
+			end
 			wheel.Rotation += 42
 			progress = math.clamp(progress + 0.14, 0, 1)
 			setProgress(progress, C.Green)
@@ -313,7 +321,12 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 					d += math.pi * 2
 				end
 				wheel.Rotation += math.deg(d)
-				progress = math.clamp(progress + math.abs(d) / totalRad, 0, 1)
+				local gained = math.abs(d) / totalRad
+				progress = math.clamp(progress + gained, 0, 1)
+				dragProgress += gained
+				if dragProgress >= 0.02 then
+					wheelDragged = true
+				end
 				setProgress(progress, C.Green)
 				emitSfx("ValveTurn", 0.42, 0.8)
 				if progress >= 1 then
@@ -383,11 +396,12 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 		local pulls = 0
 		local expectDown = true
 		local dragging = false
+		local draggedStroke = false
 		local lastPullAt = os.clock()
 
-		local function registerStroke(nowDown: boolean)
+		local function registerStroke(nowDown: boolean): boolean
 			if nowDown ~= expectDown then
-				return
+				return false
 			end
 			expectDown = not expectDown
 			pulls += 1
@@ -404,9 +418,14 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 			if pulls >= targetPulls then
 				complete()
 			end
+			return true
 		end
 
 		gameScope:Connect(knob.Activated, function()
+			if draggedStroke then
+				draggedStroke = false
+				return
+			end
 			registerStroke(expectDown)
 		end)
 		gameScope:Connect(knob.InputBegan, function(inp: InputObject)
@@ -415,6 +434,7 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 				or inp.UserInputType == Enum.UserInputType.MouseButton1
 			then
 				dragging = true
+				draggedStroke = false
 			end
 		end)
 		gameScope:Connect(UserInputService.InputChanged, function(inp: InputObject)
@@ -432,9 +452,13 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 			relY = math.clamp(relY, 0.16, 0.84)
 			knob.Position = UDim2.fromScale(0.5, relY)
 			if expectDown and relY >= 0.74 then
-				registerStroke(true)
+				if registerStroke(true) then
+					draggedStroke = true
+				end
 			elseif not expectDown and relY <= 0.26 then
-				registerStroke(false)
+				if registerStroke(false) then
+					draggedStroke = true
+				end
 			end
 		end)
 		gameScope:Connect(UserInputService.InputEnded, function(inp: InputObject)
@@ -799,6 +823,19 @@ function Tactile.Create(parentGui: ScreenGui, opts: Options): Kit
 			if inp.UserInputType == Enum.UserInputType.Touch then
 				holding = false
 			end
+		end)
+		-- Освобождение пальца/мыши вне кнопки не приходит в GuiObject.InputEnded,
+		-- поэтому сбрасываем удержание глобально, иначе фаза удержания зависает.
+		gameScope:Connect(UserInputService.InputEnded, function(inp: InputObject)
+			if
+				inp.UserInputType == Enum.UserInputType.Touch
+				or inp.UserInputType == Enum.UserInputType.MouseButton1
+			then
+				holding = false
+			end
+		end)
+		gameScope:Connect(UserInputService.WindowFocusReleased, function()
+			holding = false
 		end)
 		gameScope:Connect(RunService.Heartbeat, function(dt: number)
 			if not mainPhase then

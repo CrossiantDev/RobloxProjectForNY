@@ -152,7 +152,12 @@ local function onDescendantAdded(child: Instance)
 end
 
 local function onDescendantRemoved(child: Instance)
-	if child.Name == ART_FOLDER or child.Name == ART_MODEL or child == _source then
+	if
+		child.Name == ART_FOLDER
+		or child.Name == ART_MODEL
+		or child == _source
+		or (_source ~= nil and child:IsDescendantOf(_source))
+	then
 		_dirty = true
 	end
 end

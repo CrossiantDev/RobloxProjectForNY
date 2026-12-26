@@ -300,21 +300,21 @@ function CameraFeed.Create(viewport: ViewportFrame): Kit
 		local seen: { [Player]: boolean } = {}
 		for _, p in ipairs(Players:GetPlayers()) do
 			seen[p] = true
+			local pr = playerProxies[p]
+			local hrp: Instance? = nil
 			if p:GetAttribute("ReactorSubZone") == activeZone and p.Character ~= nil then
-				local hrp = p.Character:FindFirstChild("HumanoidRootPart")
-				if hrp ~= nil and hrp:IsA("BasePart") then
-					local pr = playerProxies[p]
-					if pr == nil then
-						pr = makeProxy(world, "P_" .. p.Name, Color3.fromRGB(98, 240, 224))
-						playerProxies[p] = pr
-					end
-					setProxyPos(pr, hrp.CFrame, false, snap)
+				hrp = p.Character:FindFirstChild("HumanoidRootPart")
+			end
+			if hrp ~= nil and hrp:IsA("BasePart") then
+				if pr == nil then
+					pr = makeProxy(world, "P_" .. p.Name, Color3.fromRGB(98, 240, 224))
+					playerProxies[p] = pr
 				end
-			else
-				local pr = playerProxies[p]
-				if pr ~= nil then
-					setProxyPos(pr, nil, false, snap)
-				end
+				setProxyPos(pr, hrp.CFrame, false, snap)
+			elseif pr ~= nil then
+				-- Ragdoll/смерть/перереспавн без HumanoidRootPart: не оставляем
+				-- силуэт висеть на последней позиции в чужой зоне.
+				setProxyPos(pr, nil, false, snap)
 			end
 		end
 		for p, pr in pairs(playerProxies) do

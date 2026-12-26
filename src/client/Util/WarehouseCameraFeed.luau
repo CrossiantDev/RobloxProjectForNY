@@ -332,6 +332,7 @@ function CameraFeed.Create(viewport: ViewportFrame, scope: any): Kit
 	local lastCachedCount = 0
 	local lastBuildAttempt = 0
 	local dirtyFromStream = false
+	local forceCacheRefresh = false
 	local cacheTrove: any = nil
 
 	local whWatch = getWarehouse()
@@ -339,6 +340,12 @@ function CameraFeed.Create(viewport: ViewportFrame, scope: any): Kit
 		feedScope:Connect(whWatch.DescendantAdded, function(inst: Instance)
 			if not destroyed and currentIndex > 0 and inst:IsA("BasePart") then
 				dirtyFromStream = true
+			end
+		end)
+		feedScope:Connect(whWatch.DescendantRemoved, function(inst: Instance)
+			if not destroyed and currentIndex > 0 and inst:IsA("BasePart") then
+				dirtyFromStream = true
+				forceCacheRefresh = true
 			end
 		end)
 	end
@@ -461,7 +468,9 @@ function CameraFeed.Create(viewport: ViewportFrame, scope: any): Kit
 		then
 			lastBuildAttempt = nowClock
 			dirtyFromStream = false
-			buildCache(currentIndex, true)
+			local force = forceCacheRefresh
+			forceCacheRefresh = false
+			buildCache(currentIndex, not force)
 		end
 		actorElapsed += dt
 		if actorElapsed >= ACTOR_INTERVAL then
@@ -485,6 +494,7 @@ function CameraFeed.Create(viewport: ViewportFrame, scope: any): Kit
 		manualPitch = 0
 		lastCachedCount = 0
 		dirtyFromStream = false
+		forceCacheRefresh = false
 		local camCF = targetCFrame(target, 0, 0)
 		camera.CFrame = camCF
 		camera.Focus = camCF * CFrame.new(0, 0, -4)
