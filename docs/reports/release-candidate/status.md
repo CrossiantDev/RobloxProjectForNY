@@ -1,9 +1,9 @@
 # Release Candidate — статус фазы RC (Station #66)
 
-**Дата обновления:** 27.12.2026 · **Ветка:** `codex/station66-playtest` · **HEAD:** `70d532f`
-**Коммиты фазы RC:** `e5f5bbf` (прод-безопасный `KeyframePoseSampler` + fallback для CrouchIdle и `playPairedClip`), `b589c8f` (RadioTowerStage на старте сервера), `5169386` (финиш RadioTower-раунда, `Warehouse.IsActive=false` при спуске, синхронизация Paused/G_PAUSE, QA), `d953d7d`, `11955b0`, `a65e796` (release post-holds после брифинга/role-transition), `46e07df`, `997c441`, `24e4f32` (QA: все режимы decrypt), `f27ba45` (QA: ClampOne — новый код на каждый зажим), `d0ca519`, `70d532f` (QA: переоткрытие пломбы перед каждым зажимом).
+**Дата обновления:** 27.12.2026 · **Ветка:** `codex/station66-playtest` · **HEAD:** `fc1f741`
+**Коммиты фазы RC:** `e5f5bbf` (прод-безопасный `KeyframePoseSampler` + fallback для CrouchIdle и `playPairedClip`), `b589c8f` (RadioTowerStage на старте сервера), `5169386` (финиш RadioTower-раунда, `Warehouse.IsActive=false` при спуске, синхронизация Paused/G_PAUSE, QA), `d953d7d`, `11955b0`, `a65e796` (release post-holds после брифинга/role-transition), `46e07df`, `997c441`, `24e4f32` (QA: все режимы decrypt), `f27ba45` (QA: ClampOne — новый код на каждый зажим), `d0ca519`, `70d532f` (QA: переоткрытие пломбы перед каждым зажимом), `a04ace8` (естественный свет и видимость Угря в Zone1_Cooling), `4864b2e` (проба укуса Угря не режется геометрией), `fc1f741` (дизангейдж Lunge + вертикальный фильтр целей Угря).
 
-**Общий статус:** **PARTIAL** — прод-блокеры закрыты в коде (не проверены в опубликованной игре), кооп-тесты frost / lifts / roles / warehouse — все DONE (PASS) на текущем коде; контент, босс, мобилки, производительность и сквозной прогон не прогонялись.
+**Общий статус:** **PARTIAL** — прод-блокеры закрыты в коде (не проверены в опубликованной игре), кооп-тесты frost / lifts / roles / warehouse — все DONE (PASS); Угорь — Play-ядро подтверждено (почти PASS), Маяк — часть 1 подтверждена; босс, мобилки, производительность и сквозной прогон не прогонялись.
 **Гейт выхода в RC:** подтвердить прод-путь (публикация), пройти NOT RUN сценарии, права AnimationId.
 
 Легенда: PASS · PARTIAL · FAIL · NOT RUN · BLOCKED
@@ -18,9 +18,11 @@
 | 2 | Кооп: roles (4p) | PASS | все PASS (после перехода на `FinaleService.StartTrueCelebration`) |
 | 2 | Кооп: lifts (4p) | PASS | все PASS; office-view SKIP для операторов |
 | 2 | Кооп: warehouse (4p) | PASS | DONE, все PASS (цикл код→зажим ×3); итог серии: frost/lifts/roles/warehouse — DONE (PASS) |
+| 2 | Угорь (ReactorUnderwater, Zone1_Cooling) | PARTIAL→почти PASS | Play: свет/локомоция/Lunge→Kill→Hub подтверждены; NOT RUN/BLOCKED: оглушение (CoolingShock), Finisher-камера, реальное плавание |
 | 3 | Одиночный Play: анимации/визуал/свет | PARTIAL | 68 кадров подтверждены; видео не снято |
+| 3 | Маяк (часть 1: убийство) | PARTIAL | полный цикл Peek→RunStart→Kill→Downed→Hub подтверждён дважды; NOT RUN: оглушение, стена/узкий проход, светлые кадры Peek/RunStart |
 | 4 | Полный бой босса, финал, новогодняя комната | NOT RUN | — |
-| 5 | Контент Угорь / Маяк / Котельщик / Дом / Архив / Склад | NOT RUN | — |
+| 5 | Контент Котельщик / Дом / Архив | NOT RUN | — |
 | 6 | Мобильные устройства (Device Simulator) | NOT RUN | — |
 | 7 | Производительность / 30-60-120 FPS / сетевые задержки | NOT RUN | — |
 | 8 | Сквозной прогон (end-to-end) | NOT RUN | — |
@@ -62,11 +64,13 @@
 | ListenerVisual | Одиночный Play | 1 | PASS | 16 частей | showcase.html | — | — | — |
 | Свет Котельной / Электрощитовой | Одиночный Play | 1 | PASS | — | коммит `664ccbd` | — | — | — |
 | RadioTowerStage | Старт сервера (облачный плейс) | — | PARTIAL | `EnsureBuilt()` вызывается в `src/server/init.server.luau` в pcall перед `services.Init` с логом | `b589c8f`; сцена в Edit: 1772 descendants | Отсутствовала в облачном плейсе | `b589c8f` | NOT RUN в облачном плейсе |
-| Маяк: полный цикл убийства | Play | — | NOT RUN | — | — | — | — | — |
+| Маяк: полный цикл убийства (часть 1) | Play, 1 игрок, два прогона | 1 | PASS (часть 1) | `t=0.27 Peek/1` → Peek 1.8 с (`t=2.00`) → `t=2.13 RunStart/2, loco=Run` → сближение 10.4→2.8 studs → `t=2.93 Kill/3, KfsVictimId` → `t=3.87 Downed=true` (HP 100) → Kill до `t=5.87` → `t=6.13 monster gone, phase=Hub, HP=100, IsDowned=false`; повтор 1:1. Атрибуты: KfsAnimFolder=Beacon66Animations, KfsStride=5.04, KfsLocoSpeed=1.8 | `beacon_kill_1..13.png` (Peek/RunStart тёмные mean ~5.8 из-за Bright=0.14; жертва-силуэт и конечности Маяка в 9–13, mean 21–34) | — | — | НЕ ПРОВЕРЕНО: светлые кадры Peek/RunStart (нужна подсветка), оглушение, поведение у стены/в узком проходе, парная VictimKill-камера визуально |
+| Угорь: видимость в Zone1_Cooling | Play | 1 | PASS | естественный свет после `a04ace8` (ReactorUnderwater: Ambient/OutdoorAmbient→RGB(36,55,62), Contrast 0.20→0.015), Угорь различим; POV-кадры `eel_natural_fixed_1..3.png` (mean 14.3/9.5/5.3) | `eel_natural_fixed_1..3.png` | «Белые кадры» ранее (`eel_natural_1..3.png`, `eel_biteC_1..3.png`) — артефакт свёрнутого окна Studio (screen_capture даёт белый фон+HUD), не дефект игры; окно восстанавливать `ShowWindowAsync` | `a04ace8` | — |
+| Угорь: локомоция | Play, замер 12 с | 1 | PASS | avgStep≈1.51 studs/шаг ≈7.56 studs/с, maxStep 1.57 (нет PivotTo-телепортов), maxAng 0°, ровная линия по +Z в коридоре X≈1969–1971, в стены не заходит; scale=2 (~22 studs), KfsAnimFolder=CoolantEel66Animations, KfsLocoClip=Swim, KfsLocoSpeed≈0.838 | Замер Play | — | — | — |
+| Угорь: Lunge / укус / Kill→Hub | Play: A (цель +8 studs), B (+5 studs), C2 (не-Anchored цель в воде, 11 studs) | 1 | PASS | A: Lunge не запускается, алерт сбрасывается; B: после Lunge нет залипания (moved/yaw идут, клип сброшен); C2: `t=1.7 Lunge/1` → `t=1.95 Kill/2 KfsVictimId` → `t=2.25 Downed` (HP 100) → `t=3.4 LiftReturning` → `t=6.15 Hub, HP=100, IsDowned=false` | `eel_kill_1.png` (mean 86.4: жертва с ледяной коркой, сзади кожа Угря), `eel_kill_2.png` (61.8: пасть Угря за спиной жертвы); 3–10 лифт, 11–14 Hub | Реальные: проба swim длиной travel+reserve≈9.9 резала укус геометрией позади цели (`not hit` отменял bite); backwards-проба блокировалась стеной → отход/повторный Lunge не работали; strike не отбрасывал вертикально недостижимые цели | `4864b2e` (проба swim); `fc1f741` (pitch-clamp/вертикальный фильтр \|ΔY\|≤BiteRadius+0.45, дизангейдж без прогресса + сброс KfsActionClip; Lune check.motion PASS) | НЕ ПРОВЕРЕНО: оглушение Угря (CoolingShock: тир 2, 2 оператора в Хабе; серверного QA-входа нет), Finisher-камера (CameraType оставался Custom), реальное плавание без удержания CFrame |
 | Котельщик: скольжение / удары | Play | — | NOT RUN | — | — | — | — | — |
 | Дом: окна / петарды / уникальное убийство | Play | — | NOT RUN | — | — | — | — | — |
 | Архив: 60 с патруля / Listen / шкафы | Play | — | NOT RUN | — | — | — | — | — |
-| Угорь: проходимость / заглатывание / оглушение | Play | — | NOT RUN | — | — | — | — | — |
 | Полный бой босса до победы | Play | — | NOT RUN | — | — | — | — | — |
 | Финал / новогодняя комната | Play | — | NOT RUN | — | — | — | — | — |
 | Мобильные устройства | Device Simulator | — | NOT RUN | — | — | — | — | — |
@@ -85,6 +89,9 @@
 | 5 | Dispatcher/Coordinator оставались Anchored после брифинга/role-transition (вечные post-hold) | `a65e796` | Исправлено; lifts 4p PASS |
 | 6 | `GiftNameBillboard` nil в roles (харнесс читал до динамического создания) | `d953d7d`, `11955b0` | Исправлено; roles 4p PASS |
 | 7 | CrouchIdle через RegisterAnimationClip (прод BLOCKER); playPairedClip (HIGH) | `e5f5bbf` | Исправлено в коде; прод-путь BLOCKED |
+| 8 | Угорь: тёмная зона Zone1_Cooling скрывала угря | `a04ace8` | Исправлено; POV-кадры подтверждают видимость |
+| 9 | Угорь: проба swim резала укус геометрией позади цели; backwards-проба блокировалась стеной | `4864b2e` | Исправлено; сценарии A/B/C2 PASS |
+| 10 | Угорь: strike по вертикально недостижимым целям / залипание Lunge | `fc1f741` | Исправлено; Lune check.motion PASS, Play A/B PASS |
 
 **Открытые хвосты и наблюдения тестера:**
 - **`bootTimeout=180`** нужен на утяжелённом плейсе (дефолт 60 с не хватает — клиенты не успевают подняться после сборки RadioTowerStage): поднять дефолт/зафиксировать в документации QA.
@@ -93,6 +100,9 @@
 - **AnimationId** `126304081496018`, `81472280034899` для universe 10778528190 — права не подтверждены (NOT RUN, MED).
 - **`Listener.luau`** — `Workspace.StationWatcher` при StreamingEnabled без `RequestStreamAroundAsync` (LOW/MED, не менялось).
 - **RadioTowerStage в облачном плейсе** — после `b589c8f` не перепроверено (нужен плейс-прогон).
+- **Угорь:** не проверены оглушение (нужен серверный QA-вход/способность CoolingShock: тир 2, 2 оператора в Хабе), Finisher-камера (CameraType оставался Custom), реальное плавание без удержания CFrame.
+- **Маяк:** не проверены оглушение, поведение у стены/в узком проходе, парная VictimKill-камера визуально; кадры Peek/RunStart тёмные (Bright=0.14 — нужна подсветка для съёмки).
+- **Съёмка Play:** свёрнутое окно Studio даёт «белые кадры» в `screen_capture` (белый фон+HUD) — не дефект игры; перед съёмкой восстанавливать окно через `ShowWindowAsync`.
 
 ## 6. Проверки
 
@@ -101,14 +111,15 @@
 | Форматирование | `stylua --check` | PASS (на каждом коммите) |
 | Линт | `selene src/` | PASS (0/0/0) |
 | Пробелы/конфликты | `git diff --check` | PASS (на каждом коммите) |
-| Кооп-тесты | `ExecuteMultiplayerTestAsync` (StudioTestService, `tools/playtest/StationTeamQA`) | PASS: frost/lifts/roles/warehouse — все DONE (на текущем коде `70d532f`) |
+| Кооп-тесты | `ExecuteMultiplayerTestAsync` (StudioTestService, `tools/playtest/StationTeamQA`) | PASS: frost/lifts/roles/warehouse — все DONE (на коде `70d532f`/`fc1f741`) |
+| Play-проверки Угорь/Маяк | Play-прогоны в Studio | PASS (частично): Угорь — свет/локомоция/Lunge→Kill→Hub; Маяк — Peek→Kill→Hub; остальное NOT RUN |
 
 ## 7. План следующего прогона
 
 1. Кооп-серия закрыта (frost/lifts/roles/warehouse — DONE); при правках `src/` — повторный прогон затронутых режимов.
 2. Проверить в живом UI повторное открытие пломбы после `ClampFail`/`closeSealSession` (keypad/промпт); поднять дефолт `bootTimeout` в QA-документации.
 3. Плейс-прогон облака: RadioTowerStage строится на старте (`b589c8f`), заодно проверить прод-путь анимаций (BLOCKED → нужен publish).
-3. Одиночный Play NOT RUN контента: Маяк, Котельщик, Дом, Архив, Угорь, полный бой босса, финал/новогодняя комната.
-4. Мобильный прогон (Device Simulator), FPS/профайлер/сетевые задержки, сквозной матч.
-5. Подтвердить права AnimationId через дашборд; решить `Listener.luau` / `RequestStreamAroundAsync`.
-6. Видеогалерея: переснять в окружении с рабочим `video_capture` (сейчас BLOCKED).
+4. Одиночный Play NOT RUN контента: Угорь (оглушение через CoolingShock / серверный QA-вход, Finisher-камера, плавание без удержания CFrame), Маяк (оглушение, стена/узкий проход, светлые кадры Peek/RunStart, парная VictimKill-камера), Котельщик, Дом, Архив, полный бой босса, финал/новогодняя комната.
+5. Мобильный прогон (Device Simulator), FPS/профайлер/сетевые задержки, сквозной матч.
+6. Подтвердить права AnimationId через дашборд; решить `Listener.luau` / `RequestStreamAroundAsync`.
+7. Видеогалерея: переснять в окружении с рабочим `video_capture` (сейчас BLOCKED).
