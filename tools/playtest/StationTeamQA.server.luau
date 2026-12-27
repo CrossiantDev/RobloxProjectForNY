@@ -543,6 +543,12 @@ local function elevatorTest(list: { Player })
 			clock.Now() - start >= 8.8 and not floor.Parent,
 			"completed descent and removed floor"
 		)
+		if stage == "Warehouse" then
+			assert(eventually("briefing " .. stage, 20, function()
+				return World:GetAttribute("WarehouseBriefingUntil") == nil
+			end))
+			task.wait(0.25)
+		end
 		local roles = {}
 		for _, p in list do
 			local role = p:GetAttribute("WarehouseRole")
