@@ -444,11 +444,12 @@ local function elevatorTest(list: { Player })
 	local home = root(host).Position
 	local clock = require(Server.Util.RoundClock)
 	if args.mode == "roles" then
-		panel("G_FINALE_NOW")
-		assert(eventually("finale", 4, function()
-			return World:GetAttribute("FinaleActive") == true
+		host:SetAttribute("IsSpectatorHost", false)
+		require(Server.Services.FinaleService).StartTrueCelebration()
+		assert(eventually("true finale", 6, function()
+			return World:GetAttribute("TrueFinaleActive") == true
 		end))
-		task.wait(1)
+		task.wait(0.5)
 		finaleRoles(list)
 		return
 	end
@@ -458,6 +459,16 @@ local function elevatorTest(list: { Player })
 		root(caller).Anchored = false
 		task.wait(0.5)
 		rpc(caller, "Entrance", stage)
+		if stage == "RadioTower" then
+			assert(
+				eventually(
+					"enter RadioTower",
+					5,
+					require(Server.Services.RadioTowerMinigameService).IsActive
+				)
+			)
+			return
+		end
 		assert(eventually("enter " .. stage, 4, function()
 			return World:GetAttribute("ElevatorDestination") == stage
 		end))
@@ -483,6 +494,15 @@ local function elevatorTest(list: { Player })
 		local service =
 			require(Server.Services:FindFirstChild(stage .. "MinigameService") :: ModuleScript)
 		call(stage, spec[2])
+		if stage == "RadioTower" then
+			local radio = require(Server.Services.RadioTowerMinigameService)
+			assert(eventually("radio active", 5, radio.IsActive))
+			radio.Abort()
+			assert(eventually("radio closed", 5, function()
+				return not radio.IsActive() and World:GetAttribute("ActiveRound") == nil
+			end))
+			break
+		end
 		local start = clock.Now()
 		task.wait(2)
 		check(
@@ -537,7 +557,15 @@ local function elevatorTest(list: { Player })
 					and not p:GetAttribute("InElevator")
 					and not root(p).Anchored
 					and root(p).Position.Y > 0,
-				stage .. " distribution " .. p.Name
+				string.format(
+					"%s distribution %s [role=%s inEl=%s anch=%s y=%.1f]",
+					stage,
+					p.Name,
+					tostring(p:GetAttribute("WarehouseRole") or p:GetAttribute("StoryRole")),
+					tostring(p:GetAttribute("InElevator")),
+					tostring(root(p).Anchored),
+					root(p).Position.Y
+				)
 			)
 		end
 		if stage == "Warehouse" then
