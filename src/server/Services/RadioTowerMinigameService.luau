@@ -75,6 +75,10 @@ type MonsterEntry = {
 	KillStart: number,
 	KillVictim: Player?,
 	NextLungeAt: number,
+	LastLungeAt: number,
+	LastProgressAt: number,
+	ProgressPos: Vector3,
+	DisengageUntil: number,
 	PeekGoal: Vector3?,
 	Clicked: boolean,
 }
@@ -1253,6 +1257,10 @@ local function spawnZoneMonster(zoneId: string, waypoints: { Vector3 })
 		KillStart = 0,
 		KillVictim = nil,
 		NextLungeAt = 0,
+		LastLungeAt = -math.huge,
+		LastProgressAt = RoundClock.Now(),
+		ProgressPos = root.Position,
+		DisengageUntil = 0,
 		PeekGoal = nil,
 		Clicked = false,
 	}
@@ -1363,6 +1371,10 @@ local function stunMonster(m: MonsterEntry, untilTime: number)
 		eelBurst(m, true)
 	end
 	m.NextLungeAt = 0
+	m.LastLungeAt = -math.huge
+	m.LastProgressAt = untilTime
+	m.ProgressPos = m.Root.Position
+	m.DisengageUntil = 0
 	if m.Humanoid ~= nil then
 		m.Humanoid.WalkSpeed = 0
 		m.Humanoid:MoveTo(m.Root.Position)
@@ -1710,6 +1722,11 @@ local function stepMonster(_dt: number, now: number)
 		end
 	end
 
+	if targetPos ~= nil and now < m.DisengageUntil then
+		targetPlayer = nil
+		targetPos = nil
+	end
+
 	if targetPlayer ~= nil then
 		m.LastSeenAt = now
 		m.AlertPos = nil
@@ -1845,10 +1862,20 @@ local function stepMonster(_dt: number, now: number)
 		local swim = m.Swim
 		if swim ~= nil then
 			local timing = ReactorCfg.Motion.Eel
+			local pursuing = targetPos ~= nil
+			if pursuing and not swim.Pursuing then
+				m.LastProgressAt = now
+				m.ProgressPos = m.Root.Position
+			end
+			if pursuing and (m.Root.Position - m.ProgressPos).Magnitude > 0.25 then
+				m.ProgressPos = m.Root.Position
+				m.LastProgressAt = now
+			end
 			if
 				targetPos
 				and targetPlayer
 				and bestDist <= timing.StrikeRange
+				and math.abs(targetPos.Y - m.Root.Position.Y) <= timing.BiteRadius + 0.45
 				and now >= m.NextLungeAt
 				and CombatGeometry.Clear(
 					m.Root.Position,
@@ -1865,8 +1892,37 @@ local function stepMonster(_dt: number, now: number)
 				)
 			then
 				m.NextLungeAt = now + timing.Recovery
+				m.LastLungeAt = now
+				m.LastProgressAt = now
 				ReactorMotion.play(m.Model, "Lunge", false, now)
 				playSoundAt(m.Root, AudioConfig.Sfx.EelLunge.SoundId, 0.92, 1)
+			end
+			local idle = now - m.LastProgressAt
+			if
+				pursuing
+				and now >= m.NextLungeAt
+				and (idle >= timing.Recovery + 1.5 or (bestDist <= swim.Reach + 0.3 and idle >= 1))
+			then
+				targetPlayer = nil
+				targetPos = nil
+				goal = patrolGoal
+				swim.Target = nil
+				ReactorMotion.dive(swim, now)
+				m.AlertPos = nil
+				m.AlertUntil = 0
+				m.NextLungeAt = now + timing.Recovery
+				m.DisengageUntil = now + timing.Recovery
+				m.LastProgressAt = now
+				m.ProgressPos = m.Root.Position
+				m.Model:SetAttribute("KfsActionClip", "")
+				m.Model:SetAttribute("KfsActionLoop", false)
+			end
+			if
+				m.Model:GetAttribute("KfsActionClip") == "Lunge"
+				and now >= m.LastLungeAt + timing.Lunge + 0.05
+			then
+				m.Model:SetAttribute("KfsActionClip", "")
+				m.Model:SetAttribute("KfsActionLoop", false)
 			end
 			if not targetPos and (goal - m.Root.Position).Magnitude < 7 then
 				m.AlertPos = nil

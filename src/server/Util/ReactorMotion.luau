@@ -83,6 +83,8 @@ export type Swim = {
 	Heading: Vector3,
 	Reach: number,
 	Radius: number,
+	MinY: number,
+	MaxY: number,
 	Dash: number,
 	DashProgress: number,
 	Target: Player?,
@@ -96,14 +98,20 @@ export type Swim = {
 function Motion.newSwim(model: Model, water: BasePart?): Swim
 	local params = CombatGeometry.SolidParams(model, water, true)
 	local scale = model:GetScale()
+	local reach = eel.Mouth * scale
+	local radius = eel.Radius * scale
+	local half = if water then math.max(0, water.Size.Y / 2 - radius - 0.25) else math.huge
+	local waterY = if water then water.Position.Y else 0
 	return {
 		Goal = nil,
 		Speed = 0,
 		Pursuing = false,
 		LungeAt = -math.huge,
 		Heading = Vector3.zero,
-		Reach = eel.Mouth * scale,
-		Radius = eel.Radius * scale,
+		Reach = reach,
+		Radius = radius,
+		MinY = waterY - half,
+		MaxY = waterY + half,
 		Dash = 0,
 		DashProgress = 0,
 		Target = nil,
@@ -131,6 +139,15 @@ function Motion.strike(
 		or now < state.DiveUntil
 		or now < state.AvoidUntil
 	then
+		return false
+	end
+	-- The water clamp bounds the pitch the eel can actually hold, so a target
+	-- too steep to aim at (e.g. straight above the snout) must not spend Lunge.
+	local span = math.min(0.82, (state.MaxY - state.MinY) / state.Reach)
+	local up = math.clamp((state.MaxY - root.Position.Y) / state.Reach, 0, span)
+	local down = math.clamp((state.MinY - root.Position.Y) / state.Reach, -span, 0)
+	local aimY = delta.Y / distance
+	if aimY > up or aimY < down then
 		return false
 	end
 	state.LungeAt = now
