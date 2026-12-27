@@ -72,14 +72,14 @@ local profiles = {
 	Warehouse = {
 		Lighting = {
 			EnvironmentSpecularScale = 0.33,
-			EnvironmentDiffuseScale = 0.12,
-			ExposureCompensation = -0.39,
-			ColorShift_Top = rgb(24, 31, 36),
-			Brightness = 0.21,
-			Ambient = rgb(24, 29, 33),
-			OutdoorAmbient = rgb(36, 43, 48),
+			EnvironmentDiffuseScale = 0.16,
+			ExposureCompensation = -0.25,
+			ColorShift_Top = rgb(28, 36, 42),
+			Brightness = 0.29,
+			Ambient = rgb(34, 40, 46),
+			OutdoorAmbient = rgb(44, 52, 58),
 		},
-		Grade = { Saturation = -0.39, Contrast = 0.085, TintColor = rgb(230, 242, 255) },
+		Grade = { Saturation = -0.34, Contrast = 0.085, TintColor = rgb(232, 244, 255) },
 	},
 	Cabin = {
 		Lighting = {
@@ -121,41 +121,41 @@ local profiles = {
 	},
 	RadioTower = {
 		Lighting = {
-			EnvironmentSpecularScale = 0.34,
-			EnvironmentDiffuseScale = 0.20,
-			ExposureCompensation = -0.22,
-			ColorShift_Top = rgb(30, 26, 22),
-			Brightness = 0.34,
-			Ambient = rgb(28, 25, 22),
-			OutdoorAmbient = rgb(36, 34, 30),
+			EnvironmentSpecularScale = 0.30,
+			EnvironmentDiffuseScale = 0.16,
+			ExposureCompensation = -0.32,
+			ColorShift_Top = rgb(28, 24, 20),
+			Brightness = 0.24,
+			Ambient = rgb(24, 22, 20),
+			OutdoorAmbient = rgb(30, 28, 25),
 		},
 		Air = {
 			Density = 0.32,
 			Offset = 0.14,
-			Color = rgb(110, 104, 92),
-			Decay = rgb(44, 40, 34),
+			Color = rgb(104, 98, 88),
+			Decay = rgb(40, 36, 32),
 			Haze = 1.1,
 		},
-		Grade = { Saturation = -0.22, Contrast = 0.12, TintColor = rgb(252, 240, 224) },
+		Grade = { Saturation = -0.22, Contrast = 0.11, TintColor = rgb(248, 238, 224) },
 	},
 	ReactorHub = {
 		Lighting = {
-			EnvironmentSpecularScale = 0.32,
-			EnvironmentDiffuseScale = 0.18,
-			ExposureCompensation = -0.22,
-			ColorShift_Top = rgb(30, 26, 22),
-			Brightness = 0.34,
-			Ambient = rgb(28, 25, 22),
-			OutdoorAmbient = rgb(36, 34, 30),
+			EnvironmentSpecularScale = 0.30,
+			EnvironmentDiffuseScale = 0.16,
+			ExposureCompensation = -0.32,
+			ColorShift_Top = rgb(28, 24, 20),
+			Brightness = 0.24,
+			Ambient = rgb(24, 22, 20),
+			OutdoorAmbient = rgb(30, 28, 25),
 		},
 		Air = {
 			Density = 0.32,
 			Offset = 0.14,
-			Color = rgb(110, 104, 92),
-			Decay = rgb(44, 40, 34),
+			Color = rgb(104, 98, 88),
+			Decay = rgb(40, 36, 32),
 			Haze = 1.1,
 		},
-		Grade = { Saturation = -0.22, Contrast = 0.12, TintColor = rgb(252, 240, 224) },
+		Grade = { Saturation = -0.22, Contrast = 0.11, TintColor = rgb(248, 238, 224) },
 	},
 	ReactorCooling = {
 		Lighting = {
@@ -179,60 +179,60 @@ local profiles = {
 	ReactorBoiler = {
 		Lighting = {
 			EnvironmentSpecularScale = 0.30,
-			EnvironmentDiffuseScale = 0.16,
-			ExposureCompensation = -0.26,
-			ColorShift_Top = rgb(32, 20, 14),
-			Brightness = 0.22,
-			Ambient = rgb(43, 34, 30),
-			OutdoorAmbient = rgb(48, 38, 33),
+			EnvironmentDiffuseScale = 0.20,
+			ExposureCompensation = -0.16,
+			ColorShift_Top = rgb(36, 24, 18),
+			Brightness = 0.30,
+			Ambient = rgb(54, 42, 36),
+			OutdoorAmbient = rgb(58, 46, 40),
 		},
 		Air = {
-			Density = 0.46,
-			Offset = 0.10,
+			Density = 0.44,
+			Offset = 0.12,
 			Color = rgb(104, 76, 56),
 			Decay = rgb(42, 26, 18),
-			Haze = 1.7,
+			Haze = 1.6,
 		},
-		Grade = { Saturation = -0.20, Contrast = 0.045, TintColor = rgb(255, 224, 196) },
+		Grade = { Saturation = -0.18, Contrast = 0.055, TintColor = rgb(255, 228, 200) },
 	},
 	ReactorSwitchgear = {
 		Lighting = {
 			EnvironmentSpecularScale = 0.28,
-			EnvironmentDiffuseScale = 0.12,
-			ExposureCompensation = -0.34,
-			ColorShift_Top = rgb(14, 22, 24),
-			Brightness = 0.16,
-			Ambient = rgb(28, 38, 42),
-			OutdoorAmbient = rgb(32, 42, 46),
+			EnvironmentDiffuseScale = 0.16,
+			ExposureCompensation = -0.22,
+			ColorShift_Top = rgb(18, 28, 30),
+			Brightness = 0.24,
+			Ambient = rgb(38, 50, 56),
+			OutdoorAmbient = rgb(42, 54, 60),
 		},
 		Air = {
-			Density = 0.50,
-			Offset = 0.08,
-			Color = rgb(44, 62, 66),
-			Decay = rgb(10, 16, 18),
-			Haze = 1.9,
+			Density = 0.46,
+			Offset = 0.10,
+			Color = rgb(48, 68, 72),
+			Decay = rgb(14, 22, 24),
+			Haze = 1.75,
 		},
-		Grade = { Saturation = -0.22, Contrast = 0.06, TintColor = rgb(216, 236, 242) },
+		Grade = { Saturation = -0.20, Contrast = 0.065, TintColor = rgb(220, 238, 244) },
 	},
 	ReactorUnderwater = {
 		Lighting = {
 			EnvironmentSpecularScale = 0.18,
-			EnvironmentDiffuseScale = 0.06,
-			ExposureCompensation = -0.36,
-			ColorShift_Top = rgb(6, 14, 18),
-			Brightness = 0.08,
-			Ambient = rgb(36, 55, 62),
-			OutdoorAmbient = rgb(36, 55, 62),
+			EnvironmentDiffuseScale = 0.10,
+			ExposureCompensation = -0.26,
+			ColorShift_Top = rgb(10, 22, 28),
+			Brightness = 0.14,
+			Ambient = rgb(46, 68, 76),
+			OutdoorAmbient = rgb(46, 68, 76),
 		},
 		Air = {
-			Density = 0.85,
-			Offset = 0.02,
-			Color = rgb(5, 13, 18),
-			Decay = rgb(2, 6, 9),
-			Haze = 3.0,
+			Density = 0.80,
+			Offset = 0.04,
+			Color = rgb(8, 18, 24),
+			Decay = rgb(3, 9, 13),
+			Haze = 2.8,
 		},
 		-- Keep the dark fog and unlit silhouettes above black without extending sonar range.
-		Grade = { Saturation = -0.12, Contrast = 0.015, TintColor = rgb(188, 232, 240) },
+		Grade = { Saturation = -0.10, Contrast = 0.025, TintColor = rgb(194, 236, 244) },
 	},
 	TrueFinale = {
 		Lighting = {
@@ -266,9 +266,9 @@ local function applyUnderwaterFog()
 		Lighting.FogStart = 10
 		Lighting.FogEnd = 64
 	else
-		Lighting.FogColor = rgb(5, 13, 18)
-		Lighting.FogStart = 4
-		Lighting.FogEnd = 28
+		Lighting.FogColor = rgb(7, 17, 23)
+		Lighting.FogStart = 7
+		Lighting.FogEnd = 38
 	end
 end
 
