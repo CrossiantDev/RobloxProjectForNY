@@ -221,8 +221,8 @@ local profiles = {
 			ExposureCompensation = -0.36,
 			ColorShift_Top = rgb(6, 14, 18),
 			Brightness = 0.08,
-			Ambient = rgb(5, 12, 16),
-			OutdoorAmbient = rgb(3, 8, 12),
+			Ambient = rgb(36, 55, 62),
+			OutdoorAmbient = rgb(36, 55, 62),
 		},
 		Air = {
 			Density = 0.85,
@@ -231,7 +231,8 @@ local profiles = {
 			Decay = rgb(2, 6, 9),
 			Haze = 3.0,
 		},
-		Grade = { Saturation = -0.12, Contrast = 0.20, TintColor = rgb(188, 232, 240) },
+		-- Keep the dark fog and unlit silhouettes above black without extending sonar range.
+		Grade = { Saturation = -0.12, Contrast = 0.015, TintColor = rgb(188, 232, 240) },
 	},
 	TrueFinale = {
 		Lighting = {
