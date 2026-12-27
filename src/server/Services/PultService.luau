@@ -861,7 +861,7 @@ local function handleCommand(player: Player, payload: unknown)
 			then if PultConfig.IsObserverOnly(player)
 				then true
 				elseif typeof(args.Observe) == "boolean" then args.Observe
-				else crewCount >= 4
+				else crewCount >= 3
 			else PultConfig.IsObserverOnly(player) or player:GetAttribute("IsSpectatorHost") == true
 		if not spectate then
 			crewCount += 1
