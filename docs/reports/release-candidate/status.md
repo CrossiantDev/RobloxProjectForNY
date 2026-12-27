@@ -1,9 +1,9 @@
 # Release Candidate — статус фазы RC (Station #66)
 
-**Дата обновления:** 27.12.2026 · **Ветка:** `codex/station66-playtest` · **HEAD:** `fc1f741`
-**Коммиты фазы RC:** `e5f5bbf` (прод-безопасный `KeyframePoseSampler` + fallback для CrouchIdle и `playPairedClip`), `b589c8f` (RadioTowerStage на старте сервера), `5169386` (финиш RadioTower-раунда, `Warehouse.IsActive=false` при спуске, синхронизация Paused/G_PAUSE, QA), `d953d7d`, `11955b0`, `a65e796` (release post-holds после брифинга/role-transition), `46e07df`, `997c441`, `24e4f32` (QA: все режимы decrypt), `f27ba45` (QA: ClampOne — новый код на каждый зажим), `d0ca519`, `70d532f` (QA: переоткрытие пломбы перед каждым зажимом), `a04ace8` (естественный свет и видимость Угря в Zone1_Cooling), `4864b2e` (проба укуса Угря не режется геометрией), `fc1f741` (дизангейдж Lunge + вертикальный фильтр целей Угря).
+**Дата обновления:** 27.12.2026 · **Ветка:** `codex/station66-playtest` · **HEAD:** `adf9ccc` (предыдущий коммит кода — `fc1f741`)
+**Коммиты фазы RC:** `e5f5bbf` (прод-безопасный `KeyframePoseSampler` + fallback для CrouchIdle и `playPairedClip`), `b589c8f` (RadioTowerStage на старте сервера), `5169386` (финиш RadioTower-раунда, `Warehouse.IsActive=false` при спуске, синхронизация Paused/G_PAUSE, QA), `d953d7d`, `11955b0`, `a65e796` (release post-holds после брифинга/role-transition), `46e07df`, `997c441`, `24e4f32` (QA: все режимы decrypt), `f27ba45` (QA: ClampOne — новый код на каждый зажим), `d0ca519`, `70d532f` (QA: переоткрытие пломбы перед каждым зажимом), `a04ace8` (естественный свет и видимость Угря в Zone1_Cooling), `4864b2e` (проба укуса Угря не режется геометрией), `fc1f741` (дизангейдж Lunge + вертикальный фильтр целей Угря); `adf9ccc` (док: RC-статус с Play-результатами Угря/Маяка/Котельщика).
 
-**Общий статус:** **PARTIAL** — прод-блокеры закрыты в коде (не проверены в опубликованной игре), кооп-тесты frost / lifts / roles / warehouse — все DONE (PASS); Угорь — Play-ядро подтверждено (почти PASS), Маяк — часть 1 подтверждена; босс, мобилки, производительность и сквозной прогон не прогонялись.
+**Общий статус:** **PARTIAL** — прод-блокеры закрыты в коде (не проверены в опубликованной игре), кооп-тесты frost / lifts / roles / warehouse — все DONE (PASS); Угорь — Play-ядро подтверждено (почти PASS), Маяк — часть 1 подтверждена, Котельщик — полный цикл подтверждён (PARTIAL), Архив — патруль/Listen/Finisher-переход подтверждены (PARTIAL); Дом, бой босса (есть частичные кадры телеграфов из `6f0f89a`), мобилки, производительность и сквозной прогон — NOT RUN.
 **Гейт выхода в RC:** подтвердить прод-путь (публикация), пройти NOT RUN сценарии, права AnimationId.
 
 Легенда: PASS · PARTIAL · FAIL · NOT RUN · BLOCKED
@@ -21,8 +21,10 @@
 | 2 | Угорь (ReactorUnderwater, Zone1_Cooling) | PARTIAL→почти PASS | Play: свет/локомоция/Lunge→Kill→Hub подтверждены; NOT RUN/BLOCKED: оглушение (CoolingShock), Finisher-камера, реальное плавание |
 | 3 | Одиночный Play: анимации/визуал/свет | PARTIAL | 68 кадров подтверждены; видео не снято |
 | 3 | Маяк (часть 1: убийство) | PARTIAL | полный цикл Peek→RunStart→Kill→Downed→Hub подтверждён дважды; NOT RUN: оглушение, стена/узкий проход, светлые кадры Peek/RunStart |
-| 4 | Полный бой босса, финал, новогодняя комната | NOT RUN | — |
-| 5 | Контент Котельщик / Дом / Архив | NOT RUN | — |
+| 4 | Полный бой босса, финал, новогодняя комната | NOT RUN | Есть частичные кадры телеграфов (`6f0f89a`); бой/победа/финал не прогонялись |
+| 5 | Котельщик (BoilerStalker66, Zone2_Boiler) | PARTIAL | Play: патруль/обнаружение/Run→Kill→Downed→Hub подтверждены дважды; NOT RUN: оглушение (BoilerHorn), замах/удар в кадре, стены/решётки; вопрос по `KfsVictimId` |
+| 5 | Архив (Archivist66) | PARTIAL | Play: патруль без скачков, Listen 1.63 с, Finisher-переход подтверждены; NOT RUN: оглушение/Stunned, стена/узкий проход, точный release/Hub, Listen→Hunt в State, парная камера |
+| 5 | Контент Дом (Linekeeper) | NOT RUN | окна/пролаз/петарды/уникальное убийство не прогонялись (есть только ранее снятые кадры finisher) |
 | 6 | Мобильные устройства (Device Simulator) | NOT RUN | — |
 | 7 | Производительность / 30-60-120 FPS / сетевые задержки | NOT RUN | — |
 | 8 | Сквозной прогон (end-to-end) | NOT RUN | — |
@@ -68,9 +70,11 @@
 | Угорь: видимость в Zone1_Cooling | Play | 1 | PASS | естественный свет после `a04ace8` (ReactorUnderwater: Ambient/OutdoorAmbient→RGB(36,55,62), Contrast 0.20→0.015), Угорь различим; POV-кадры `eel_natural_fixed_1..3.png` (mean 14.3/9.5/5.3) | `eel_natural_fixed_1..3.png` | «Белые кадры» ранее (`eel_natural_1..3.png`, `eel_biteC_1..3.png`) — артефакт свёрнутого окна Studio (screen_capture даёт белый фон+HUD), не дефект игры; окно восстанавливать `ShowWindowAsync` | `a04ace8` | — |
 | Угорь: локомоция | Play, замер 12 с | 1 | PASS | avgStep≈1.51 studs/шаг ≈7.56 studs/с, maxStep 1.57 (нет PivotTo-телепортов), maxAng 0°, ровная линия по +Z в коридоре X≈1969–1971, в стены не заходит; scale=2 (~22 studs), KfsAnimFolder=CoolantEel66Animations, KfsLocoClip=Swim, KfsLocoSpeed≈0.838 | Замер Play | — | — | — |
 | Угорь: Lunge / укус / Kill→Hub | Play: A (цель +8 studs), B (+5 studs), C2 (не-Anchored цель в воде, 11 studs) | 1 | PASS | A: Lunge не запускается, алерт сбрасывается; B: после Lunge нет залипания (moved/yaw идут, клип сброшен); C2: `t=1.7 Lunge/1` → `t=1.95 Kill/2 KfsVictimId` → `t=2.25 Downed` (HP 100) → `t=3.4 LiftReturning` → `t=6.15 Hub, HP=100, IsDowned=false` | `eel_kill_1.png` (mean 86.4: жертва с ледяной коркой, сзади кожа Угря), `eel_kill_2.png` (61.8: пасть Угря за спиной жертвы); 3–10 лифт, 11–14 Hub | Реальные: проба swim длиной travel+reserve≈9.9 резала укус геометрией позади цели (`not hit` отменял bite); backwards-проба блокировалась стеной → отход/повторный Lunge не работали; strike не отбрасывал вертикально недостижимые цели | `4864b2e` (проба swim); `fc1f741` (pitch-clamp/вертикальный фильтр \|ΔY\|≤BiteRadius+0.45, дизангейдж без прогресса + сброс KfsActionClip; Lune check.motion PASS) | НЕ ПРОВЕРЕНО: оглушение Угря (CoolingShock: тир 2, 2 оператора в Хабе; серверного QA-входа нет), Finisher-камера (CameraType оставался Custom), реальное плавание без удержания CFrame |
-| Котельщик: скольжение / удары | Play | — | NOT RUN | — | — | — | — | — |
-| Дом: окна / петарды / уникальное убийство | Play | — | NOT RUN | — | — | — | — | — |
-| Архив: 60 с патруля / Listen / шкафы | Play | — | NOT RUN | — | — | — | — | — |
+| Котельщик: полный цикл (патруль→обнаружение→Run→Kill→Hub) | Play, 1 игрок, два прогона | 1 | PASS (частично) | Патруль 9 с: moved 46.6 (~5.2 studs/s), maxStep 1.62/0.16 с (рывков нет), yawTot 12°, maxYaw 4.4°/шаг, clip=Walk, speed=1.40, stride=4.4; обнаружение → Run (speed 1.323) → сближение 12→4.6 studs → `Kill/1` → `Downed=true` (HP 100) → monster gone → Hub (HP 100, down=false); после повторного входа снова патруль Walk 1.4 | `boiler_kill_1.png` (mean 44.7 — зал Котельной, арки/печь), `boiler_kill_2.png` (43.4 — конечности/полы плаща Котельщика вплотную в кадре), 3–5 тёмные с баннером прибытия, 6–7 тёмные | — | — | НЕ ПРОВЕРЕНО: оглушение (BoilerHorn), проход сквозь стены/решётки, кадр замаха/удара (атака <1.3 с, задержка screen_capture ~0.4 с), «бег на месте» после Release ненаблюдаем (wipe эвакуирует за ~0.3–0.5 с); `KfsVictimId` при Kill не выставляется — проверить, задумано ли (нет парного VictimKill?) |
+| Дом (Linekeeper): окна / пролаз / петарды / уникальное убийство | Play | — | NOT RUN | Не прогонялось (есть только ранее снятые кадры finisher) | — | — | — | — |
+| Архив: патруль | Play, 62.2 с (295 сэмплов) | 1 | PASS | Пройдено 170.2 studs (~2.74 studs/s); maxStep 4.54/0.2 с (единичный лаг-спайк); maxYaw 18.5°/шаг, yawSum 809.3° (13°/с); гистограмма 20–30°:0, >30°:0; State всё время Patrol, ложных Listen нет; прежний единичный «54°» не воспроизведён | Замер Play | — | — | — |
+| Архив: Listen | Play | 1 | PASS с наблюдением | `KfsActionClip=Listen` держался 1.63 с (≈1.6 с клипа), потом сброс; атрибут `State=="Listen"` не выставлялся (State=Patrol) — клиент ориентируется на KfsActionClip | Замер Play | Наблюдение: State-атрибут не отражает Listen | — | Уточнить, задумано ли; Listen→Hunt в State не проверен |
+| Архив: Finisher-переход | Play | 1 | PASS (частично) | `State=Finisher, clip=Kill/10` с t=2.70 (dist 13→4.5); `down=true` ~t=6.6 (уже State=Patrol, clip=Kill/10 — клип Kill висел в Patrol ~2.2 с); `down=false` к t=7.0; HP всё время 100; `KfsVictimId=nil` (как у Котельщика — вероятно by design); фаза Hub в фрагменте не залогирована | `archive_finisher_play_1..11.png` (mean 24–27, тёмные; в ~6–11 виден тёмный силуэт Архивариуса: сгорбленная рука, полный силуэт с посохом-конечностью на тёмно-бирюзовом фоне) | Клип Kill держится в Patrol ~2.2 с; `KfsVictimId=nil` | — | НЕ ПРОВЕРЕНО: оглушение/Stunned, стена/узкий проход, точный release/Hub таймлайн, Listen→Hunt в State, парная камера |
 | Полный бой босса до победы | Play | — | NOT RUN | — | — | — | — | — |
 | Финал / новогодняя комната | Play | — | NOT RUN | — | — | — | — | — |
 | Мобильные устройства | Device Simulator | — | NOT RUN | — | — | — | — | — |
@@ -102,6 +106,8 @@
 - **RadioTowerStage в облачном плейсе** — после `b589c8f` не перепроверено (нужен плейс-прогон).
 - **Угорь:** не проверены оглушение (нужен серверный QA-вход/способность CoolingShock: тир 2, 2 оператора в Хабе), Finisher-камера (CameraType оставался Custom), реальное плавание без удержания CFrame.
 - **Маяк:** не проверены оглушение, поведение у стены/в узком проходе, парная VictimKill-камера визуально; кадры Peek/RunStart тёмные (Bright=0.14 — нужна подсветка для съёмки).
+- **Котельщик:** не проверены оглушение (BoilerHorn), проход сквозь стены/решётки; кадр замаха/удара не пойман (атака <1.3 с, задержка `screen_capture` ~0.4 с); «бег на месте» после Release ненаблюдаем (wipe эвакуирует за ~0.3–0.5 с); `KfsVictimId` при Kill не выставляется (в отличие от Угря/Маяка) — проверить, задумано ли: у BoilerStalker нет парного VictimKill?
+- **Архив (Archivist66):** не проверены оглушение/Stunned, стена/узкий проход, точный release/Hub таймлайн, Listen→Hunt в State-атрибуте, парная камера; наблюдения: `State=="Listen"` не выставляется (клиент на `KfsActionClip`), клип `Kill/10` висел в Patrol ~2.2 с после `down=true`, `KfsVictimId=nil` (как у Котельщика — вероятно by design, уточнить).
 - **Съёмка Play:** свёрнутое окно Studio даёт «белые кадры» в `screen_capture` (белый фон+HUD) — не дефект игры; перед съёмкой восстанавливать окно через `ShowWindowAsync`.
 
 ## 6. Проверки
@@ -112,14 +118,14 @@
 | Линт | `selene src/` | PASS (0/0/0) |
 | Пробелы/конфликты | `git diff --check` | PASS (на каждом коммите) |
 | Кооп-тесты | `ExecuteMultiplayerTestAsync` (StudioTestService, `tools/playtest/StationTeamQA`) | PASS: frost/lifts/roles/warehouse — все DONE (на коде `70d532f`/`fc1f741`) |
-| Play-проверки Угорь/Маяк | Play-прогоны в Studio | PASS (частично): Угорь — свет/локомоция/Lunge→Kill→Hub; Маяк — Peek→Kill→Hub; остальное NOT RUN |
+| Play-проверки Угорь/Маяк/Котельщик/Архив | Play-прогоны в Studio | PASS (частично): Угорь — свет/локомоция/Lunge→Kill→Hub; Маяк — Peek→Kill→Hub; Котельщик — патруль/Run→Kill→Hub; Архив — патруль 62.2 с/Listen 1.63 с/Finisher-переход; остальное NOT RUN |
 
 ## 7. План следующего прогона
 
 1. Кооп-серия закрыта (frost/lifts/roles/warehouse — DONE); при правках `src/` — повторный прогон затронутых режимов.
 2. Проверить в живом UI повторное открытие пломбы после `ClampFail`/`closeSealSession` (keypad/промпт); поднять дефолт `bootTimeout` в QA-документации.
 3. Плейс-прогон облака: RadioTowerStage строится на старте (`b589c8f`), заодно проверить прод-путь анимаций (BLOCKED → нужен publish).
-4. Одиночный Play NOT RUN контента: Угорь (оглушение через CoolingShock / серверный QA-вход, Finisher-камера, плавание без удержания CFrame), Маяк (оглушение, стена/узкий проход, светлые кадры Peek/RunStart, парная VictimKill-камера), Котельщик, Дом, Архив, полный бой босса, финал/новогодняя комната.
+4. Одиночный Play NOT RUN контента: Угорь (оглушение через CoolingShock / серверный QA-вход, Finisher-камера, плавание без удержания CFrame), Маяк (оглушение, стена/узкий проход, светлые кадры Peek/RunStart, парная VictimKill-камера), Котельщик (BoilerHorn, стены/решётки, кадр удара, проверка `KfsVictimId`), Архив (Stunned, стена/узкий проход, release/Hub, Listen→Hunt в State, `KfsVictimId`/клип Kill в Patrol, парная камера), Дом (Linekeeper: окна/пролаз/петарды/уникальное убийство), полный бой босса/победа, финал/новогодняя комната.
 5. Мобильный прогон (Device Simulator), FPS/профайлер/сетевые задержки, сквозной матч.
 6. Подтвердить права AnimationId через дашборд; решить `Listener.luau` / `RequestStreamAroundAsync`.
 7. Видеогалерея: переснять в окружении с рабочим `video_capture` (сейчас BLOCKED).
