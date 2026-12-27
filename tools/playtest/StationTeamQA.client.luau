@@ -94,7 +94,6 @@ if snapshots ~= nil then
 end
 
 local function decrypt(): string
-	local ui = (gui :: any).WarehouseMinigameUI
 	local untilTime = os.clock() + 19
 	local lastKey = ""
 	local lastAt = 0
@@ -134,16 +133,9 @@ local function decrypt(): string
 			key = ("Signal:%d"):format(cell)
 		end
 		if cell > 0 and (key ~= lastKey or os.clock() - lastAt > 1.5) then
-			local ready = true
-			if mode == "Signal" then
-				local button = ui.DecryptPanel.ChannelsBox:FindFirstChild("Cell_" .. cell)
-				ready = ui.DecryptPanel.Visible and button ~= nil and button.Text == "+"
-			end
-			if ready then
-				lastKey = key
-				lastAt = os.clock()
-				minigame:FireServer({ Action = "DecryptTap", Channel = cell })
-			end
+			lastKey = key
+			lastAt = os.clock()
+			minigame:FireServer({ Action = "DecryptTap", Channel = cell })
 		end
 		task.wait(0.04)
 	end
