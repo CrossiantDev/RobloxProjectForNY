@@ -260,6 +260,7 @@ Boss66Config.Overload = {
 	PowerNodesRequired = { 2, 2, 3 },
 	Phase3HoldWindowSeconds = 14,
 	Phase3TeamSyncSeconds = 2.0,
+	Phase3AliveMarginSeconds = 1.0,
 	ActionCooldownSeconds = 0.2,
 	NodeCooldownSeconds = 0.75,
 	RelayDebounceSeconds = 0.6,

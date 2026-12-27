@@ -549,9 +549,7 @@ local function startFinale(rehearsal: boolean)
 	else
 		_finaleStarted = true
 		_rehearsalUntil = 0
-		if observerId then
-			autoAssignRoles()
-		end
+		autoAssignRoles()
 	end
 	RoundLifecycle.Close()
 	ElevatorService.Abort()

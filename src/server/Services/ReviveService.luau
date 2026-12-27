@@ -130,7 +130,14 @@ local function allDowned(): boolean
 	return anyPlayer
 end
 
+local function bossFightOwnsWipe(): boolean
+	return Workspace:GetAttribute("Boss66Active") == true
+end
+
 local function checkAllDowned()
+	if bossFightOwnsWipe() then
+		return
+	end
 	if _pendingRun == RoundLifecycle.Id() or not allDowned() then
 		return
 	end
@@ -150,6 +157,9 @@ local function checkAllDowned()
 			return
 		end
 		_pendingRun = nil
+		if bossFightOwnsWipe() then
+			return
+		end
 		for _, member in team do
 			if member.Parent == Players and not _frozenUntil[member] then
 				return
@@ -343,7 +353,9 @@ function ReviveService.Start()
 			end
 			checkAllDowned()
 			local now = RoundClock.Now()
-			local wipe = ReviveService.IsAllDownedPending() and allDowned()
+			local wipe = not bossFightOwnsWipe()
+				and ReviveService.IsAllDownedPending()
+				and allDowned()
 			for player, deadline in _frozenUntil do
 				local left = math.max(0, math.ceil(deadline - now))
 				if wipe then

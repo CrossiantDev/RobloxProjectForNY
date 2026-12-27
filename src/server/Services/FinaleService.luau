@@ -299,14 +299,16 @@ local function canOpenGift(player: Player, roleKey: FriendKey): boolean
 	if player:GetAttribute("IsSpectatorHost") then
 		return false
 	end
-	if PultConfig.IsAdminPlayer(player) then
+	local owner = _rolePlayer[roleKey]
+	if owner == player then
 		return true
 	end
-	local owner = _rolePlayer[roleKey]
-	if owner == nil then
-		return false
+	-- Admins may only open unassigned, still-closed boxes; a playing admin
+	-- must not consume a gift assigned to another player.
+	if PultConfig.IsAdminPlayer(player) then
+		return owner == nil and _openedGifts[roleKey] ~= true
 	end
-	return owner == player
+	return false
 end
 
 local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey)
@@ -959,6 +961,9 @@ function FinaleService.Start()
 	end)
 
 	local function bindPlayerRole(player: Player)
+		if player:GetAttribute("IsSpectatorHost") == true then
+			return
+		end
 		_serviceTrove:Connect(player:GetAttributeChangedSignal("StoryRole"), function()
 			refreshActiveGiftBoxes()
 		end)
@@ -966,7 +971,9 @@ function FinaleService.Start()
 	end
 
 	for _, p in ipairs(Players:GetPlayers()) do
-		bindPlayerRole(p)
+		if p:GetAttribute("IsSpectatorHost") ~= true then
+			bindPlayerRole(p)
+		end
 	end
 	_serviceTrove:Connect(Players.PlayerAdded, function(player: Player)
 		bindPlayerRole(player)

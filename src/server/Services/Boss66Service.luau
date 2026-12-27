@@ -5,6 +5,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
@@ -132,6 +133,20 @@ local function getTeamPlayers(): { Player }
 	return team
 end
 
+local function isInsideArena(position: Vector3): boolean
+	local coords = Boss66Config.Coordinates
+	local center = coords.BossArena
+	local radius = coords.BossArenaDiameter * 0.5 + 4
+	local dx = position.X - center.X
+	local dz = position.Z - center.Z
+	if dx * dx + dz * dz > radius * radius then
+		return false
+	end
+	local minY = coords.BossArenaFloorY - 10
+	local maxY = coords.BossArenaCeilingY + 10
+	return position.Y >= minY and position.Y <= maxY
+end
+
 local function isParticipantAlive(player: Player): boolean
 	if player.Parent ~= Players or Carry.Has(player) or ReviveService.IsDowned(player) then
 		return false
@@ -141,7 +156,14 @@ local function isParticipantAlive(player: Player): boolean
 		return false
 	end
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	return hum ~= nil and hum.Health > 0
+	if hum == nil or hum.Health <= 0 then
+		return false
+	end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return false
+	end
+	return isInsideArena(root.Position)
 end
 
 local function getAliveParticipants(): { Player }
@@ -152,6 +174,40 @@ local function getAliveParticipants(): { Player }
 		end
 	end
 	return alive
+end
+
+local function pruneParticipants(): number
+	local team = getTeamPlayers()
+	for index = #_participants, 1, -1 do
+		local player = _participants[index]
+		if player.Parent ~= Players or table.find(team, player) == nil then
+			table.remove(_participants, index)
+			Carry.Cancel(player)
+		end
+	end
+	return #_participants
+end
+
+local function getPhaseNodesRequired(phaseDef: Boss66Config.PhaseDef?): number
+	if phaseDef == nil then
+		return 0
+	end
+	if phaseDef.Index == 3 then
+		local aliveCount = #getAliveParticipants()
+		if aliveCount > 0 and aliveCount < phaseDef.NodesRequired then
+			return aliveCount
+		end
+	end
+	return phaseDef.NodesRequired
+end
+
+local function getPhase3WindowSeconds(aliveCount: number): number
+	if aliveCount >= Boss66Config.TeamSize then
+		return Boss66Config.Overload.Phase3TeamSyncSeconds
+	end
+	local perNode = Boss66Config.Prompts.PowerNodeHold + Boss66Config.Overload.NodeCooldownSeconds
+	local scaled = aliveCount * perNode + Boss66Config.Overload.Phase3AliveMarginSeconds
+	return math.min(scaled, Boss66Config.Overload.Phase3HoldWindowSeconds)
 end
 
 local function allParticipantsDowned(): boolean
@@ -211,7 +267,7 @@ local function buildState(): { [string]: any }
 		MaxHp = Boss66Config.Phases[1].HpStart,
 		Nodes = { _nodes[1] == true, _nodes[2] == true, _nodes[3] == true },
 		Relays = { _relays[1] == true, _relays[2] == true, _relays[3] == true },
-		NodesRequired = if phaseDef ~= nil then phaseDef.NodesRequired else 0,
+		NodesRequired = getPhaseNodesRequired(phaseDef),
 		Phase3WindowEndsAt = if _phase3WindowEndsAt
 			then RoundClock.ToServerTime(_phase3WindowEndsAt)
 			else nil,
@@ -428,10 +484,8 @@ local function handleNodeRequest(player: Player, index: number): boolean
 		nodePart:SetAttribute("Activated", true)
 	end
 	if _phase == 3 then
-		local teamSize = math.min(#getTeamPlayers(), Boss66Config.TeamSize)
-		local windowSeconds = if teamSize >= Boss66Config.TeamSize
-			then Boss66Config.Overload.Phase3TeamSyncSeconds
-			else Boss66Config.Overload.Phase3HoldWindowSeconds
+		local aliveCount = math.max(1, #getAliveParticipants())
+		local windowSeconds = getPhase3WindowSeconds(aliveCount)
 		if _phase3WindowEndsAt == nil or now > _phase3WindowEndsAt then
 			_phase3WindowEndsAt = now + windowSeconds
 		end
@@ -442,7 +496,7 @@ local function handleNodeRequest(player: Player, index: number): boolean
 		NodeIndex = index,
 		ByName = player.DisplayName,
 		NodesActive = countActiveNodes(),
-		NodesRequired = phaseDef.NodesRequired,
+		NodesRequired = getPhaseNodesRequired(phaseDef),
 		Phase = _phase,
 	}
 	if _phase == 3 and countActiveNodes() >= 3 then
@@ -627,13 +681,14 @@ local function handleOverloadRequest(player: Player): boolean
 		return false
 	end
 	local activeNodes = countActiveNodes()
-	if activeNodes < phaseDef.NodesRequired then
+	local nodesRequired = getPhaseNodesRequired(phaseDef)
+	if activeNodes < nodesRequired then
 		sendState({
 			Event = "ActionDenied",
 			Reason = string.format(
 				"Нужно энергоузлов: %d/%d",
 				activeNodes,
-				phaseDef.NodesRequired
+				nodesRequired
 			),
 		})
 		return false
@@ -1356,6 +1411,10 @@ local function startMonitorLoop()
 			if not _active or trove ~= _cycleTrove then
 				break
 			end
+			if pruneParticipants() == 0 then
+				Boss66Service.Abort()
+				break
+			end
 			local now = RoundClock.Now()
 			if _phase3WindowEndsAt ~= nil and now >= _phase3WindowEndsAt then
 				_phase3WindowEndsAt = nil
@@ -1626,8 +1685,34 @@ local function evacuateParticipantsToRoom(participants: { Player })
 	Workspace:SetAttribute("Boss66ArenaActive", false)
 end
 
+local function returnParticipantToArena(player: Player)
+	if not _active or table.find(_participants, player) == nil then
+		return
+	end
+	local char = player.Character
+	if char == nil then
+		return
+	end
+	ReviveService.RevivePlayer(player)
+	Carry.Cancel(player)
+	local landing = getArenaLandingPositions(1)[1]
+	char:PivotTo(CFrame.new(landing))
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if root ~= nil and root:IsA("BasePart") then
+		root.Anchored = false
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+	_nodeCooldown[player] = nil
+	_relayDebounce[player] = nil
+end
+
 local function beginFight()
 	if not _trapTriggered then
+		return
+	end
+	if pruneParticipants() == 0 then
+		Boss66Service.Abort()
 		return
 	end
 	wireScenePrompts()
@@ -1657,6 +1742,21 @@ function Boss66Service.SetVictoryCallback(callback: (() -> ())?)
 	_onVictory = callback
 end
 
+local function canTriggerTrap(player: Player): boolean
+	if player.Parent ~= Players or player:GetAttribute("IsSpectatorHost") == true then
+		return false
+	end
+	local team = getTeamPlayers()
+	if #team == 0 or table.find(team, player) == nil then
+		return false
+	end
+	-- Studio keeps the QA entry point from Act1-3; live traps are Finale-only.
+	if not RunService:IsStudio() and GameStateService.GetCurrentPhase() ~= "Finale" then
+		return false
+	end
+	return true
+end
+
 function Boss66Service.TriggerTrap(player: Player): boolean
 	if RoundClock.IsPaused() then
 		return false
@@ -1667,12 +1767,19 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 	if player == nil or player.Parent ~= Players then
 		return false
 	end
+	if not canTriggerTrap(player) then
+		return false
+	end
 	if ReviveService.IsDowned(player) then
 		return false
 	end
 	local now = RoundClock.Now()
 	local last = _trapCooldown[player]
 	if last ~= nil and now - last < Boss66Config.Trap.PromptCooldownSeconds then
+		return false
+	end
+	local team = getTeamPlayers()
+	if #team == 0 then
 		return false
 	end
 	_trapCooldown[player] = now
@@ -1684,7 +1791,7 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 	end
 	_cycleTrove = Trove.new()
 	local trove = _cycleTrove
-	_participants = getTeamPlayers()
+	_participants = team
 	wireScenePrompts()
 	sendState({
 		Event = "TrapReveal",
@@ -1744,6 +1851,11 @@ function Boss66Service.Abort()
 		_cycleTrove = nil
 	end
 	restoreTrapdoors()
+	for _, player in ipairs(participants) do
+		if player.Parent == Players then
+			ReviveService.RevivePlayer(player)
+		end
+	end
 	evacuateParticipantsToRoom(participants)
 	refreshPrompts()
 	if FinaleService.CancelTrueCelebration ~= nil then
@@ -1852,6 +1964,33 @@ function Boss66Service.Start()
 	if actionEvt ~= nil then
 		_serviceTrove:Connect(actionEvt.OnServerEvent, handleClientAction)
 	end
+	local function bindParticipantLifecycle(player: Player)
+		_serviceTrove:Connect(player.CharacterAdded, function(character: Model)
+			if not _active or table.find(_participants, player) == nil then
+				return
+			end
+			task.defer(function()
+				if not _active or table.find(_participants, player) == nil then
+					return
+				end
+				if player.Character ~= character then
+					return
+				end
+				returnParticipantToArena(player)
+			end)
+		end)
+		_serviceTrove:Connect(player.CharacterRemoving, function()
+			if _active and table.find(_participants, player) ~= nil then
+				Carry.Cancel(player)
+			end
+		end)
+	end
+	for _, player in ipairs(Players:GetPlayers()) do
+		bindParticipantLifecycle(player)
+	end
+	_serviceTrove:Connect(Players.PlayerAdded, function(player: Player)
+		bindParticipantLifecycle(player)
+	end)
 	_serviceTrove:Connect(Players.PlayerRemoving, function(player: Player)
 		Carry.Cancel(player)
 		_actionCooldown[player] = nil
@@ -1862,6 +2001,9 @@ function Boss66Service.Start()
 			if _participants[index] == player then
 				table.remove(_participants, index)
 			end
+		end
+		if _active and #_participants == 0 then
+			Boss66Service.Abort()
 		end
 	end)
 	_serviceTrove:Connect(GameStateService.PhaseChanged, function(phase: string)
