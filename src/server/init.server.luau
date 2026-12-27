@@ -28,6 +28,7 @@ local ReviveService = require(script.Services.ReviveService)
 local CabinMinigameService = require(script.Services.CabinMinigameService)
 local WarehouseMinigameService = require(script.Services.WarehouseMinigameService)
 local ZoneService = require(script.Services.ZoneService)
+local RadioTowerGreybox = require(script.Util.RadioTowerGreybox)
 
 local function verifyModule(label: string, moduleInstance: Instance?)
 	assert(
@@ -66,6 +67,18 @@ end
 
 RemoteNames.EnsureRemotes()
 verifyDependencies()
+
+do
+	local ok, result = pcall(RadioTowerGreybox.EnsureBuilt)
+	if ok then
+		print("[Station66 Server] RadioTowerStage готов")
+	else
+		warn(
+			"[Station66 Server] Не удалось собрать RadioTowerStage: "
+				.. tostring(result)
+		)
+	end
+end
 
 local services = {
 	GameStateService,
