@@ -226,8 +226,15 @@ function Motion.swim(
 	elseif state.Pursuing and not avoiding and not retreat then
 		travel = math.min(travel, math.max(0, distance - reach))
 	end
-	local reserve = if backwards then reach else reach + 0.4
+	local reserve = if backwards then 0 else reach + 0.4
 	local hit = workspace:Spherecast(pos, radius, dir * (travel + reserve), state.Params)
+	local along = delta:Dot(dir)
+	local blocked = hit ~= nil
+	if blocked and lunging and along > 0 and hit.Distance + radius >= along then
+		-- Geometry at or behind the target must not clip the dash or cancel the bite.
+		blocked = false
+		hit = nil
+	end
 	if hit then
 		travel = math.min(travel, math.max(0, hit.Distance - reserve))
 		if not lunging and now >= state.AvoidUntil then
@@ -250,7 +257,7 @@ function Motion.swim(
 	if state.Target and t >= eel.Lunge then
 		Motion.dive(state, now)
 	end
-	return t >= eel.Windup and t <= eel.BiteEnd and state.Target ~= nil and not hit
+	return t >= eel.Windup and t <= eel.BiteEnd and state.Target ~= nil and not blocked
 end
 
 -- Split only the replicated copy. Keep the below-hip landing in the pose
