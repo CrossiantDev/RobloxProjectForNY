@@ -3,6 +3,7 @@
 local AnimationClipProvider = game:GetService("AnimationClipProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -12,6 +13,7 @@ local Trove = require(ReplicatedStorage.Packages.Trove)
 local AudioController = require(script.Parent.AudioController)
 local Screamer = require(script.Parent.ScreamerController)
 local FinisherCamera = require(script.Parent.Parent.Util.FinisherCamera)
+local KeyframePoseSampler = require(script.Parent.Parent.Util.KeyframePoseSampler)
 local ListenerBlackout = require(script.Parent.Parent.Util.ListenerBlackout)
 local ListenerGrab = require(script.Parent.Parent.Util.ListenerGrab)
 
@@ -182,13 +184,38 @@ function CombatFeedbackController.Start()
 		end
 	end
 	local pairedTracks: { [number]: AnimationTrack } = {}
-	local function stopPaired()
-		for _, track in pairs(pairedTracks) do
+	local pairedClips: {
+		[number]: {
+			Char: Model,
+			Clip: KeyframePoseSampler.Clip,
+			Joints: { [string]: KeyframePoseSampler.Joint },
+			Elapsed: number,
+			Duration: number,
+		},
+	} =
+		{}
+	local pairedClipCache: { [KeyframeSequence]: KeyframePoseSampler.Clip } = {}
+	local function stopPairedFor(userId: number)
+		local track = pairedTracks[userId]
+		if track ~= nil then
+			pairedTracks[userId] = nil
 			pcall(function()
 				track:Stop(0.05)
 			end)
 		end
-		table.clear(pairedTracks)
+		local entry = pairedClips[userId]
+		if entry ~= nil then
+			pairedClips[userId] = nil
+			KeyframePoseSampler.reset(entry.Joints)
+		end
+	end
+	local function stopPaired()
+		for userId in pairs(pairedTracks) do
+			stopPairedFor(userId)
+		end
+		for userId in pairs(pairedClips) do
+			stopPairedFor(userId)
+		end
 	end
 	local function playPairedClip(payload: { [string]: any })
 		local path = payload.PairedClip
@@ -202,7 +229,7 @@ function CombatFeedbackController.Start()
 		local target = Players:GetPlayerByUserId(payload.TargetUserId)
 		local char = target and target.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if target == nil or char == nil or hum == nil then
+		if target == nil or char == nil or hum == nil or hum.Health <= 0 then
 			return
 		end
 		local folder = ReplicatedStorage:FindFirstChild(folderName)
@@ -210,45 +237,94 @@ function CombatFeedbackController.Start()
 		if kfs == nil or not kfs:IsA("KeyframeSequence") then
 			return
 		end
-		local old = pairedTracks[target.UserId]
-		if old ~= nil then
-			pcall(function()
-				old:Stop(0.05)
-			end)
-		end
+		stopPairedFor(target.UserId)
+
+		-- RegisterAnimationClip is Studio-only. Keep it as the editor fast path.
 		local okId, clipId = pcall(function()
 			return AnimationClipProvider:RegisterAnimationClip(kfs)
 		end)
-		if not okId or type(clipId) ~= "string" then
-			return
-		end
-		local animator = hum:FindFirstChildOfClass("Animator")
-		if animator == nil then
-			animator = Instance.new("Animator")
-			animator.Parent = hum
-		end
-		local anim = Instance.new("Animation")
-		anim.Name = "PairedFinisher"
-		anim.AnimationId = clipId
-		local okTrack, track = pcall(function()
-			return animator:LoadAnimation(anim)
-		end)
-		anim:Destroy()
-		if not okTrack or track == nil then
-			return
-		end
-		track.Priority = Enum.AnimationPriority.Action4
-		track.Looped = false
-		track:Play(0, 1, 1)
-		pairedTracks[target.UserId] = track
-		local userId = target.UserId
-		local duration = tonumber(payload.Duration) or 3
-		task.delay(math.max(0.1, duration), function()
-			if pairedTracks[userId] == track then
-				pairedTracks[userId] = nil
+		if okId and type(clipId) == "string" then
+			local animator = hum:FindFirstChildOfClass("Animator")
+			if animator == nil then
+				animator = Instance.new("Animator")
+				animator.Parent = hum
 			end
-		end)
+			local anim = Instance.new("Animation")
+			anim.Name = "PairedFinisher"
+			anim.AnimationId = clipId
+			local okTrack, track = pcall(function()
+				return animator:LoadAnimation(anim)
+			end)
+			anim:Destroy()
+			if okTrack and track ~= nil then
+				track.Priority = Enum.AnimationPriority.Action4
+				track.Looped = false
+				track:Play(0, 1, 1)
+				pairedTracks[target.UserId] = track
+				local userId = target.UserId
+				local duration = tonumber(payload.Duration) or 3
+				task.delay(math.max(0.1, duration), function()
+					if pairedTracks[userId] == track then
+						pairedTracks[userId] = nil
+					end
+				end)
+				return
+			end
+		end
+
+		-- Production: sample the KeyframeSequence onto the victim's R15 joints.
+		local clip = pairedClipCache[kfs]
+		if clip == nil then
+			local okParse, parsed = pcall(KeyframePoseSampler.parse, kfs)
+			if not okParse or parsed == nil or next(parsed.Tracks) == nil then
+				return
+			end
+			clip = parsed
+			pairedClipCache[kfs] = clip
+		end
+		local joints = KeyframePoseSampler.collectR15Joints(char, clip.Tracks)
+		if next(joints) == nil then
+			return
+		end
+		local duration = math.max(0.1, tonumber(payload.Duration) or clip.Length)
+		pairedClips[target.UserId] = {
+			Char = char,
+			Clip = clip,
+			Joints = joints,
+			Elapsed = 0,
+			Duration = duration,
+		}
+		KeyframePoseSampler.apply(joints, clip, 0)
 	end
+	local function samplePaired(dt: number)
+		if next(pairedClips) == nil then
+			return
+		end
+		local paused = Workspace:GetAttribute("Paused") == true
+		local finished: { number } = {}
+		for userId, entry in pairs(pairedClips) do
+			local target = Players:GetPlayerByUserId(userId)
+			local hum = if entry.Char.Parent ~= nil
+				then entry.Char:FindFirstChildOfClass("Humanoid")
+				else nil
+			if target == nil or target.Character ~= entry.Char or hum == nil or hum.Health <= 0 then
+				table.insert(finished, userId)
+			else
+				if not paused then
+					entry.Elapsed += math.clamp(dt, 0, 0.1)
+				end
+				if entry.Elapsed >= math.min(entry.Duration, entry.Clip.Length) then
+					table.insert(finished, userId)
+				else
+					KeyframePoseSampler.apply(entry.Joints, entry.Clip, entry.Elapsed)
+				end
+			end
+		end
+		for _, userId in ipairs(finished) do
+			stopPairedFor(userId)
+		end
+	end
+	_trove:Connect(RunService.RenderStepped, samplePaired)
 	local function resetFeedback()
 		clearEffects()
 		stopPaired()
@@ -295,13 +371,7 @@ function CombatFeedbackController.Start()
 		if kind == "FinisherStart" and type(payload.PairedClip) == "string" then
 			playPairedClip(payload)
 		elseif kind == "FinisherCancel" and type(payload.TargetUserId) == "number" then
-			local track = pairedTracks[payload.TargetUserId]
-			if track ~= nil then
-				pairedTracks[payload.TargetUserId] = nil
-				pcall(function()
-					track:Stop(0.05)
-				end)
-			end
+			stopPairedFor(payload.TargetUserId)
 		end
 		-- The echo belongs to the world, but sounds, camera and knockback
 		-- still belong exclusively to the victim.

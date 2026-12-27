@@ -13,6 +13,7 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local AudioController = require(script.Parent.AudioController)
+local KeyframePoseSampler = require(script.Parent.Parent.Util.KeyframePoseSampler)
 
 local ArchiveMinigameController = {}
 
@@ -56,6 +57,11 @@ local _crouchIdleFadeUntil = 0
 local _crouchIdleClosedId: string? = nil
 local _crouchIdleClosedSource: string? = nil
 local _crouchIdleClosePending = false
+local _crouchIdleProceduralClip: KeyframePoseSampler.Clip? = nil
+local _crouchIdleProceduralJoints: { [string]: KeyframePoseSampler.Joint }? = nil
+local _crouchIdleProceduralChar: Model? = nil
+local _crouchIdleProceduralConn: RBXScriptConnection? = nil
+local _crouchIdleProceduralTime = 0
 local _crouchWalkTrack: AnimationTrack? = nil
 local _crouchMoveConn: RBXScriptConnection? = nil
 local _crouchCameraConn: RBXScriptConnection? = nil
@@ -121,7 +127,52 @@ local function restoreOriginalC0()
 	table.clear(_origC0)
 end
 
+local function stopProceduralCrouchIdle()
+	if _crouchIdleProceduralConn ~= nil then
+		_crouchIdleProceduralConn:Disconnect()
+		_crouchIdleProceduralConn = nil
+	end
+	if _crouchIdleProceduralJoints ~= nil then
+		KeyframePoseSampler.reset(_crouchIdleProceduralJoints)
+	end
+	_crouchIdleProceduralTime = 0
+end
+
+local function startProceduralCrouchIdle()
+	local clip = _crouchIdleProceduralClip
+	local char = _crouchTracksChar
+	if clip == nil or char == nil or char.Parent == nil or _crouchIdleProceduralConn ~= nil then
+		return
+	end
+	if _crouchIdleProceduralChar ~= char or _crouchIdleProceduralJoints == nil then
+		_crouchIdleProceduralJoints = KeyframePoseSampler.collectR15Joints(char, clip.Tracks)
+		_crouchIdleProceduralChar = char
+	end
+	local joints = _crouchIdleProceduralJoints
+	_crouchIdleProceduralTime = 0
+	KeyframePoseSampler.apply(joints, clip, 0)
+	-- RenderStepped runs after the Animator, so the closed pose wins over the
+	-- default Animate tracks without depending on a temporary clip ID.
+	_crouchIdleProceduralConn = RunService.RenderStepped:Connect(function(dt: number)
+		if
+			not _crouchPoseApplied
+			or _crouchTracksChar ~= char
+			or char.Parent == nil
+			or _crouchIdleProceduralClip ~= clip
+		then
+			stopProceduralCrouchIdle()
+			return
+		end
+		if not Workspace:GetAttribute("Paused") then
+			_crouchIdleProceduralTime = (_crouchIdleProceduralTime + math.clamp(dt, 0, 0.1))
+				% clip.Length
+		end
+		KeyframePoseSampler.apply(joints, clip, _crouchIdleProceduralTime)
+	end)
+end
+
 local function stopCrouchIdleLoop()
+	stopProceduralCrouchIdle()
 	if _crouchIdleFadeConn ~= nil then
 		_crouchIdleFadeConn:Disconnect()
 		_crouchIdleFadeConn = nil
@@ -154,6 +205,12 @@ local function stopCrouchTracks()
 end
 
 local function startCrouchIdleLoop()
+	if _crouchIdleProceduralClip ~= nil then
+		if _crouchPoseApplied then
+			startProceduralCrouchIdle()
+		end
+		return
+	end
 	if #_crouchIdleTracks < 2 or _crouchIdleFadeConn ~= nil then
 		return
 	end
@@ -291,8 +348,24 @@ local function applyClosedCrouchIdle(char: Model, animator: Animator)
 	end
 end
 
+local function applyProceduralCrouchIdle(char: Model, clip: KeyframePoseSampler.Clip)
+	if not _crouchPoseApplied or _crouchTracksChar ~= char or char.Parent == nil then
+		return
+	end
+	_crouchIdleProceduralClip = clip
+	local walking = _crouchWalkTrack ~= nil and _crouchWalkTrack.IsPlaying
+	stopCrouchIdleLoop()
+	disposeCrouchIdleTracks()
+	if not walking then
+		startProceduralCrouchIdle()
+	end
+end
+
 local function ensureCrouchTracks(char: Model, hum: Humanoid)
-	if _crouchTracksChar == char and (#_crouchIdleTracks > 0 or _crouchWalkTrack ~= nil) then
+	if
+		_crouchTracksChar == char
+		and (#_crouchIdleTracks > 0 or _crouchWalkTrack ~= nil or _crouchIdleProceduralClip ~= nil)
+	then
 		return
 	end
 	stopCrouchTracks()
@@ -320,7 +393,7 @@ local function ensureCrouchTracks(char: Model, hum: Humanoid)
 			for _, tr in ipairs(loadCrouchIdleTracks(animator :: Animator, _crouchIdleClosedId)) do
 				table.insert(_crouchIdleTracks, tr)
 			end
-		else
+		elseif _crouchIdleProceduralClip == nil then
 			for _ = 1, 2 do
 				local ok, tr = pcall(function()
 					return (animator :: Animator):LoadAnimation(idleAnim)
@@ -341,6 +414,7 @@ local function ensureCrouchTracks(char: Model, hum: Humanoid)
 						return KeyframeSequenceProvider:GetKeyframeSequenceAsync(source)
 					end)
 					local clipId: string? = nil
+					local clip: KeyframePoseSampler.Clip? = nil
 					if okClip and kfs ~= nil then
 						local okReg, id = pcall(function()
 							closeCrouchIdleCycle(kfs)
@@ -348,17 +422,30 @@ local function ensureCrouchTracks(char: Model, hum: Humanoid)
 						end)
 						if okReg and type(id) == "string" then
 							clipId = id
+						else
+							-- RegisterAnimationClip is Studio-only. In a live game
+							-- sample the closed KeyframeSequence on the R15 rig.
+							local okParse, parsed = pcall(KeyframePoseSampler.parse, kfs)
+							if okParse and parsed ~= nil and next(parsed.Tracks) ~= nil then
+								KeyframePoseSampler.closeCycle(parsed)
+								clip = parsed
+							end
 						end
 					end
 					_crouchIdleClosePending = false
-					if clipId == nil then
-						return
+					if clipId ~= nil then
+						_crouchIdleClosedId = clipId
+						if _crouchTracksChar == trackChar and trackAnimator.Parent ~= nil then
+							applyClosedCrouchIdle(trackChar, trackAnimator)
+						end
+						_crouchIdleClosedSource = source
+					elseif clip ~= nil then
+						_crouchIdleProceduralClip = clip
+						if _crouchTracksChar == trackChar and trackAnimator.Parent ~= nil then
+							applyProceduralCrouchIdle(trackChar, clip)
+						end
+						_crouchIdleClosedSource = source
 					end
-					_crouchIdleClosedId = clipId
-					if _crouchTracksChar == trackChar and trackAnimator.Parent ~= nil then
-						applyClosedCrouchIdle(trackChar, trackAnimator)
-					end
-					_crouchIdleClosedSource = source
 				end)
 			end
 		end
@@ -391,7 +478,7 @@ local function syncCrouchTrackMotion(speed: number)
 		if _crouchWalkTrack ~= nil and _crouchWalkTrack.IsPlaying then
 			_crouchWalkTrack:Stop(0.12)
 		end
-		if #_crouchIdleTracks >= 2 then
+		if _crouchIdleProceduralClip ~= nil or #_crouchIdleTracks >= 2 then
 			startCrouchIdleLoop()
 		elseif #_crouchIdleTracks == 1 and not _crouchIdleTracks[1].IsPlaying then
 			_crouchIdleTracks[1]:Play(0.12)
