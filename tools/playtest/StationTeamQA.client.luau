@@ -191,6 +191,32 @@ local function removeClamps(): string
 	)
 end
 
+local function clampOne(): string
+	local panel = (gui :: any).WarehouseMinigameUI.LockpickPanel
+	local bar = panel.ClampSection.BarTrack
+	local untilTime = os.clock() + 6
+	while os.clock() < untilTime do
+		if current.Carrying then
+			return "carrying"
+		end
+		if current.ClampId and panel.Visible then
+			local delta = bar.Cursor.Position.X.Scale
+				- bar.GreenZone.Position.X.Scale
+				- bar.GreenZone.Size.X.Scale / 2
+			if math.abs(delta) < 0.065 then
+				minigame:FireServer({
+					Action = "ClampAttempt",
+					ClampId = current.ClampId,
+					Hit = false,
+				})
+				return "attempted"
+			end
+		end
+		RunService.RenderStepped:Wait()
+	end
+	return "no attempt"
+end
+
 local function act(action: string, data: any): string
 	if action == "Leave" then
 		tests:LeaveTest()
@@ -281,6 +307,8 @@ local function act(action: string, data: any): string
 		return decrypt()
 	elseif action == "Clamps" then
 		return removeClamps()
+	elseif action == "ClampOne" then
+		return clampOne()
 	elseif action == "SealUI" then
 		local panel = (gui :: any).WarehouseMinigameUI.LockpickPanel
 		return if not panel.Visible

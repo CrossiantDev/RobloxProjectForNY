@@ -162,25 +162,37 @@ local function warehouseTest(list: { Player })
 		task.wait(3.2)
 	end
 	local function solve(p: Player, decoder: Player, dispatcher: Player)
-		send(decoder, { Action = "OpenDecrypt" })
-		local result = rpc(decoder, "Decode")
-		assert(result == "decoded", result)
-		local code = field(decoder, "CrateCode")
-		check(code == warehouse.GetActiveCode() and #code == 3, "coordinator reads three digits")
-		check(
-			rpc(p, "NoCode", code) == "private" and rpc(dispatcher, "NoCode", code) == "private",
-			"runner and dispatcher cannot read seal"
-		)
-		send(p, { Action = "SubmitCode", Code = code })
-		check(
-			rpc(p, "SealUI") == "clamps" and field(decoder, "ClampId") == "nil",
-			"clamp state private"
-		)
-		local clamps = rpc(p, "Clamps")
-		if clamps ~= "carrying" then
-			record(clamps)
+		for i = 1, 6 do
+			if p:GetAttribute("IsCarryingCargo") == true then
+				break
+			end
+			send(decoder, { Action = "OpenDecrypt" })
+			local result = rpc(decoder, "Decode")
+			assert(result == "decoded", result)
+			local code = field(decoder, "CrateCode")
+			if i == 1 then
+				check(
+					code == warehouse.GetActiveCode() and #code == 3,
+					"coordinator reads three digits"
+				)
+				check(
+					rpc(p, "NoCode", code) == "private"
+						and rpc(dispatcher, "NoCode", code) == "private",
+					"runner and dispatcher cannot read seal"
+				)
+			end
+			send(p, { Action = "SubmitCode", Code = code })
+			if i == 1 then
+				check(
+					rpc(p, "SealUI") == "clamps" and field(decoder, "ClampId") == "nil",
+					"clamp state private"
+				)
+			end
+			local r = rpc(p, "ClampOne")
+			record("clamp cycle " .. i .. " " .. tostring(r))
+			task.wait(0.35)
 		end
-		check(clamps == "carrying", "three client-timed clamps")
+		check(p:GetAttribute("IsCarryingCargo") == true, "three co-op clamp cycles")
 		assert(p:GetAttribute("IsCarryingCargo"), "no cargo")
 		check(field(p, "RouteTarget") ~= "nil", "return route available")
 	end
