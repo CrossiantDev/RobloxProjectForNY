@@ -9,7 +9,10 @@ end
 event:FireServer(-1, "boot")
 task.delay(0.3, function()
 	local ok, info = pcall(function()
-		return "isStudio=" .. tostring(RunService:IsStudio()) .. " args=" .. tostring(typeof(game:GetService("StudioTestService"):GetTestArgs()))
+		return "isStudio="
+			.. tostring(RunService:IsStudio())
+			.. " args="
+			.. tostring(typeof(game:GetService("StudioTestService"):GetTestArgs()))
 	end)
 	event:FireServer(-1, if ok then info else ("infoerr " .. tostring(info)))
 end)
@@ -45,17 +48,27 @@ local lastBeat = -1
 local beatClock: { [string]: any } = {}
 local radioAction = if names ~= nil then safeEvent(names.Events.RadioTowerAction) else nil
 local radioState = if names ~= nil then safeEvent(names.Events.RadioTowerStateChanged) else nil
-table.insert(diag, "ev=" .. tostring(minigame ~= nil) .. "," .. tostring(snapshots ~= nil) .. "," .. tostring(radioAction ~= nil) .. "," .. tostring(radioState ~= nil))
+table.insert(
+	diag,
+	"ev="
+		.. tostring(minigame ~= nil)
+		.. ","
+		.. tostring(snapshots ~= nil)
+		.. ","
+		.. tostring(radioAction ~= nil)
+		.. ","
+		.. tostring(radioState ~= nil)
+)
 if radioState ~= nil then
 	radioState.OnClientEvent:Connect(function(data)
-	if data.Ended then
-		drive = false
-		lastBeat = -1
-		beatClock = {}
-	elseif data.BeatOrigin then
-		beatClock = data
-	end
-end)
+		if data.Ended then
+			drive = false
+			lastBeat = -1
+			beatClock = {}
+		elseif data.BeatOrigin then
+			beatClock = data
+		end
+	end)
 end
 RunService.Heartbeat:Connect(function()
 	if drive and beatClock.OnPump and not workspace:GetAttribute("Paused") then
@@ -82,8 +95,8 @@ end
 
 local function decrypt(): string
 	local ui = (gui :: any).WarehouseMinigameUI
-	local untilTime = os.clock() + 18
-	local last = -1
+	local untilTime = os.clock() + 19
+	local lastKey = ""
 	local lastAt = 0
 	while os.clock() < untilTime do
 		if current.CanSeeCode then
@@ -92,11 +105,42 @@ local function decrypt(): string
 		if not current.DecryptOpen then
 			return "closed"
 		end
-		local cell = current.DecryptGreen
-		if cell and cell > 0 and (last ~= cell or os.clock() - lastAt > 1.5) then
-			local button = ui.DecryptPanel.ChannelsBox:FindFirstChild("Cell_" .. cell)
-			if ui.DecryptPanel.Visible and button and button.Text == "+" then
-				last = cell
+		local mode = tostring(current.DecryptMode or "Signal")
+		local cell = 0
+		local key = ""
+		if mode == "Sequence" then
+			local seq = current.DecryptSeqCells
+			local progress = tonumber(current.DecryptProgress) or 0
+			if typeof(seq) == "table" then
+				cell = tonumber(seq[progress + 1]) or 0
+			end
+			key = ("Sequence:%d:%d"):format(progress, cell)
+		elseif mode == "Relays" then
+			local state = current.DecryptRelayState
+			local target = current.DecryptRelayTarget
+			local mismatch = 0
+			if typeof(state) == "table" and typeof(target) == "table" then
+				for i = 1, #target do
+					if state[i] ~= target[i] then
+						cell = i
+						mismatch = state[i] or 0
+						break
+					end
+				end
+			end
+			key = ("Relays:%d:%d"):format(cell, mismatch)
+		else
+			cell = tonumber(current.DecryptGreen) or 0
+			key = ("Signal:%d"):format(cell)
+		end
+		if cell > 0 and (key ~= lastKey or os.clock() - lastAt > 1.5) then
+			local ready = true
+			if mode == "Signal" then
+				local button = ui.DecryptPanel.ChannelsBox:FindFirstChild("Cell_" .. cell)
+				ready = ui.DecryptPanel.Visible and button ~= nil and button.Text == "+"
+			end
+			if ready then
+				lastKey = key
 				lastAt = os.clock()
 				minigame:FireServer({ Action = "DecryptTap", Channel = cell })
 			end
