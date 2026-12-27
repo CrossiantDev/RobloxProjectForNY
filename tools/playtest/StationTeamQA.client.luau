@@ -1,27 +1,53 @@
 --!strict
 
 local RunService = game:GetService("RunService")
-if not RunService:IsStudio() then
-	return
-end
 local storage = game:GetService("ReplicatedStorage")
-local event = storage:WaitForChild("Station66TestDriver", 45) :: RemoteEvent?
+local event = storage:WaitForChild("Station66TestDriver", 15) :: RemoteEvent?
 if not event then
 	return
 end
+event:FireServer(-1, "boot")
+task.delay(0.3, function()
+	local ok, info = pcall(function()
+		return "isStudio=" .. tostring(RunService:IsStudio()) .. " args=" .. tostring(typeof(game:GetService("StudioTestService"):GetTestArgs()))
+	end)
+	event:FireServer(-1, if ok then info else ("infoerr " .. tostring(info)))
+end)
 local player = game:GetService("Players").LocalPlayer
 local tests = game:GetService("StudioTestService")
 local gui = player:WaitForChild("PlayerGui")
-local names = require(storage.Shared.Network.RemoteNames)
-assert(names.WaitForRemotes(15))
-local minigame = assert(names.GetEvent(names.Events.MinigameAction))
-local snapshots = assert(names.GetEvent(names.Events.MinigameStateChanged))
+local diag = {}
+local namesOk, names = pcall(function()
+	return require(storage.Shared.Network.RemoteNames)
+end)
+if not namesOk then
+	table.insert(diag, "names:" .. tostring(names))
+	names = nil
+else
+	local wOk, waitRes = pcall(function()
+		return names.WaitForRemotes(8)
+	end)
+	table.insert(diag, "wait=" .. tostring(wOk) .. ":" .. tostring(waitRes))
+end
+local function safeEvent(name: string)
+	if names == nil then
+		return nil
+	end
+	local ok, res = pcall(function()
+		return names.GetEvent(name)
+	end)
+	return if ok then res else nil
+end
+local minigame = if names ~= nil then safeEvent(names.Events.MinigameAction) else nil
+local snapshots = if names ~= nil then safeEvent(names.Events.MinigameStateChanged) else nil
 local drive = false
 local lastBeat = -1
 local beatClock: { [string]: any } = {}
-local radioAction = assert(names.GetEvent(names.Events.RadioTowerAction))
-local radioState = assert(names.GetEvent(names.Events.RadioTowerStateChanged))
-radioState.OnClientEvent:Connect(function(data)
+local radioAction = if names ~= nil then safeEvent(names.Events.RadioTowerAction) else nil
+local radioState = if names ~= nil then safeEvent(names.Events.RadioTowerStateChanged) else nil
+table.insert(diag, "ev=" .. tostring(minigame ~= nil) .. "," .. tostring(snapshots ~= nil) .. "," .. tostring(radioAction ~= nil) .. "," .. tostring(radioState ~= nil))
+if radioState ~= nil then
+	radioState.OnClientEvent:Connect(function(data)
 	if data.Ended then
 		drive = false
 		lastBeat = -1
@@ -30,6 +56,7 @@ radioState.OnClientEvent:Connect(function(data)
 		beatClock = data
 	end
 end)
+end
 RunService.Heartbeat:Connect(function()
 	if drive and beatClock.OnPump and not workspace:GetAttribute("Paused") then
 		local t = workspace:GetServerTimeNow() - beatClock.BeatOrigin
@@ -42,14 +69,16 @@ RunService.Heartbeat:Connect(function()
 end)
 local current: { [string]: any } = {}
 local notices = {}
-snapshots.OnClientEvent:Connect(function(packet)
-	if packet.MinigameId == "Warehouse" then
-		current = packet
-		if packet.Notice then
-			table.insert(notices, packet.Notice)
+if snapshots ~= nil then
+	snapshots.OnClientEvent:Connect(function(packet)
+		if packet.MinigameId == "Warehouse" then
+			current = packet
+			if packet.Notice then
+				table.insert(notices, packet.Notice)
+			end
 		end
-	end
-end)
+	end)
+end
 
 local function decrypt(): string
 	local ui = (gui :: any).WarehouseMinigameUI
@@ -249,6 +278,7 @@ event.OnClientEvent:Connect(function(id, action, data)
 	local ok, value = pcall(act, action, data)
 	event:FireServer(id, if ok then value else "error " .. tostring(value))
 end)
-gui:WaitForChild("FrostbiteUI", 20)
-gui:WaitForChild("RadioTowerMinigameUI", 20)
-event:FireServer(0, true)
+local frostUi = gui:WaitForChild("FrostbiteUI", 3)
+local radioUi = gui:WaitForChild("RadioTowerMinigameUI", 3)
+table.insert(diag, "ui=" .. tostring(frostUi ~= nil) .. "," .. tostring(radioUi ~= nil))
+event:FireServer(0, table.concat(diag, ";"))

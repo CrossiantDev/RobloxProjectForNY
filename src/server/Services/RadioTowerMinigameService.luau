@@ -3648,17 +3648,36 @@ function RadioTowerMinigameService.Start()
 				false,
 				"Все участники покинули Реакторный блок."
 			)
-		elseif
-			_active
-			and wasField
-			and #_fieldPlayers == 0
-			and not _evacuating
-			and (_phase == "InZone" or _phase == "LiftDescending")
-		then
-			evacuateFieldTeam(
-				"Выездная группа покинула зону! Эвакуация в Хаб — пройденные зоны сохранены.",
-				false
-			)
+		elseif _active then
+			if
+				wasField
+				and #_fieldPlayers == 0
+				and not _evacuating
+				and (_phase == "InZone" or _phase == "LiftDescending")
+			then
+				evacuateFieldTeam(
+					"Выездная группа покинула зону! Эвакуация в Хаб — пройденные зоны сохранены.",
+					false
+				)
+			elseif not _evacuating then
+				local anyAlive = false
+				for _, p in ipairs(_participants) do
+					if p.Parent == Players and not ReviveService.IsDowned(p) then
+						anyAlive = true
+						break
+					end
+				end
+				if not anyAlive then
+					RoundLifecycle.Delay(3.0, function()
+						if _active then
+							finishRound(
+								false,
+								"Все оставшиеся участники обморожены."
+							)
+						end
+					end)
+				end
+			end
 		end
 	end)
 end

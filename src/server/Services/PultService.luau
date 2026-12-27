@@ -239,6 +239,9 @@ end
 
 local function setPaused(paused: boolean)
 	RoundClock.SetPaused(paused)
+	if Workspace:GetAttribute("Paused") ~= paused then
+		Workspace:SetAttribute("Paused", paused)
+	end
 	if paused then
 		for _, enemy in CollectionService:GetTagged("StationEnemy") do
 			freezeActor(enemy, true)
@@ -873,7 +876,7 @@ local function handleCommand(player: Player, payload: unknown)
 		Workspace:SetAttribute("ScreamerMode", nextMode)
 		addLog("Скримеры: " .. nextMode)
 	elseif actionId == "G_PAUSE" then
-		setPaused(Workspace:GetAttribute("Paused") ~= true)
+		setPaused(not RoundClock.IsPaused())
 	elseif actionId == "G_PANIC" then
 		for _, p in ipairs(Players:GetPlayers()) do
 			ReviveService.RevivePlayer(p)
@@ -1107,7 +1110,7 @@ function PultService.Init()
 	_initialized = true
 
 	Workspace:SetAttribute("ShiftStarted", false)
-	Workspace:SetAttribute("Paused", false)
+	Workspace:SetAttribute("Paused", RoundClock.IsPaused())
 	Workspace:SetAttribute("PressureLevel", _pressureLevel)
 	Workspace:SetAttribute("Bal_Pressure", 1.0)
 	Workspace:SetAttribute("AutoDirector", _autoDirector)

@@ -2632,7 +2632,7 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 end
 
 function WarehouseMinigameService.IsActive(): boolean
-	return _active
+	return _active and not _descending
 end
 
 function WarehouseMinigameService.GetActiveCode(): string

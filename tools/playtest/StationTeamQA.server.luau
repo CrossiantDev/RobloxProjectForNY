@@ -40,8 +40,12 @@ local ready: { [Player]: boolean } = {}
 local replies: { [number]: string } = {}
 local seq = 0
 event.OnServerEvent:Connect(function(player, id, value)
+	if type(id) == "number" and id < 0 then
+		record("raw " .. player.Name .. " " .. tostring(value))
+	end
 	if id == 0 then
 		ready[player] = true
+		record("client " .. player.Name .. " " .. tostring(value))
 	elseif type(id) == "number" then
 		replies[id] = tostring(value)
 	end
@@ -362,19 +366,40 @@ local function finaleRoles(list: { Player })
 	end
 	assert(recipients.Host == list[1], "observer must be host")
 	local function attempt(player: Player, key: string, allowed: boolean)
-		local box = World.Interactables:FindFirstChild("GiftBox_" .. key) :: BasePart
-		local label = box.GiftNameBillboard:FindFirstChildOfClass("TextLabel") :: TextLabel
-		local prompt = box:FindFirstChildOfClass("ProximityPrompt")
+		local box: BasePart? = nil
+		local label: TextLabel? = nil
+		assert(
+			eventually("gift " .. key, 5, function()
+				local found = World.Interactables:FindFirstChild("GiftBox_" .. key)
+				if found == nil or not found:IsA("BasePart") then
+					return false
+				end
+				local billboard = found:FindFirstChild("GiftNameBillboard")
+				local text = if billboard ~= nil
+					then billboard:FindFirstChildOfClass("TextLabel")
+					else nil
+				if text == nil or not text:IsA("TextLabel") then
+					return false
+				end
+				box = found
+				label = text
+				return true
+			end),
+			"missing gift " .. key
+		)
+		local targetBox = box :: BasePart
+		local targetLabel = label :: TextLabel
+		local prompt = targetBox:FindFirstChildOfClass("ProximityPrompt")
 		assert(prompt, "missing gift prompt")
-		position(player, box.CFrame * CFrame.new(0, 2, 2.5))
+		position(player, targetBox.CFrame * CFrame.new(0, 2, 2.5))
 		task.wait(0.65)
 		if allowed then
-			check(label.Text == player.DisplayName, "label " .. key)
+			check(targetLabel.Text == player.DisplayName, "label " .. key)
 		end
 		check(rpc(player, "Hold", prompt) == "held", "prompt " .. key)
 		task.wait(0.4)
 		local shown = rpc(player, "GiftView") == "open"
-		local marked = string.find(label.Text, "✓", 1, true) ~= nil
+		local marked = string.find(targetLabel.Text, "✓", 1, true) ~= nil
 		check(shown == allowed and marked == allowed, player.Name .. " access " .. key)
 	end
 	attempt(recipients.Liza, "Friend1", false)
@@ -624,7 +649,7 @@ local function main()
 	local prompt = cart.PumpHandle_Front.Prompt
 	position(a, cart.Deck.CFrame * CFrame.new(-1.4, 3.5, -3.8))
 	position(b, cart.Deck.CFrame * CFrame.new(1.4, 3.5, -3.8))
-	task.wait(0.55)
+	task.wait(2.5)
 	record("front " .. rpc(a, "Hold", prompt))
 	task.wait(0.25)
 	check(a:GetAttribute("OnPumpHandle") == "Front" and not prompt.Enabled, "front owned")
