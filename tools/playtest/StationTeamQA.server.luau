@@ -181,6 +181,11 @@ local function warehouseTest(list: { Player })
 					"runner and dispatcher cannot read seal"
 				)
 			end
+			-- В кооп-режиме после ClampAttempt сессия пломбы закрывается:
+			-- перед каждым вводом кода бегун заново открывает пломбу.
+			openBox(p)
+			task.wait(0.3)
+			check(rpc(p, "SealUI") == "keypad", "keypad ready for clamp " .. i)
 			send(p, { Action = "SubmitCode", Code = code })
 			if i == 1 then
 				check(
