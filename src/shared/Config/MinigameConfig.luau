@@ -64,13 +64,13 @@ MinigameConfig.FuseBox = {
 MinigameConfig.Warehouse = {
 	TargetDeliveries = 3,
 	CodeLength = 3,
-	CodeVisibleSeconds = 10,
+	CodeVisibleSeconds = 15,
 	DecryptGridSize = 9,
 	DecryptTapsRequired = 5,
 	DecryptLitSeconds = 1.0,
 	DecryptOffSeconds = 0.28,
 	DecryptRedChance = 0.35,
-	ClampsRequired = 3,
+	ClampsRequired = 2,
 	ClampCursorWidth = 0.035,
 	ClampSpeed = 0.98,
 	ClampZoneWidth = 0.21,
@@ -99,7 +99,7 @@ MinigameConfig.Cabin = {
 	-- Базовая скорость охлаждения (в секунду)
 	BaseHeatDecayPerSec = 1.0,
 	-- Дополнительный штраф за каждого игрока снаружи
-	ExtraHeatDecayPerPlayer = 0.18,
+	ExtraHeatDecayPerPlayer = 0.10,
 	-- Прирост тепла от одного полена
 	WoodHeatGain = 32,
 	-- Порог «холодно» — ниже него игроки мёрзнут (при потухшей или почти пустой печке)
@@ -138,7 +138,7 @@ MinigameConfig.Cabin = {
 	WindowsByPlayerCount = {
 		[1] = 3,
 		[2] = 4,
-		[3] = 5,
+		[3] = 4,
 		[4] = 6,
 	},
 	RewardTokens = 100,
@@ -164,7 +164,7 @@ MinigameConfig.Archive = {
 	BumpDetectRange = 4.6,
 	MonsterPatrolSpeed = 9.8,
 	MonsterInvestigateSpeed = 14.8,
-	MonsterHuntSpeed = 17.2,
+	MonsterHuntSpeed = 15.8,
 	RewardTokens = 95,
 	LossBaseTokens = 12,
 	LossTokensPerClue = 14,

@@ -600,6 +600,45 @@ local function getWindowByIndex(index: number): WindowState?
 	return nil
 end
 
+local function syncActiveWindowsToPlayerCount(): boolean
+	if not _active then
+		return false
+	end
+	local desired = CABIN_CFG.WindowsByPlayerCount[math.clamp(#_participants, 1, 4)] or 3
+	local quota = math.min(desired, #_windows)
+	local activeWindows: { WindowState } = {}
+	for _, w in ipairs(_windows) do
+		if w.Active then
+			table.insert(activeWindows, w)
+		end
+	end
+	if quota >= #activeWindows then
+		return false
+	end
+	-- Оставляем окно-цель монстра и самые заколоченные окна, остальные отключаем
+	table.sort(activeWindows, function(a, b)
+		local aTarget = a.Index == _targetWindowIndex
+		local bTarget = b.Index == _targetWindowIndex
+		if aTarget ~= bTarget then
+			return aTarget
+		end
+		if a.BoardsCount ~= b.BoardsCount then
+			return a.BoardsCount > b.BoardsCount
+		end
+		return a.Index < b.Index
+	end)
+	for i = quota + 1, #activeWindows do
+		local w = activeWindows[i]
+		w.Active = false
+		w.BoardsCount = 0
+		refreshWindowBoardVisuals(w)
+		if w.RepairPrompt ~= nil then
+			w.RepairPrompt.Enabled = false
+		end
+	end
+	return true
+end
+
 local function getNearestAliveParticipant(fromPos: Vector3): Player?
 	local best: Player? = nil
 	local bestDist = math.huge
@@ -1293,9 +1332,6 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	})
 
 	local tickStep = 0.25
-	local heatDecayPerPlayer = CABIN_CFG.BaseHeatDecayPerSec
-		+ CABIN_CFG.ExtraHeatDecayPerPlayer * math.max(0, #playersList - 1)
-
 	_roundTrove:Add(task.spawn(function()
 		while _active do
 			RoundClock.Wait(tickStep)
@@ -1323,6 +1359,8 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			local dMult = if typeof(decayAttr) == "number" then decayAttr else 1.0
 
 			_elapsedSeconds += tickStep
+			local heatDecayPerPlayer = CABIN_CFG.BaseHeatDecayPerSec
+				+ CABIN_CFG.ExtraHeatDecayPerPlayer * math.max(0, #_participants - 1)
 			_furnaceHeat = math.max(0, _furnaceHeat - heatDecayPerPlayer * pMult * dMult * tickStep)
 			updateFurnaceVisuals(_furnaceRef, _furnaceHeat)
 
@@ -1740,6 +1778,8 @@ function CabinMinigameService.Start()
 		end
 		if #_participants == 0 then
 			finishRound(false, "Все участники покинули дом")
+		elseif syncActiveWindowsToPlayerCount() then
+			broadcastState(nil)
 		end
 	end)
 end
