@@ -296,6 +296,13 @@ local function releasePostHold(player: Player)
 	end
 end
 
+local function releaseAllPostHolds()
+	for _, p in ipairs(_participants) do
+		releasePostHold(p)
+	end
+	table.clear(_postHolds)
+end
+
 local function applyPostHold(player: Player)
 	if not _active or _briefing or _descending or _breached then
 		return
@@ -1756,6 +1763,7 @@ local function handleRunnerLethal(player: Player, token: any): boolean
 				return
 			end
 			_roleTransitionHold = false
+			releaseAllPostHolds()
 			broadcastState({
 				TransitionPhase = "FadeOut",
 				RoleTransitionHold = false,
@@ -1892,15 +1900,10 @@ local function onWarehouseCharacterAdded(player: Player, char: Model)
 		if spawn ~= nil and root ~= nil and root:IsA("BasePart") then
 			char:PivotTo(spawn.CFrame + Vector3.new(0, 3, 0))
 		end
-		if role == "Runner" then
-			if hum ~= nil and hum:IsA("Humanoid") then
-				hum.Health = hum.MaxHealth
-			end
-			hookCharacter(player, char)
-		else
-			applyPostHold(player)
-			hookCharacter(player, char)
+		if role == "Runner" and hum ~= nil and hum:IsA("Humanoid") then
+			hum.Health = hum.MaxHealth
 		end
+		hookCharacter(player, char)
 	end)
 end
 
@@ -2397,7 +2400,6 @@ local function handleClientAction(player: Player, payload: unknown)
 		if targetSpawn ~= nil and targetSpawn:IsA("BasePart") and player.Character ~= nil then
 			player.Character:PivotTo(targetSpawn.CFrame + Vector3.new(0, 3, 0))
 		end
-		applyPostHold(player)
 		hookCharacter(player, player.Character)
 
 		broadcastState({
@@ -2490,6 +2492,7 @@ local function handleDropoff(player: Player)
 					return
 				end
 				_roleTransitionHold = false
+				releaseAllPostHolds()
 				broadcastState({
 					TransitionPhase = "FadeOut",
 					RoleTransitionHold = false,
@@ -2570,7 +2573,6 @@ local function handleParticipantRemoved(leavingPlayer: Player)
 		if point and player.Character and not ReviveService.IsDowned(player) then
 			player.Character:PivotTo(point.CFrame + Vector3.new(0, 3, 0))
 		end
-		applyPostHold(player)
 		hookCharacter(player, player.Character)
 	end
 	local function replacement(): Player?
@@ -2764,6 +2766,7 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	end
 	_briefing = false
 	WarehouseLives.EndBriefing()
+	releaseAllPostHolds()
 	broadcastState(nil)
 
 	MonsterService.SetWarehouseMode(true)
