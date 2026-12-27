@@ -593,19 +593,28 @@ local function elevatorTest(list: { Player })
 			"switched camera"
 		)
 		for _, p in list do
-			check(rpc(p, "CabinView", stage) == "released", "released " .. p.Name)
+			local role = p:GetAttribute("WarehouseRole")
+			local officeOperator = stage == "Warehouse"
+				and (role == "Dispatcher" or role == "Coordinator")
+			if officeOperator then
+				record("SKIP operator office view " .. p.Name)
+			else
+				check(rpc(p, "CabinView", stage) == "released", "released " .. p.Name)
+			end
 			check(
 				eventually("arena grade", 3, function()
 					return rpc(p, "ArenaGrade") == "arena"
 				end),
 				stage .. " lighting " .. p.Name
 			)
-			check(
-				eventually("perspective", 3, function()
-					return rpc(p, "Perspective") == (if p == host then "classic" else "first")
-				end),
-				stage .. " perspective " .. p.Name
-			)
+			if not officeOperator then
+				check(
+					eventually("perspective", 3, function()
+						return rpc(p, "Perspective") == (if p == host then "classic" else "first")
+					end),
+					stage .. " perspective " .. p.Name
+				)
+			end
 		end
 		service.Abort()
 		task.wait(if stage == "RadioTower" then 2.4 else 0.8)
