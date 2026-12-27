@@ -342,7 +342,7 @@ function CameraFeed.Create(viewport: ViewportFrame, scope: any): Kit
 				dirtyFromStream = true
 			end
 		end)
-		feedScope:Connect(whWatch.DescendantRemoved, function(inst: Instance)
+		feedScope:Connect(whWatch.DescendantRemoving, function(inst: Instance)
 			if not destroyed and currentIndex > 0 and inst:IsA("BasePart") then
 				dirtyFromStream = true
 				forceCacheRefresh = true
