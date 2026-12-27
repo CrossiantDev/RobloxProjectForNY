@@ -91,16 +91,16 @@ local function updateZoneBadge(zoneName: unknown, inHub: unknown, arena: string?
 		_zoneLabel.Text = ZONE_LABELS[arena]
 		return
 	end
+	if Workspace:GetAttribute("Boss66ArenaActive") == true then
+		_zoneLabel.Text = "АРЕНА ДЕЖУРНОГО №66"
+		_zoneLabel.TextColor3 = Color3.fromRGB(179, 38, 30)
+		return
+	end
 	if typeof(zoneName) == "string" and ZONE_LABELS[zoneName] ~= nil then
 		_zoneLabel.Text = ZONE_LABELS[zoneName]
 		_zoneLabel.TextColor3 = if zoneName == "Zone_HubLobby"
 			then Color3.fromRGB(27, 58, 107)
 			else Color3.fromRGB(179, 38, 30)
-		return
-	end
-	if Workspace:GetAttribute("Boss66ArenaActive") == true then
-		_zoneLabel.Text = "АРЕНА ДЕЖУРНОГО №66"
-		_zoneLabel.TextColor3 = Color3.fromRGB(179, 38, 30)
 		return
 	end
 	if inHub == false then
@@ -147,6 +147,15 @@ local function bindArenaHud(player: Player, gui: PlayerGui)
 			end
 		end
 		updateZoneBadge(player:GetAttribute("CurrentZone"), player:GetAttribute("InHub"), arena)
+		local bossActive = Workspace:GetAttribute("Boss66ArenaActive") == true
+		local inAnyMinigame = arena ~= nil or bossActive
+		local hudGui = gui:FindFirstChild("HUD_Mobile")
+		if hudGui ~= nil then
+			local tokCard = hudGui:FindFirstChild("TokensCard")
+			if tokCard ~= nil and tokCard:IsA("GuiObject") then
+				tokCard.Visible = not inAnyMinigame
+			end
+		end
 	end
 	for _, key in
 		{
@@ -161,6 +170,8 @@ local function bindArenaHud(player: Player, gui: PlayerGui)
 		_trove:Connect(player:GetAttributeChangedSignal(key), refresh)
 	end
 	_trove:Connect(Workspace:GetAttributeChangedSignal("FinaleActive"), refresh)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66ArenaActive"), refresh)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("TrueFinaleActive"), refresh)
 	-- ItemController builds its widgets after HudController.Start.
 	_trove:Connect(gui.ChildAdded, function(child: Instance)
 		if child.Name == "ItemsHudUI" then
@@ -185,43 +196,25 @@ local function setupTopbar(playerGui: PlayerGui)
 
 	-- Give the scenery back after a short briefing. Tapping "Цель" pins the card.
 	local preview = _trove:Extend()
-	local pin = false
-	local function render(active: boolean)
+	local function render(_active: boolean)
 		if _objectiveCard then
-			_objectiveCard.Visible = active
-				and not _warehouseMode
-				and not Workspace:GetAttribute("ActiveRound")
+			_objectiveCard.Visible = false
 		end
 	end
 	local function showBriefly()
-		local inRound = Workspace:GetAttribute("ActiveRound") ~= nil or _warehouseMode
-		objectiveIcon:setEnabled(not inRound)
+		objectiveIcon:setEnabled(false)
 		preview:Clean()
-		if inRound or playerGui:FindFirstChild("IntroCreditsUI") then
-			render(false)
-			return
-		end
-		objectiveIcon:select("StationBriefing")
-		render(true)
-		if not pin then
-			preview:Add(task.delay(7, function()
-				objectiveIcon:deselect()
-				render(false)
-			end))
-		end
+		render(false)
 	end
-	objectiveIcon:bindEvent("selected", function(_, source)
-		if source ~= "StationBriefing" then
-			pin = true
-			preview:Clean()
-		end
-		render(true)
+	objectiveIcon:bindEvent("selected", function()
+		preview:Clean()
+		render(false)
 	end)
 	objectiveIcon:bindEvent("deselected", function()
-		pin = false
 		render(false)
 	end)
 	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), showBriefly)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66ArenaActive"), showBriefly)
 	_trove:Connect(playerGui.ChildRemoved, function(child)
 		if child.Name == "IntroCreditsUI" then
 			showBriefly()

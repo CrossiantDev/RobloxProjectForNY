@@ -643,23 +643,11 @@ local function updateSpectatorCamera()
 	end
 end
 
-local function showNotice(text: string, isAlert: boolean)
-	if _noticeLabel == nil then
-		return
+local function showNotice(_text: string, _isAlert: boolean)
+	-- Hints are voiced by Dezhurny; keep HUD free of floating text banners.
+	if _noticeLabel ~= nil then
+		_noticeLabel.Visible = false
 	end
-	_noticeSeq += 1
-	local seq = _noticeSeq
-	_noticeLabel.Text = text
-	_noticeLabel.BackgroundColor3 = if isAlert then PALETTE.RedDark else PALETTE.Glass
-	if _noticeStroke ~= nil then
-		_noticeStroke.Color = if isAlert then PALETTE.SovietRed else PALETTE.PineGreen
-	end
-	_noticeLabel.Visible = true
-	task.delay(4.0, function()
-		if _noticeSeq == seq and _noticeLabel ~= nil then
-			_noticeLabel.Visible = false
-		end
-	end)
 end
 
 local function refreshKeypadDisplay()
@@ -793,6 +781,7 @@ local function buildGui(playerGui: PlayerGui)
 
 	local statusLbl = Instance.new("TextLabel")
 	statusLbl.Name = "StatusLabel"
+	statusLbl.Visible = false
 	statusLbl.Position = UDim2.fromScale(0.04, 0.72)
 	statusLbl.Size = UDim2.fromScale(0.92, 0.22)
 	statusLbl.BackgroundColor3 = PALETTE.Amber

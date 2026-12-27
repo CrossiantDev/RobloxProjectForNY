@@ -135,20 +135,12 @@ local function setAmbient(key: string?)
 	end
 end
 
-local function showNotice(text: string, isAlert: boolean)
-	if _noticeLbl == nil then
-		return
-	end
+local function showNotice(_text: string, _isAlert: boolean)
+	-- Hints are voiced by Dezhurny; keep HUD free of floating text banners.
 	_noticeSeq += 1
-	local seq = _noticeSeq
-	_noticeLbl.Text = text
-	_noticeLbl.BackgroundColor3 = if isAlert then Color3.fromRGB(64, 20, 18) else C.Glass
-	_noticeLbl.Visible = true
-	task.delay(3.6, function()
-		if _noticeSeq == seq and _noticeLbl ~= nil then
-			_noticeLbl.Visible = false
-		end
-	end)
+	if _noticeLbl ~= nil then
+		_noticeLbl.Visible = false
+	end
 end
 
 local function getDeskScreens(): { BasePart }

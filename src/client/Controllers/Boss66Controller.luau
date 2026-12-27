@@ -1188,43 +1188,9 @@ local function updateHud()
 	end
 
 	local nodesActive = countTrue(_nodes)
-	local relaysActive = countTrue(_relays)
 	if _objectiveLabel ~= nil then
-		if _completed then
-			_objectiveLabel.Text = "Встречайте подарки в центре зала!"
-		elseif _stunned then
-			_objectiveLabel.Text =
-				"Перегрузка активна — готовьтесь к следующей фазе!"
-		elseif _phase == 1 then
-			_objectiveLabel.Text = string.format(
-				"Энергоузлы: %d/%d → рубильник перегрузки",
-				nodesActive,
-				_nodesRequired
-			)
-		elseif _phase == 2 then
-			_objectiveLabel.Text = string.format(
-				"Реле: %d/3 · Узлы: %d/%d → рубильник",
-				relaysActive,
-				nodesActive,
-				_nodesRequired
-			)
-		elseif _phase == 3 then
-			if nodesActive >= 3 then
-				_objectiveLabel.Text = "Жмите: " .. Boss66Config.Texts.FinalButton
-			elseif _phase3EndsAt ~= nil then
-				local rem = math.max(0, math.ceil(_phase3EndsAt - Workspace:GetServerTimeNow()))
-				_objectiveLabel.Text = string.format(
-					"Узлы: %d/3 · Окно удержания: %d с",
-					nodesActive,
-					rem
-				)
-			else
-				_objectiveLabel.Text = string.format(
-					"Замкните все 3 энергоузла (%d/3)",
-					nodesActive
-				)
-			end
-		end
+		_objectiveLabel.Visible = false
+		_objectiveLabel.Text = ""
 	end
 
 	local downed = isLocalDowned()
@@ -1243,7 +1209,7 @@ local function updateHud()
 		_antivirusBtn.Visible = _active
 			and not _stunned
 			and _phase == 3
-			and nodesActive >= 3
+			and nodesActive >= _nodesRequired
 			and not downed
 	end
 end
@@ -1263,36 +1229,36 @@ local function buildGui(playerGui: PlayerGui)
 	gui.Parent = playerGui
 	_trove:Add(gui)
 
-	-- Compact top boss bar
+	-- Compact top boss bar (decluttered: hints come from Dezhurny via PA speakers)
 	local bar = Instance.new("Frame")
 	bar.Name = "BossBarFrame"
 	bar.Visible = false
 	bar.AnchorPoint = Vector2.new(0.5, 0)
 	bar.Position = UDim2.fromScale(0.5, 0.015)
-	bar.Size = UDim2.fromScale(0.62, 0.115)
+	bar.Size = UDim2.fromScale(0.44, 0.072)
 	bar.BackgroundColor3 = PALETTE.FrameBg
-	bar.BackgroundTransparency = 0.12
+	bar.BackgroundTransparency = 0.14
 	bar.BorderSizePixel = 0
 	bar.Parent = gui
 	addCorner(bar, 10)
 	addStroke(bar, PALETTE.Amber, 2)
 	local barSize = Instance.new("UISizeConstraint")
-	barSize.MaxSize = Vector2.new(560, 84)
+	barSize.MaxSize = Vector2.new(420, 52)
 	barSize.Parent = bar
 	_bossBarFrame = bar
 
 	local title = Instance.new("TextLabel")
 	title.Name = "BossTitle"
-	title.Position = UDim2.fromScale(0.03, 0.06)
-	title.Size = UDim2.fromScale(0.76, 0.34)
+	title.Position = UDim2.fromScale(0.03, 0.08)
+	title.Size = UDim2.fromScale(0.74, 0.42)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.Code
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.TextScaled = true
 	title.TextColor3 = PALETTE.Cream
-	title.Text = "ДЕЖУРНЫЙ №66 · ИМПОРТНЫЙ ВИРУС"
+	title.Text = "ДЕЖУРНЫЙ №66"
 	title.Parent = bar
-	addTextConstraint(title, 10, 17)
+	addTextConstraint(title, 10, 16)
 	_titleLabel = title
 
 	-- 3 phase pips top-right
@@ -1300,8 +1266,8 @@ local function buildGui(playerGui: PlayerGui)
 	for i = 1, 3 do
 		local pip = Instance.new("Frame")
 		pip.Name = "PhasePip_" .. tostring(i)
-		pip.Position = UDim2.fromScale(0.81 + (i - 1) * 0.06, 0.13)
-		pip.Size = UDim2.fromScale(0.048, 0.22)
+		pip.Position = UDim2.fromScale(0.80 + (i - 1) * 0.062, 0.16)
+		pip.Size = UDim2.fromScale(0.048, 0.26)
 		pip.BackgroundColor3 = PALETTE.Steel
 		pip.BorderSizePixel = 0
 		pip.Parent = bar
@@ -1311,8 +1277,8 @@ local function buildGui(playerGui: PlayerGui)
 
 	local hpTrack = Instance.new("Frame")
 	hpTrack.Name = "HpTrack"
-	hpTrack.Position = UDim2.fromScale(0.03, 0.44)
-	hpTrack.Size = UDim2.fromScale(0.94, 0.20)
+	hpTrack.Position = UDim2.fromScale(0.03, 0.56)
+	hpTrack.Size = UDim2.fromScale(0.94, 0.30)
 	hpTrack.BackgroundColor3 = Color3.fromRGB(40, 34, 32)
 	hpTrack.BorderSizePixel = 0
 	hpTrack.Parent = bar
@@ -1329,6 +1295,7 @@ local function buildGui(playerGui: PlayerGui)
 
 	local objLbl = Instance.new("TextLabel")
 	objLbl.Name = "Objective"
+	objLbl.Visible = false
 	objLbl.Position = UDim2.fromScale(0.03, 0.68)
 	objLbl.Size = UDim2.fromScale(0.94, 0.28)
 	objLbl.BackgroundTransparency = 1
@@ -1489,6 +1456,34 @@ local function applySnapshot(data: { [string]: any })
 	end
 end
 
+local _clawSeq = 0
+
+local function applyPhaseArenaLighting(phaseIndex: number)
+	local map = Workspace:FindFirstChild(Boss66Config.Scene.MapName)
+	local arena = if map ~= nil then map:FindFirstChild(Boss66Config.Scene.ArenaName) else nil
+	if arena == nil then
+		return
+	end
+	local targetRed = if phaseIndex <= 0
+		then 0
+		elseif phaseIndex == 1 then 0.55
+		elseif phaseIndex == 2 then 1.05
+		else 1.55
+	for _, d in ipairs(arena:GetDescendants()) do
+		if
+			d:IsA("PointLight")
+			and d.Parent ~= nil
+			and string.sub(d.Parent.Name, 1, 13) == "EmergencyRed_"
+		then
+			TweenService:Create(
+				d,
+				TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+				{ Brightness = targetRed }
+			):Play()
+		end
+	end
+end
+
 local function handleStateEvent(payload: unknown)
 	if typeof(payload) ~= "table" then
 		return
@@ -1512,19 +1507,18 @@ local function handleStateEvent(payload: unknown)
 	elseif ev == "PlayersFalling" then
 		AudioController.PlaySfx("MonsterGrowl", { VolumeScale = 0.35 })
 	elseif ev == "FightStart" or ev == "PhaseChanged" then
+		_clawSeq += 1
 		tryBindCrt()
 		ensureBossRigIdle(true)
+		applyPhaseArenaLighting(_phase)
 		local mode = if _phase == 1 then modes.Angry else modes.Glitch
 		applyCrtMode(mode)
 	elseif ev == "NodeActivated" then
 		AudioController.PlaySfx("TurbineSyncLock", { VolumeScale = 0.55 })
-		if typeof(data.Line) == "string" then
-			showBanner(data.Line, PALETTE.GlowGreen, 4.0)
-		end
 	elseif ev == "RelayToggled" then
 		AudioController.PlaySfx("BreakerSnap", { VolumeScale = 0.5 })
 	elseif ev == "ActionDenied" and typeof(data.Reason) == "string" then
-		showBanner(data.Reason, PALETTE.WarnYellow, 2.8)
+		AudioController.PlaySfx("ButtonClick", { VolumeScale = 0.45 })
 	elseif ev == "Telegraph" then
 		local attack = data.Attack
 		local dur = if typeof(data.Duration) == "number" then data.Duration else 1.4
@@ -1538,13 +1532,22 @@ local function handleStateEvent(payload: unknown)
 			and typeof(data.Position) == "Vector3"
 		then
 			if attack == "ClawGrabThrow" then
+				_clawSeq += 1
+				local mySeq = _clawSeq
+				local myPhase = _phase
 				local preWarn = if typeof(data.PreTelegraphSeconds) == "number"
 					then data.PreTelegraphSeconds
 					else 0
 				if preWarn > 0 then
 					local animStart = data.StartedAt
 					task.delay(preWarn, function()
-						if Workspace:GetAttribute("Boss66Active") == true then
+						if
+							_clawSeq == mySeq
+							and _active
+							and not _stunned
+							and _phase == myPhase
+							and Workspace:GetAttribute("Boss66Active") == true
+						then
 							playBossRigAnim("ClawGrabThrow", false, false, animStart)
 						end
 					end)

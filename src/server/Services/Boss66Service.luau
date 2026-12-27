@@ -203,10 +203,10 @@ end
 
 local function getPhase3WindowSeconds(aliveCount: number): number
 	if aliveCount >= Boss66Config.TeamSize then
-		return Boss66Config.Overload.Phase3TeamSyncSeconds
+		return math.max(Boss66Config.Overload.Phase3TeamSyncSeconds, 6.0)
 	end
 	local perNode = Boss66Config.Prompts.PowerNodeHold + Boss66Config.Overload.NodeCooldownSeconds
-	local scaled = aliveCount * perNode + Boss66Config.Overload.Phase3AliveMarginSeconds
+	local scaled = aliveCount * perNode + Boss66Config.Overload.Phase3AliveMarginSeconds + 5.0
 	return math.min(scaled, Boss66Config.Overload.Phase3HoldWindowSeconds)
 end
 
@@ -488,6 +488,9 @@ local function handleNodeRequest(player: Player, index: number): boolean
 		local windowSeconds = getPhase3WindowSeconds(aliveCount)
 		if _phase3WindowEndsAt == nil or now > _phase3WindowEndsAt then
 			_phase3WindowEndsAt = now + windowSeconds
+		end
+		if countActiveNodes() >= getPhaseNodesRequired(phaseDef) then
+			_phase3WindowEndsAt = math.max(_phase3WindowEndsAt or 0, now + 10.0)
 		end
 	end
 	refreshPrompts()
