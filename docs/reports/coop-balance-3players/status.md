@@ -31,9 +31,11 @@
 | `frost` | 2p | **DONE (PASS)** | все PASS |
 | `lifts` | 4p | **DONE (PASS)** | distribution anch=false, office view SKIP, Cabin/Archive, финальная поездка, host follows/switch riders, midnight cancels paused lift |
 | `warehouse` | 4p | **DONE (PASS)** | расшифровка 3 режимов, three co-op clamp cycles, доставка, ротация, carrier departure, соло-фолбэк, завершение, награда |
-| `roles` | 4p | **FAILED 1** | `FAIL prompt Friend1` — первая попытка не-владельца Liza: Hold не вернул «held»; `PASS Player3 access Friend1`, все label/prompt/access для владельцев PASS; не observer mode; вероятно `prompt.Enabled=false`/тайминг или xfail QA-ожидания у не-владельца; не перепроверялось (QA-скрипты удалены после серии) |
+| `roles` | 4p | **DONE (PASS)** | повторный прогон (`54` с) после синка Rojo и фикса стриминга `FinaleService`: все label/prompt/access PASS |
+| `roles3plus1` | 4p | **DONE (PASS)** | новый целевой тест (`45` с): ровно 3 подарка `Friend1..3`, `host drift 0.00`, `IsSpectatorHost = true`, отказ чужим и наблюдателю, сводка `3/3`, пульт ведущего и чистое управление PASS |
+| `warehouse` (новый баланс) | 4p | **DONE (PASS)** | повторный прогон (`2м 20с`) на синхронизированном `MinigameConfig` (`ClampsRequired = 2`, `CodeVisibleSeconds = 15`): 2 цикла зажимов, отказ просроченного кода через `15.6` с, доставка, ротация и завершение PASS |
 
-**Studio после регрессии:** Edit; QA-скрипты удалены из Studio и `src`; python остановлен; синк: 12 изменённых файлов в Studio Edit совпали с диском (через инъекцию — Rojo не доставлял).
+**Studio после серии (v491):** Edit; QA-скрипты удалены из Studio и `src`; `Rojo 7.7.1` подключён (`localhost:34872`), `106/106` скриптов совпадают побайтово со Studio Edit, runtime `MinigameConfig` подтверждён в Play (`15 / 2 / 0.10 / 4 / 15.8`).
 
 ## Что остаётся
 

@@ -285,6 +285,30 @@ local function act(action: string, data: any): string
 		return if subject and subject.Parent then subject.Parent.Name else "none"
 	elseif action == "GiftView" then
 		return if (gui :: any).FinaleGiftUI.GiftModal.Visible then "open" else "closed"
+	elseif action == "FinaleUi" then
+		local panel = gui:FindFirstChild("PultAdminUI")
+		local panelOn = false
+		if panel ~= nil and panel:IsA("ScreenGui") then
+			panelOn = panel.Enabled
+		end
+		local fadeGui = gui:FindFirstChild("TrueFinaleFadeUI")
+		local fade = if fadeGui ~= nil then fadeGui:FindFirstChild("TransitionFade") else nil
+		local fadeOn = false
+		if fade ~= nil and fade:IsA("Frame") then
+			fadeOn = fade.Visible and fade.BackgroundTransparency < 0.5
+		end
+		local giftUi = gui:FindFirstChild("FinaleGiftUI")
+		local modal = if giftUi ~= nil then giftUi:FindFirstChild("GiftModal") else nil
+		local modalOn = false
+		if modal ~= nil and modal:IsA("Frame") then
+			modalOn = modal.Visible
+		end
+		return "panel="
+			.. tostring(panelOn)
+			.. ";fade="
+			.. tostring(fadeOn)
+			.. ";modal="
+			.. tostring(modalOn)
 	elseif action == "Warehouse" then
 		minigame:FireServer(data)
 		task.wait(0.22)

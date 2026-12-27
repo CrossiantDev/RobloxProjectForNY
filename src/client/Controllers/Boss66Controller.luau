@@ -1538,7 +1538,19 @@ local function handleStateEvent(payload: unknown)
 			and typeof(data.Position) == "Vector3"
 		then
 			if attack == "ClawGrabThrow" then
-				playBossRigAnim("ClawGrabThrow", false, false, data.StartedAt)
+				local preWarn = if typeof(data.PreTelegraphSeconds) == "number"
+					then data.PreTelegraphSeconds
+					else 0
+				if preWarn > 0 then
+					local animStart = data.StartedAt
+					task.delay(preWarn, function()
+						if Workspace:GetAttribute("Boss66Active") == true then
+							playBossRigAnim("ClawGrabThrow", false, false, animStart)
+						end
+					end)
+				else
+					playBossRigAnim("ClawGrabThrow", false, false, data.StartedAt)
+				end
 			end
 			local radius = if typeof(data.Radius) == "number" then data.Radius else 11.5
 			local srcType = if typeof(data.SourceType) == "string" then data.SourceType else nil

@@ -418,6 +418,7 @@ local function createDynamicGiftBox(roleKey: FriendKey, slotIndex: number): (Mod
 	local palette = GIFT_PALETTES[((slotIndex - 1) % #GIFT_PALETTES) + 1]
 	local model = Instance.new("Model")
 	model.Name = "GiftBox_Dynamic_" .. tostring(roleKey)
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 
 	local box = Instance.new("Part")
 	box.Name = "Box"
@@ -824,6 +825,11 @@ local function teleportTeamToTrueFinale()
 						tfFloor + 3.2,
 						tfCenter.Z + 11.0
 					)
+				task.spawn(function()
+					pcall(function()
+						player:RequestStreamAroundAsync(targetPos)
+					end)
+				end)
 				char:PivotTo(CFrame.lookAt(targetPos, targetPos + Vector3.new(0, 0, -1)))
 			end
 		end

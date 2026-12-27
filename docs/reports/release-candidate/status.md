@@ -128,16 +128,6 @@
 | Линт | `selene src/` | PASS (0/0/0) |
 | Пробелы/конфликты | `git diff --check` | PASS (на каждом коммите) |
 | Кооп-тесты | `ExecuteMultiplayerTestAsync` (StudioTestService, `tools/playtest/StationTeamQA`) | регрессия 4 прогона: frost 2p, lifts 4p, warehouse 4p — PASS (DONE); roles 4p — 1 FAIL (`prompt Friend1`) |
-
-## 8. Аудит 3+1 (3 активных + админ-наблюдатель)
-
-Подробно: `docs/reports/coop-balance-3players/` (`status.md`, `issues.md`, `balance.md`, `test-matrix.md`, `playthrough.md`).
-
-- **P0 не найдено.**
-- **P1 закрыты** коммитами `47339dc` (Склад `ClampsRequired` 3→2, `CodeVisibleSeconds` 10→15; Дом окна 5→4, `ExtraHeatDecayPerPlayer` 0.18→0.10 + пересчёт при выходе; Архив `MonsterHuntSpeed` 17.2→15.8), `5beb2ee` (observer host 3+1 + фиксы Реактора, Tier2, `StunActiveMonster`, петарда, дистанция ремонта, стержень при выходе), `8f304f4` (гейты Boss66/финала, пустой состав, окно фазы 3 от живых, Abort/ревайв, `canOpenGift`/`autoAssignRoles`), `fd2cefd` (regression fix `SYS_START` threshold).
-- **Регрессия StudioTestService (4 прогона, `bootTimeout=180`):** frost 2p DONE; lifts 4p DONE; warehouse 4p DONE; roles 4p FAILED 1 — `FAIL prompt Friend1` (первая попытка не-владельца Liza: Hold не вернул «held»; `PASS Player3 access Friend1`, остальные label/prompt/access для владельцев PASS; вероятно тайминг/`prompt.Enabled` или ожидание харнесса; QA-скрипты удалены после серии, не перепроверено).
-- **Studio:** Edit; QA-скрипты удалены из Studio и `src`; python остановлен; 12 изменённых файлов в Studio Edit совпали с диском (через инъекцию — Rojo не доставлял).
-- **Остаётся:** финальный сквозной прогон 3+1 (не проводился); живой Play изменённых механик (Boss66 фазы/окно, CoolingShock втроём, петарда по Реактору, ремонт с отходом); точечный разбор `roles prompt Friend1`.
 | Play-проверки Угорь/Маяк/Котельщик/Архив | Play-прогоны в Studio | PASS (частично): Угорь — свет/локомоция/Lunge→Kill→Hub; Маяк — Peek→Kill→Hub; Котельщик — патруль/Run→Kill→Hub; Архив — патруль 62.2 с/Listen 1.63 с/Finisher-переход; остальное NOT RUN |
 | Мобильные (4 раскладки) | `StudioDeviceSimulatorService` | PASS (частично): лобби — HUD цельный, кнопки не обрезаны; динамика мини-игр/portrait/мультитач NOT RUN |
 | Производительность | Studio/Stats, 60 Hz лок | PASS (частично): база 60 fps, циклы утечек без роста Instances, ΔFPS=0 с боссом; 30/60/120 FPS, soak, мультиплеер NOT RUN |
@@ -151,3 +141,13 @@
 5. Мобильные: динамика мини-игр на Small Phone (Котельная/Архив/Реактор/Склад, ContextActionGui/CrouchButton/ProximityPrompt), portrait, мультитач, реальные устройства, проверка `DeviceSafeInsets` на вырезах; производительность: 30/60/120 FPS, MicroProfiler, soak 5–10 мин, мультиплеер, выгрузка босс-арены после возврата в вестибюль.
 6. Подтвердить права AnimationId через дашборд; решить `Listener.luau` / `RequestStreamAroundAsync`.
 7. Видеогалерея: переснять в окружении с рабочим `video_capture` (сейчас BLOCKED).
+
+## 8. Аудит 3+1 (3 активных + админ-наблюдатель)
+
+Подробно: `docs/reports/coop-balance-3players/` (`status.md`, `issues.md`, `balance.md`, `test-matrix.md`, `playthrough.md`).
+
+- **P0 не найдено.**
+- **P1 закрыты** коммитами `47339dc` (Склад `ClampsRequired` 3→2, `CodeVisibleSeconds` 10→15; Дом окна 5→4, `ExtraHeatDecayPerPlayer` 0.18→0.10 + пересчёт при выходе; Архив `MonsterHuntSpeed` 17.2→15.8), `5beb2ee` (observer host 3+1 + фиксы Реактора, Tier2, `StunActiveMonster`, петарда, дистанция ремонта, стержень при выходе), `8f304f4` (гейты Boss66/финала, пустой состав, окно фазы 3 от живых, Abort/ревайв, `canOpenGift`/`autoAssignRoles`), `fd2cefd` (regression fix `SYS_START` threshold).
+- **Регрессия StudioTestService (4 прогона, `bootTimeout=180`):** frost 2p DONE; lifts 4p DONE; warehouse 4p DONE; roles 4p FAILED 1 — `FAIL prompt Friend1` (первая попытка не-владельца Liza: Hold не вернул «held»; `PASS Player3 access Friend1`, остальные label/prompt/access для владельцев PASS; вероятно тайминг/`prompt.Enabled` или ожидание харнесса; QA-скрипты удалены после серии, не перепроверено).
+- **Studio:** Edit; QA-скрипты удалены из Studio и `src`; python остановлен; 12 изменённых файлов в Studio Edit совпали с диском (через инъекцию — Rojo не доставлял).
+- **Остаётся:** финальный сквозной прогон 3+1 (не проводился); живой Play изменённых механик (Boss66 фазы/окно, CoolingShock втроём, петарда по Реактору, ремонт с отходом); точечный разбор `roles prompt Friend1`.

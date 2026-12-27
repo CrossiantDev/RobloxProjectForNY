@@ -52,11 +52,18 @@ local tests = game:GetService("StudioTestService")
 print(tests:ExecuteMultiplayerTestAsync(4, {game="Station66-QA", mode="cart", players=4, timeout=125}))
 ```
 
-Роли в финале. Четыре клиента получают роли через пульт. Тест сверяет подписи на коробках, проверяет отказ при выборе чужой и открытие своей каждым участником.
+Роли в финале (Studio-режим с 4 играющими). Четыре клиента получают роли через пульт. Тест сверяет подписи на коробках, проверяет отказ при выборе чужой и открытие своей каждым участником.
 
 ```lua
 local tests = game:GetService("StudioTestService")
-print(tests:ExecuteMultiplayerTestAsync(4, {game="Station66-QA", mode="roles", players=4, timeout=125}))
+print(tests:ExecuteMultiplayerTestAsync(4, {game="Station66-QA", mode="roles", players=4, timeout=140, bootTimeout=165}))
+```
+
+Роли в финале 3+1 (целевой состав: 3 активных игрока + ведущий-наблюдатель). Ведущий остаётся с `IsSpectatorHost = true` и не переносится с командой; проверяются ровно 3 персональных подарка (`Friend1..3`), отказ чужим и наблюдателю, доступ ведущего к пульту, сводка `3/3` на доске, отсутствие зависшего затемнения и свободное управление.
+
+```lua
+local tests = game:GetService("StudioTestService")
+print(tests:ExecuteMultiplayerTestAsync(4, {game="Station66-QA", mode="roles3plus1", players=4, timeout=140, bootTimeout=165}))
 ```
 
 Обморожение и подмена занятого рычага. В начале два клиента, ещё два подключаются во время раунда. Тест проверяет помощь за стеной и без стены, паузу, иммунитет, самоотогрев, выход последнего стоящего участника и возврат в вестибюль.

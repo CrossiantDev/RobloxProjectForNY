@@ -947,14 +947,16 @@ local function doClawGrabThrow(phaseIndex: number, trove: any, targetPos: Vector
 	local cfg = Boss66Config.Attacks.ClawGrabThrow
 	local epoch = _attackEpoch
 	local bossOrigin = getBossOrigin()
-	local simStart = RoundClock.Now()
+	local preWarn = cfg.PreTelegraphSeconds or 0
+	local simStart = RoundClock.Now() + preWarn
 	local startedAt = RoundClock.ToServerTime(simStart)
 	sendState({
 		Event = "Telegraph",
 		Attack = "ClawGrabThrow",
 		Position = targetPos,
 		Radius = cfg.GrabRadius,
-		Duration = cfg.TelegraphSeconds,
+		Duration = preWarn + cfg.TelegraphSeconds,
+		PreTelegraphSeconds = preWarn,
 		TelegraphSeconds = cfg.TelegraphSeconds,
 		ClipDuration = cfg.DurationSeconds,
 		GrabAt = cfg.TelegraphSeconds,

@@ -227,6 +227,8 @@ Boss66Config.Attacks = {
 	},
 	ClawGrabThrow = {
 		-- The Studio marker rounds to frame 25; the source grab is at 25.5.
+		-- PreTelegraphSeconds gives mobile players a fair 1.20s total warning before grab frame 25.5.
+		PreTelegraphSeconds = 0.35,
 		TelegraphSeconds = 0.85,
 		ThrowAt = 1.5,
 		GripOffset = 0.85,

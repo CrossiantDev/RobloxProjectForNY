@@ -98,6 +98,11 @@ local function updateZoneBadge(zoneName: unknown, inHub: unknown, arena: string?
 			else Color3.fromRGB(179, 38, 30)
 		return
 	end
+	if Workspace:GetAttribute("Boss66ArenaActive") == true then
+		_zoneLabel.Text = "АРЕНА ДЕЖУРНОГО №66"
+		_zoneLabel.TextColor3 = Color3.fromRGB(179, 38, 30)
+		return
+	end
 	if inHub == false then
 		_zoneLabel.Text = "ЗА ПОРОГОМ"
 		_zoneLabel.TextColor3 = Color3.fromRGB(179, 38, 30)

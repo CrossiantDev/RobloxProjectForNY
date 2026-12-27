@@ -243,7 +243,8 @@ local function warehouseTest(list: { Player })
 	task.wait(1.3)
 	check(field(b, "CodeTimeLeft") == remaining, "timer pauses")
 	clock.SetPaused(false)
-	task.wait(10.5)
+	local mc = require(game:GetService("ReplicatedStorage").Shared.Config.MinigameConfig)
+	task.wait((mc.Warehouse.CodeVisibleSeconds or 15) + 0.6)
 	send(runner, { Action = "SubmitCode", Code = old })
 	check(
 		field(b, "CrateCode") == "???" and rpc(runner, "SealUI") == "keypad",
@@ -432,6 +433,8 @@ local function finaleRoles(list: { Player })
 			record(
 				"diag "
 					.. key
+					.. " res="
+					.. tostring(holdResult)
 					.. " enabled="
 					.. tostring(prompt.Enabled)
 					.. " parent="
@@ -453,6 +456,209 @@ local function finaleRoles(list: { Player })
 	attempt(recipients.Liza, "Friend2", true)
 	attempt(recipients.Max, "Friend3", true)
 	attempt(recipients.Host, "Host", true)
+end
+
+local function finaleRoles3Plus1(list: { Player }, host: Player, home: Vector3)
+	assert(#list == 4, "roles3plus1 needs a host and three active players")
+	local recipients: { [string]: Player } = {}
+	for _, player in list do
+		local role = player:GetAttribute("StoryRole")
+		assert(typeof(role) == "string", "missing story role")
+		recipients[role] = player
+	end
+	assert(recipients.Host == host, "observer must be host")
+	assert(host:GetAttribute("IsSpectatorHost") == true, "host must stay spectator")
+	for _, role in { "Alisa", "Liza", "Max" } do
+		local player = recipients[role]
+		assert(player ~= nil and player ~= host, "missing active role " .. role)
+	end
+	local alisa, liza, max = recipients.Alisa, recipients.Liza, recipients.Max
+	local giftSpecs = {
+		{ Key = "Friend1", Owner = alisa },
+		{ Key = "Friend2", Owner = liza },
+		{ Key = "Friend3", Owner = max },
+	}
+	local function root(p: Player): BasePart
+		return (p.Character :: Model):FindFirstChild("HumanoidRootPart") :: BasePart
+	end
+	local function findDynamicGift(key: string): BasePart?
+		local model = World:FindFirstChild("GiftBox_Dynamic_" .. key)
+		if model == nil then
+			return nil
+		end
+		local box = model:FindFirstChild("Box")
+		return if box ~= nil and box:IsA("BasePart") then box else nil
+	end
+	local function billboardLabel(box: BasePart): TextLabel?
+		local billboard = box:FindFirstChild("GiftNameBillboard")
+		if billboard == nil then
+			return nil
+		end
+		local label = billboard:FindFirstChildOfClass("TextLabel")
+		return if label ~= nil and label:IsA("TextLabel") then label else nil
+	end
+	local function dynamicGiftNames(): { string }
+		local names = {}
+		for _, child in World:GetChildren() do
+			if string.sub(child.Name, 1, 16) == "GiftBox_Dynamic_" then
+				table.insert(names, child.Name)
+			end
+		end
+		table.sort(names)
+		return names
+	end
+	local function summaryText(): string?
+		local map = World:FindFirstChild("Map")
+		local room = if map ~= nil then map:FindFirstChild("TrueFinaleRoom") else nil
+		local board = if room ~= nil then room:FindFirstChild("TrueSummaryBoard", true) else nil
+		if board == nil or not board:IsA("BasePart") then
+			return nil
+		end
+		local surface = board:FindFirstChildOfClass("SurfaceGui")
+		if surface == nil then
+			return nil
+		end
+		local label = surface:FindFirstChildOfClass("TextLabel")
+		return if label ~= nil and label:IsA("TextLabel") then label.Text else nil
+	end
+	local function controlsClear(player: Player): boolean
+		local char = player.Character
+		if char == nil then
+			return false
+		end
+		local humanoid = char:FindFirstChildOfClass("Humanoid")
+		local part = char:FindFirstChild("HumanoidRootPart")
+		if humanoid == nil or not humanoid:IsA("Humanoid") then
+			return false
+		end
+		if part == nil or not part:IsA("BasePart") then
+			return false
+		end
+		return not part.Anchored
+			and humanoid.WalkSpeed > 0
+			and humanoid.JumpHeight > 0
+			and not humanoid.PlatformStand
+			and player:GetAttribute("IsDowned") ~= true
+			and player:GetAttribute("InElevator") == nil
+	end
+
+	require(Server.Services.FinaleService).StartTrueCelebration()
+	assert(eventually("true finale 3+1", 6, function()
+		return World:GetAttribute("TrueFinaleActive") == true
+	end))
+	for _, spec in giftSpecs do
+		assert(
+			eventually("gift 3+1 " .. spec.Key, 6, function()
+				local box = findDynamicGift(spec.Key)
+				return box ~= nil and billboardLabel(box) ~= nil
+			end),
+			"missing dynamic gift " .. spec.Key
+		)
+	end
+	task.wait(0.3)
+	local names = dynamicGiftNames()
+	record("roles3plus1 gifts " .. table.concat(names, ","))
+	check(
+		#names == 3
+			and names[1] == "GiftBox_Dynamic_Friend1"
+			and names[2] == "GiftBox_Dynamic_Friend2"
+			and names[3] == "GiftBox_Dynamic_Friend3"
+			and World:FindFirstChild("GiftBox_Dynamic_Host") == nil,
+		"roles3plus1 only three dynamic gifts"
+	)
+	for _, spec in giftSpecs do
+		local box = findDynamicGift(spec.Key) :: BasePart
+		local label = billboardLabel(box) :: TextLabel
+		check(label.Text == spec.Owner.DisplayName, "roles3plus1 label " .. spec.Key)
+		local prompt = box:FindFirstChildOfClass("ProximityPrompt")
+		check(
+			prompt ~= nil and prompt.ObjectText == spec.Owner.DisplayName,
+			"roles3plus1 prompt owner " .. spec.Key
+		)
+	end
+	local hostDrift = (root(host).Position - home).Magnitude
+	record(("roles3plus1 host drift %.2f"):format(hostDrift))
+	check(hostDrift < 4, "roles3plus1 host not teleported")
+	check(host:GetAttribute("IsSpectatorHost") == true, "roles3plus1 host stays spectator")
+
+	local function attempt(player: Player, key: string, allowed: boolean)
+		local box = findDynamicGift(key)
+		assert(box ~= nil, "missing gift " .. key)
+		local label = billboardLabel(box)
+		assert(label ~= nil, "missing gift label " .. key)
+		local prompt = box:FindFirstChildOfClass("ProximityPrompt")
+		assert(prompt, "missing gift prompt " .. key)
+		local beforeText = label.Text
+		position(player, box.CFrame * CFrame.new(0, 2, 2.5))
+		task.wait(0.65)
+		local holdResult = rpc(player, "Hold", prompt)
+		if holdResult ~= "held" then
+			record(
+				"diag "
+					.. key
+					.. " "
+					.. player.Name
+					.. " res="
+					.. tostring(holdResult)
+					.. " enabled="
+					.. tostring(prompt.Enabled)
+					.. " parent="
+					.. tostring(prompt.Parent ~= nil)
+					.. " boxParent="
+					.. tostring(box.Parent ~= nil)
+					.. " char="
+					.. tostring(player.Character ~= nil)
+			)
+		end
+		check(holdResult == "held", "roles3plus1 prompt " .. key .. " " .. player.Name)
+		task.wait(0.4)
+		local shown = rpc(player, "GiftView") == "open"
+		local marked = string.find(label.Text, "✓", 1, true) ~= nil
+		check(shown == allowed and marked == allowed, player.Name .. " access " .. key)
+		if not allowed then
+			check(label.Text == beforeText, "roles3plus1 label kept " .. key)
+		end
+		root(player).Anchored = false
+	end
+
+	attempt(liza, "Friend1", false)
+	attempt(host, "Friend1", false)
+	attempt(alisa, "Friend1", true)
+	attempt(liza, "Friend2", true)
+	attempt(max, "Friend3", true)
+
+	check(host:GetAttribute("IsPultAdmin") == true, "roles3plus1 host admin flag")
+	local hostUi = rpc(host, "FinaleUi")
+	check(string.find(hostUi, "panel=true", 1, true) ~= nil, "roles3plus1 host panel access")
+	for _, spec in giftSpecs do
+		local box = findDynamicGift(spec.Key) :: BasePart
+		local label = billboardLabel(box) :: TextLabel
+		check(string.find(label.Text, "✓", 1, true) ~= nil, "roles3plus1 opened " .. spec.Key)
+	end
+	local expectedTeam = alisa.DisplayName .. ", " .. liza.DisplayName .. ", " .. max.DisplayName
+	check(
+		eventually("summary 3/3", 3, function()
+			local text = summaryText()
+			return text ~= nil
+				and string.find(text, "Подарков открыто: 3/3", 1, true) ~= nil
+				and string.find(text, "Команда: " .. expectedTeam, 1, true) ~= nil
+		end),
+		"roles3plus1 summary 3/3"
+	)
+	local summary = summaryText() or ""
+	record("roles3plus1 summary " .. string.gsub(summary, "\n", " / "))
+	check(World:FindFirstChild("GiftBox_Dynamic_Host") == nil, "roles3plus1 no host gift")
+	check(World:GetAttribute("Paused") ~= true, "roles3plus1 not paused")
+	for _, spec in giftSpecs do
+		check(controlsClear(spec.Owner), "roles3plus1 controls " .. spec.Key)
+	end
+	for _, player in list do
+		local ui = rpc(player, "FinaleUi")
+		check(
+			string.find(ui, "fade=true", 1, true) == nil,
+			"roles3plus1 fade clear " .. player.Name
+		)
+	end
 end
 
 local function elevatorTest(list: { Player })
@@ -483,6 +689,10 @@ local function elevatorTest(list: { Player })
 		end))
 		task.wait(0.5)
 		finaleRoles(list)
+		return
+	end
+	if args.mode == "roles3plus1" then
+		finaleRoles3Plus1(list, host, home)
 		return
 	end
 	local function call(stage: string, part: string)
@@ -715,7 +925,12 @@ end
 local function main()
 	local pair = boot(args.players or 2)
 	task.wait(0.7)
-	if args.mode == "lifts" or args.mode == "cart" or args.mode == "roles" then
+	if
+		args.mode == "lifts"
+		or args.mode == "cart"
+		or args.mode == "roles"
+		or args.mode == "roles3plus1"
+	then
 		elevatorTest(pair)
 		return
 	end
