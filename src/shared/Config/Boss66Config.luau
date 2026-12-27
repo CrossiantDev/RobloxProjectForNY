@@ -75,7 +75,7 @@ export type AttackMountDef = {
 -- Physical grounded attack origins in BossArena66 (center (-17, -50, -78), floor Y=-50).
 -- Server prefers live scene instances by Name and falls back to FallbackPosition if not imported yet.
 Boss66Config.AttackMounts = {
-	BossCloseZThreshold = -94,
+	BossCloseZThreshold = -82,
 	FloorHatches = {
 		{ Name = "FloorHatch_1", FallbackPosition = Vector3.new(-8.2, -50.0, -93.0), Sector = 1 },
 		{ Name = "FloorHatch_2", FallbackPosition = Vector3.new(1.4, -50.0, -74.0), Sector = 1 },
@@ -157,8 +157,8 @@ Boss66Config.Phases = {
 		HpEnd = 66,
 		NodesRequired = 2,
 		RequiresRelayReset = false,
-		AttackInterval = 6.5,
-		AttackPattern = { "ScanSweep", "TentacleSlam" },
+		AttackInterval = 5.2,
+		AttackPattern = { "TentacleSlam", "ScanSweep" },
 		IntroLine = "Дежурный №66 заражён импортным американским вирусом с дискеты США-99. Смена не сдана — смена захвачена!",
 	},
 	{
@@ -166,11 +166,11 @@ Boss66Config.Phases = {
 		Title = "Сбой 64 КБ",
 		HpStart = 66,
 		HpEnd = 33,
-		NodesRequired = 2,
+		NodesRequired = 3,
 		RequiresRelayReset = true,
-		AttackInterval = 5.5,
-		AttackPattern = { "TentacleSlam", "TentacleSlam", "SectorSurge" },
-		IntroLine = "ОШИБКА: ИМПОРТНЫЙ ВИРУС. ДИСКЕТА США-99 требует ещё данных. Сбросьте реле и включите два энергоузла.",
+		AttackInterval = 4.6,
+		AttackPattern = { "TentacleSlam", "SectorSurge", "TentacleSlam" },
+		IntroLine = "ОШИБКА: ИМПОРТНЫЙ ВИРУС. ДИСКЕТА США-99 требует ещё данных. Сбросьте реле и включите три энергоузла.",
 	},
 	{
 		Index = 3,
@@ -179,8 +179,8 @@ Boss66Config.Phases = {
 		HpEnd = 0,
 		NodesRequired = 3,
 		RequiresRelayReset = false,
-		AttackInterval = 4.6,
-		AttackPattern = { "ScanSweep", "TentacleSlam", "SectorSurge" },
+		AttackInterval = 4.0,
+		AttackPattern = { "TentacleSlam", "ScanSweep", "SectorSurge" },
 		IntroLine = "Вечная смена! Все три энергоузла — и жмите: АНТИВИРУС ГОСТ-99 · СБРОС 2027.",
 	},
 } :: { PhaseDef }
@@ -259,10 +259,13 @@ Boss66Config.Attacks = {
 Boss66Config.Overload = {
 	StunSeconds = 3.5,
 	HpDamage = 34,
-	PowerNodesRequired = { 2, 2, 3 },
+	PowerNodesRequired = { 2, 3, 3 },
+	FirstAttackDelaySeconds = 1.6,
 	Phase3HoldWindowSeconds = 14,
-	Phase3TeamSyncSeconds = 2.0,
+	Phase3TeamSyncSeconds = 6.0,
 	Phase3AliveMarginSeconds = 1.0,
+	Phase3SoloBaseMarginSeconds = 5.0,
+	Phase3PostSyncHoldSeconds = 10.0,
 	ActionCooldownSeconds = 0.2,
 	NodeCooldownSeconds = 0.75,
 	RelayDebounceSeconds = 0.6,
@@ -296,7 +299,7 @@ Boss66Config.Progress = {
 Boss66Config.Prompts = {
 	PowerNodeAction = "Включить энергоузел",
 	PowerNodeObject = "Энергоузел",
-	PowerNodeHold = 1.5,
+	PowerNodeHold = 1.8,
 	PowerNodeRange = 12,
 	RelayAction = "Переключить реле",
 	RelayObject = "Реле",
@@ -320,7 +323,7 @@ Boss66Config.Texts = {
 	VirusReveal = "Импортный американский вирус с дискеты США-99 перехватил управление. Держитесь, товарищи!",
 	OverloadLine = "Перегрузка! Реле выбивает, катушки искрят...",
 	PhaseReset = "Вся команда обморожена! Дежурный откатывает только текущую фазу.",
-	Phase3WindowExpired = "Окно удержания 14 секунд истекло — энергоузлы сброшены!",
+	Phase3WindowExpired = "Окно удержания истекло — энергоузлы сброшены!",
 	FinalButtonHint = "Все энергоузлы замкнуты! Жмите: АНТИВИРУС ГОСТ-99 · СБРОС 2027!",
 	RebootApology = "Простите, товарищи... Импортная американская дискета США-99 чуть не сорвала смену. Вирус удалён. С Новым 2027 годом!",
 	AllGiftsOpened = "Все подарки открыты! С Новым 2027 годом!",

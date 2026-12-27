@@ -66,6 +66,13 @@ local tests = game:GetService("StudioTestService")
 print(tests:ExecuteMultiplayerTestAsync(4, {game="Station66-QA", mode="roles3plus1", players=4, timeout=140, bootTimeout=165}))
 ```
 
+Полный бой босса «Дежурный №66» в составе 3+1 (3 активных игрока + ведущий-наблюдатель). Штатный запуск через `FireFakeGift`, пешее прохождение Фаз 1–3 с реальными удержаниями узлов, реле, спасением союзников, Антивирусом, переходом в `TrueFinaleRoom` и открытием 3 подарков (`3/3` без Host).
+
+```lua
+local tests = game:GetService("StudioTestService")
+print(tests:ExecuteMultiplayerTestAsync(4, {game="Station66-QA", mode="boss3plus1", players=4, timeout=155, bootTimeout=165}))
+```
+
 Обморожение и подмена занятого рычага. В начале два клиента, ещё два подключаются во время раунда. Тест проверяет помощь за стеной и без стены, паузу, иммунитет, самоотогрев, выход последнего стоящего участника и возврат в вестибюль.
 
 ```lua

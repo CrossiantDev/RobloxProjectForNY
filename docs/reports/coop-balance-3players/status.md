@@ -34,8 +34,9 @@
 | `roles` | 4p | **DONE (PASS)** | повторный прогон (`54` с) после синка Rojo и фикса стриминга `FinaleService`: все label/prompt/access PASS |
 | `roles3plus1` | 4p | **DONE (PASS)** | новый целевой тест (`45` с): ровно 3 подарка `Friend1..3`, `host drift 0.00`, `IsSpectatorHost = true`, отказ чужим и наблюдателю, сводка `3/3`, пульт ведущего и чистое управление PASS |
 | `warehouse` (новый баланс) | 4p | **DONE (PASS)** | повторный прогон (`2м 20с`) на синхронизированном `MinigameConfig` (`ClampsRequired = 2`, `CodeVisibleSeconds = 15`): 2 цикла зажимов, отказ просроченного кода через `15.6` с, доставка, ротация и завершение PASS |
+| `boss3plus1` | 4p | **DONE (PASS)** | полный 4-клиентный бой (`1м 36с`, `total = 59.6` с, `revives = 2`, `ClawGrabThrow=1 (1.20 с)`, `FloorHammer=2`, `ScanSweep=4`, `WallBlade=2`): `Host` в хабе с `IsSpectatorHost = true` и пультом, штатная победа → `TrueFinaleRoom` → 3 подарка `3/3` без Host |
 
-**Studio после серии (v491):** Edit; QA-скрипты удалены из Studio и `src`; `Rojo 7.7.1` подключён (`localhost:34872`), `106/106` скриптов совпадают побайтово со Studio Edit, runtime `MinigameConfig` подтверждён в Play (`15 / 2 / 0.10 / 4 / 15.8`).
+**Studio после серии (v500):** Edit; QA-скрипты удалены из Studio и `src`; `Rojo 7.7.1` подключён (`localhost:34872`), `106/106` скриптов совпадают побайтово со Studio Edit, `6/6` `PackageLink` Реактора целы.
 
 ## Что остаётся
 

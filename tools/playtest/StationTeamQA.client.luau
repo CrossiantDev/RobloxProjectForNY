@@ -48,6 +48,28 @@ local lastBeat = -1
 local beatClock: { [string]: any } = {}
 local radioAction = if names ~= nil then safeEvent(names.Events.RadioTowerAction) else nil
 local radioState = if names ~= nil then safeEvent(names.Events.RadioTowerStateChanged) else nil
+local bossAction = if names ~= nil then safeEvent(names.Events.Boss66Action) else nil
+local bossState = if names ~= nil then safeEvent(names.Events.Boss66StateChanged) else nil
+local bossAtks: { [string]: number } = {}
+local bossClawDur = -1
+local bossShutdown = false
+local bossReboot = false
+if bossState ~= nil then
+	bossState.OnClientEvent:Connect(function(p)
+		if typeof(p) == "table" then
+			if p.Event == "Telegraph" and typeof(p.Attack) == "string" then
+				bossAtks[p.Attack] = (bossAtks[p.Attack] or 0) + 1
+				if p.Attack == "ClawGrabThrow" and typeof(p.Duration) == "number" then
+					bossClawDur = p.Duration
+				end
+			elseif p.Event == "DefeatShutdown" then
+				bossShutdown = true
+			elseif p.Event == "Reboot2027" then
+				bossReboot = true
+			end
+		end
+	end)
+end
 table.insert(
 	diag,
 	"ev="
@@ -334,6 +356,44 @@ local function act(action: string, data: any): string
 	elseif action == "Frost" then
 		local card = (gui :: any).FrostbiteUI.Recovery
 		return tostring(card.Visible) .. " " .. card.Timer.Text
+	elseif action == "BossAction" then
+		if bossAction ~= nil then
+			bossAction:FireServer(data)
+			return "sent"
+		end
+		return "missing"
+	elseif action == "WalkTo" then
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hum == nil or hrp == nil or not hrp:IsA("BasePart") or typeof(data) ~= "Vector3" then
+			return "nochar"
+		end
+		hum:MoveTo(data)
+		local dl = os.clock() + 6.5
+		while os.clock() < dl and (hrp.Position - data).Magnitude > 8.5 do
+			if player:GetAttribute("IsDowned") == true then
+				return "downed"
+			end
+			task.wait(0.08)
+		end
+		if player:GetAttribute("IsDowned") == true then
+			return "downed"
+		end
+		return if (hrp.Position - data).Magnitude <= 11.5 then "arrived" else "far"
+	elseif action == "BossStats" then
+		local parts = {}
+		for k, v in pairs(bossAtks) do
+			table.insert(parts, k .. "=" .. tostring(v))
+		end
+		table.sort(parts)
+		return string.format(
+			"atks=[%s];claw=%.2f;sd=%s;rb=%s",
+			table.concat(parts, ","),
+			bossClawDur,
+			tostring(bossShutdown),
+			tostring(bossReboot)
+		)
 	elseif action == "Hold" then
 		if not data then
 			return "not streamed"

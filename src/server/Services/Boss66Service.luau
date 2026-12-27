@@ -202,12 +202,15 @@ local function getPhaseNodesRequired(phaseDef: Boss66Config.PhaseDef?): number
 end
 
 local function getPhase3WindowSeconds(aliveCount: number): number
+	local cfg = Boss66Config.Overload
 	if aliveCount >= Boss66Config.TeamSize then
-		return math.max(Boss66Config.Overload.Phase3TeamSyncSeconds, 6.0)
+		return cfg.Phase3TeamSyncSeconds
 	end
-	local perNode = Boss66Config.Prompts.PowerNodeHold + Boss66Config.Overload.NodeCooldownSeconds
-	local scaled = aliveCount * perNode + Boss66Config.Overload.Phase3AliveMarginSeconds + 5.0
-	return math.min(scaled, Boss66Config.Overload.Phase3HoldWindowSeconds)
+	local perNode = Boss66Config.Prompts.PowerNodeHold + cfg.NodeCooldownSeconds
+	local scaled = aliveCount * perNode
+		+ cfg.Phase3AliveMarginSeconds
+		+ cfg.Phase3SoloBaseMarginSeconds
+	return math.min(scaled, cfg.Phase3HoldWindowSeconds)
 end
 
 local function allParticipantsDowned(): boolean
@@ -490,7 +493,10 @@ local function handleNodeRequest(player: Player, index: number): boolean
 			_phase3WindowEndsAt = now + windowSeconds
 		end
 		if countActiveNodes() >= getPhaseNodesRequired(phaseDef) then
-			_phase3WindowEndsAt = math.max(_phase3WindowEndsAt or 0, now + 10.0)
+			_phase3WindowEndsAt = math.max(
+				_phase3WindowEndsAt or 0,
+				now + Boss66Config.Overload.Phase3PostSyncHoldSeconds
+			)
 		end
 	end
 	refreshPrompts()
@@ -1248,11 +1254,14 @@ local function doTentacleSlam(phaseIndex: number, trove: any)
 			targetPos = Vector3.new(root.Position.X, floorY, root.Position.Z)
 		end
 	end
-	if targetPos.Z <= Boss66Config.AttackMounts.BossCloseZThreshold then
+	_slamMountCounter += 1
+	if
+		targetPos.Z <= Boss66Config.AttackMounts.BossCloseZThreshold
+		and (_slamMountCounter % 2 == 1)
+	then
 		doClawGrabThrow(phaseIndex, trove, targetPos)
 		return
 	end
-	_slamMountCounter += 1
 	local useWall = (_slamMountCounter % 2 == 0)
 	if useWall then
 		local chosen = pickNearestMount(Boss66Config.AttackMounts.WallHatches, targetPos)
@@ -1350,8 +1359,12 @@ startAttackLoop = function(phaseIndex: number)
 		return
 	end
 	trove:Add(task.spawn(function()
+		local step = 0
 		while _active and _phase == phaseIndex and trove == _cycleTrove do
-			RoundClock.Wait(phaseDef.AttackInterval)
+			local delaySec = if step == 0
+				then (Boss66Config.Overload.FirstAttackDelaySeconds or 1.2)
+				else phaseDef.AttackInterval
+			RoundClock.Wait(delaySec)
 			if not _active or _phase ~= phaseIndex or trove ~= _cycleTrove then
 				break
 			end
@@ -1359,7 +1372,8 @@ startAttackLoop = function(phaseIndex: number)
 				continue
 			end
 			local pattern = phaseDef.AttackPattern
-			local attackName = pattern[math.random(1, #pattern)]
+			step += 1
+			local attackName = pattern[((step - 1) % #pattern) + 1]
 			runAttack(attackName, phaseIndex)
 		end
 	end))

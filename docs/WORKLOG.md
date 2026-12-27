@@ -537,3 +537,20 @@
 - **Полный непрерывный Play-бой без читов (реальный игровой VM через `FireFakeGift`):** `P1 = 39.1` с → `P2 = 13.5` с → `P3 = 8.8` с → `DefeatShutdown` + `Reboot2027` + переход (`6.1` с) → `TrueFinaleRoom` (`70.1` с суммарно, `1` обморожение, `FloorHammer=2`, `ScanSweep=2`, `WallBlade=3`, заполненная `TrueSummaryBoard`, `0` Luau-ошибок).
 - **Мобильная проверка (`Device Simulator` `iphone_7` 667×375):** снят и проверен кадр Фазы 2 (`СБРОС РЕЛЕ`, `BossBar`, `ПНС`, `АРЕНА ДЕЖУРНОГО №66`, джойстик, прыжок) — `0` перекрытий; симулятор возвращён в `default`.
 - **Проверки и сохранение:** `stylua --check`, `selene src/` (`0/0/0`), `rojo sourcemap`, `106/106` совпадение со Studio Edit, `6/6` `PackageLink` Реактора целы, `save_place` в `Edit` → TeamCreate **v494** (без публикации). Превью для телефона: `boss66_final_polish_v2.html` (6 кадров).
+
+## 2026-12-27 — 4-клиентный кооп-бой `boss3plus1` PASS, баланс атак/клешни и аудит подсказок (плейс v500)
+
+- **Новый воспроизводимый 4-клиентный тест `boss3plus1` (`tools/playtest/StationTeamQA.{server,client}.luau`, `README.md`):**
+  - Запущен через `StudioTestService:ExecuteMultiplayerTestAsync(4)` (`Player1` = Host с `IsSpectatorHost = true`, `Player2..4` = Алиса/Лиза/Макс), без подмены HP/фаз/урона — реальный `FireFakeGift`, пеший ход, удержания `PowerNodePrompt_1..3` и `OverloadLeverPrompt`, `ToggleRelay`, реальные спасения союзников, `PressAntivirus`, переход в `TrueFinaleRoom` и открытие 3 персональных подарков.
+  - **Итог `boss3plus1` 4p: DONE (PASS), `0` отказов:** `intro = 1.8` с, `P1 = 34.5` с, `P2 = 9.6` с, `P3 = 9.6` с, `outro = 5.9` с, **итого `59.6` с** (автоматизированные боты с мгновенной навигацией; для живых новичков на телефонах ожидается ~2.5–3.5 мин), `revives = 2`, `sd = true`, `rb = true`.
+  - **Атаки в естественном 3+1 бою:** `ClawGrabThrow = 1` (`1.20` с!), `FloorHammer = 2`, `ScanSweep = 4`, `WallBlade = 2` (плюс `SectorSurge` подтверждён в предыдущем прогоне `boss3plus1` и 4× в соло).
+  - **Администратор-наблюдатель:** `hostPos` не сдвинулся (`before = (2.8,9.1,12.5)`, `fight = (2.8,9.2,12.3)`), `IsSpectatorHost = true`, не обмораживался, пульт сохранён, 4-й коробки нет, на `TrueSummaryBoard` — `Подарков открыто: 3/3` и только 3 активных игрока без Host.
+- **Баланс атак и конфиг (`Boss66Config.luau`, `Boss66Service.luau`):**
+  - Найдена причина нулевого срабатывания `ClawGrabThrow` ранее: `BossCloseZThreshold = -94` лежал севернее всех энергоузлов (`Z = -88.6 / -56.8`). Порог расширен до `-82` с чередованием (`_slamMountCounter % 2 == 1`), чтобы клешня стабильно появлялась в северной половине без спама.
+  - В `startAttackLoop` заменены `math.random` на детерминированный цикл по `AttackPattern` и добавлен `FirstAttackDelaySeconds = 1.6` с (вместо ожидания полного `AttackInterval` `6.5` с до первой атаки); `AttackInterval` настроен на `5.2 / 4.6 / 4.0` с, Фаза 2 требует `3` узла + `3` реле, `PowerNodeHold = 1.8` с.
+  - Параметры Фазы 3 вынесены из хардкода в `Boss66Config.Overload` (`Phase3TeamSyncSeconds = 6.0`, `Phase3SoloBaseMarginSeconds = 5.0`, `Phase3PostSyncHoldSeconds = 10.0`), убрано устаревшее `"14 секунд"` из `Phase3WindowExpired`.
+  - Подтверждено, что `"СБОЙ 64 КБ"` на экране в Фазе 3 — одна из строк циклического `GlitchLines` в режиме `Glitch`, а не рассинхронизация.
+- **Аудит скрытых подсказок (`docs/reports/dialogue-readiness/missing-cues.md`, выполнен через OpenCode `implementer` `deepseek-v4.1-flash#high`):**
+  - Зафиксированы **63** строки (60 скрытых `Notice`/`ActionDenied`: Cabin 17, Archive 13, RadioTower 27, Boss66 3; 2 скрытые метки `Archive StatusLabel` / `Boss66 Objective`; 1 тихий отказ ремонта Реактора `>26`).
+  - **4** события уже имеют реплику Дежурного, для **59** событий реплики нет (в том числе в Реакторе есть 26 ключей `RadioTower_*` в `DialogueConfig.Hints`, но `0` вызовов `TriggerHint`).
+- **Проверки и сохранение:** `stylua --check`, `selene` (`0/0/0`), `rojo sourcemap`, `git diff --check` — PASS; `106/106` совпадение со Studio `Edit`; `QA_SERVER = false`, `QA_CLIENT = false`, `6/6` `PackageLink` Реактора целы; `save_place` в `Edit` → TeamCreate **v500** (без публикации).

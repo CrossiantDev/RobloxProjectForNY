@@ -695,6 +695,277 @@ local function elevatorTest(list: { Player })
 		finaleRoles3Plus1(list, host, home)
 		return
 	end
+	if args.mode == "boss3plus1" then
+		local arena = World:WaitForChild("Map"):WaitForChild("BossArena66")
+		local revive = require(Server.Services.ReviveService)
+		local alisa, liza, max = list[2], list[3], list[4]
+		local crew = { alisa, liza, max }
+		local downs, revives = 0, 0
+		local function findPrompt(name: string): ProximityPrompt?
+			for _, d in ipairs(arena:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Name == name then
+					return d
+				end
+			end
+			return nil
+		end
+		local function rescueIfDowned(rescuer: Player)
+			for _, mate in crew do
+				if mate ~= rescuer and revive.IsDowned(mate) then
+					local mRoot = root(mate)
+					local rp = mRoot:FindFirstChild("RevivePrompt")
+					if rp ~= nil and rp:IsA("ProximityPrompt") then
+						rpc(rescuer, "WalkTo", mRoot.Position + Vector3.new(0, 0, 2.5))
+						if rpc(rescuer, "Hold", rp) == "held" then
+							revives += 1
+						end
+					end
+				end
+			end
+		end
+		local function walkHold(p: Player, promptName: string): boolean
+			if revive.IsDowned(p) then
+				downs += 1
+				return false
+			end
+			local pr = findPrompt(promptName)
+			if pr == nil or pr.Parent == nil or not pr.Parent:IsA("BasePart") then
+				return false
+			end
+			if not pr.Enabled and string.sub(promptName, 1, 15) == "PowerNodePrompt" then
+				return true
+			end
+			local wRes = rpc(p, "WalkTo", pr.Parent.Position + Vector3.new(0, 0, 3.0))
+			if wRes == "downed" then
+				downs += 1
+				return false
+			end
+			if wRes ~= "arrived" then
+				return false
+			end
+			return rpc(p, "Hold", pr) == "held"
+		end
+
+		local hostPosBefore = root(host).Position
+		local tTrap = os.clock()
+		rpc(alisa, "BossAction", { Kind = "FireFakeGift" })
+		assert(eventually("boss3plus1 phase 1", 12, function()
+			return World:GetAttribute("Boss66Phase") == 1
+		end))
+		local tIntro = os.clock() - tTrap
+		local tFight = os.clock()
+
+		local hostPosInFight = root(host).Position
+		record(
+			string.format(
+				"boss3plus1 hostPos before=(%.1f,%.1f,%.1f) fight=(%.1f,%.1f,%.1f)",
+				hostPosBefore.X,
+				hostPosBefore.Y,
+				hostPosBefore.Z,
+				hostPosInFight.X,
+				hostPosInFight.Y,
+				hostPosInFight.Z
+			)
+		)
+		check(
+			(hostPosInFight - hostPosBefore).Magnitude < 4 and hostPosInFight.Y > 0,
+			"boss3plus1 host stays in hub"
+		)
+		check(host:GetAttribute("IsSpectatorHost") == true, "boss3plus1 host stays spectator")
+		for _, p in crew do
+			check(root(p).Position.Y < -35, "boss3plus1 crew in arena " .. p.Name)
+		end
+
+		-- Phase 1: Alisa -> Node 1, Liza -> Node 2 in parallel; Max rescues or pulls Lever
+		local p1t = os.clock()
+		local p1Deadline = os.clock() + 55
+		while World:GetAttribute("Boss66Phase") == 1 and os.clock() < p1Deadline do
+			local done1, done2 = false, false
+			task.spawn(function()
+				for _ = 1, 2 do
+					done1 = walkHold(alisa, "PowerNodePrompt_1")
+					if done1 or World:GetAttribute("Boss66Phase") ~= 1 then
+						break
+					end
+					task.wait(0.8)
+				end
+			end)
+			task.spawn(function()
+				for _ = 1, 2 do
+					done2 = walkHold(liza, "PowerNodePrompt_2")
+					if done2 or World:GetAttribute("Boss66Phase") ~= 1 then
+						break
+					end
+					task.wait(0.8)
+				end
+			end)
+			local wN = os.clock() + 14
+			while
+				os.clock() < wN
+				and (not done1 or not done2)
+				and World:GetAttribute("Boss66Phase") == 1
+			do
+				rescueIfDowned(max)
+				task.wait(0.25)
+			end
+			rescueIfDowned(alisa)
+			rescueIfDowned(liza)
+			if not walkHold(max, "OverloadLeverPrompt") then
+				walkHold(alisa, "OverloadLeverPrompt")
+			end
+			local wP = os.clock() + 5.0
+			while os.clock() < wP and World:GetAttribute("Boss66Phase") == 1 do
+				rescueIfDowned(max)
+				task.wait(0.2)
+			end
+		end
+		local p1Dur = os.clock() - p1t
+		check(World:GetAttribute("Boss66Phase") == 2, "boss3plus1 reached phase 2")
+
+		-- Phase 2: 3 relays (one per player) + 3 nodes in parallel + Lever
+		local p2t = os.clock()
+		for _ = 1, 5 do
+			if World:GetAttribute("Boss66Phase") ~= 2 then
+				break
+			end
+			rpc(alisa, "BossAction", { Kind = "ToggleRelay", Index = 1 })
+			rpc(liza, "BossAction", { Kind = "ToggleRelay", Index = 2 })
+			rpc(max, "BossAction", { Kind = "ToggleRelay", Index = 3 })
+			task.wait(0.35)
+			local done1, done2, done3 = false, false, false
+			task.spawn(function()
+				done1 = walkHold(alisa, "PowerNodePrompt_1")
+			end)
+			task.spawn(function()
+				done2 = walkHold(liza, "PowerNodePrompt_2")
+			end)
+			task.spawn(function()
+				done3 = walkHold(max, "PowerNodePrompt_3")
+			end)
+			local wN = os.clock() + 12
+			while os.clock() < wN and (not done1 or not done2 or not done3) do
+				task.wait(0.25)
+			end
+			rescueIfDowned(alisa)
+			rescueIfDowned(liza)
+			if not walkHold(max, "OverloadLeverPrompt") then
+				walkHold(alisa, "OverloadLeverPrompt")
+			end
+			local wP = os.clock() + 5.5
+			while os.clock() < wP and World:GetAttribute("Boss66Phase") == 2 do
+				rescueIfDowned(max)
+				task.wait(0.2)
+			end
+		end
+		local p2Dur = os.clock() - p2t
+		check(World:GetAttribute("Boss66Phase") == 3, "boss3plus1 reached phase 3")
+
+		-- Phase 3: all 3 nodes simultaneously by 3 players -> Antivirus lever
+		local p3t = os.clock()
+		for _ = 1, 5 do
+			if World:GetAttribute("Boss66Phase") ~= 3 then
+				break
+			end
+			local d1, d2, d3 = false, false, false
+			task.spawn(function()
+				d1 = walkHold(alisa, "PowerNodePrompt_1")
+			end)
+			task.spawn(function()
+				d2 = walkHold(liza, "PowerNodePrompt_2")
+			end)
+			task.spawn(function()
+				d3 = walkHold(max, "PowerNodePrompt_3")
+			end)
+			local wN = os.clock() + 11
+			while os.clock() < wN and (not d1 or not d2 or not d3) do
+				task.wait(0.2)
+			end
+			if d1 and d2 and d3 then
+				if not walkHold(alisa, "OverloadLeverPrompt") then
+					walkHold(liza, "OverloadLeverPrompt")
+				end
+				rpc(alisa, "BossAction", { Kind = "PressAntivirus" })
+			else
+				rescueIfDowned(alisa)
+				rescueIfDowned(liza)
+				rescueIfDowned(max)
+			end
+			local wP = os.clock() + 4.5
+			while os.clock() < wP and World:GetAttribute("Boss66Phase") == 3 do
+				task.wait(0.2)
+			end
+		end
+		local p3Dur = os.clock() - p3t
+
+		local tOut = os.clock()
+		check(
+			eventually("boss3plus1 defeated + true finale", 20, function()
+				return World:GetAttribute("Boss66Defeated") == true
+					and World:GetAttribute("TrueFinaleActive") == true
+			end),
+			"boss3plus1 true finale reached"
+		)
+		local outDur = os.clock() - tOut
+		local totalDur = os.clock() - tFight
+
+		record(
+			string.format(
+				"boss3plus1 timing intro=%.1fs p1=%.1fs p2=%.1fs p3=%.1fs outro=%.1fs total=%.1fs downs=%d revives=%d",
+				tIntro,
+				p1Dur,
+				p2Dur,
+				p3Dur,
+				outDur,
+				totalDur,
+				downs,
+				revives
+			)
+		)
+		record("boss3plus1 stats " .. rpc(alisa, "BossStats"))
+
+		-- Verify Host observer invariants + 3 personal gifts after real Boss66 victory
+		local hostPosAfter = root(host).Position
+		local hostDrift = (hostPosAfter - hostPosBefore).Magnitude
+		check(hostDrift < 4 and hostPosAfter.Y > 0, "boss3plus1 host drift after victory")
+		check(
+			host:GetAttribute("IsSpectatorHost") == true,
+			"boss3plus1 host observer after victory"
+		)
+		check(not revive.IsDowned(host), "boss3plus1 host never downed")
+		local hostUi = rpc(host, "FinaleUi")
+		check(string.find(hostUi, "panel=true", 1, true) ~= nil, "boss3plus1 host panel kept")
+
+		task.wait(1.0)
+		check(World:FindFirstChild("GiftBox_Dynamic_Host") == nil, "boss3plus1 no 4th host gift")
+		local giftPairs = {
+			{ Key = "Friend1", Owner = alisa },
+			{ Key = "Friend2", Owner = liza },
+			{ Key = "Friend3", Owner = max },
+		}
+		for _, gp in giftPairs do
+			local model = World:FindFirstChild("GiftBox_Dynamic_" .. gp.Key)
+			local box = if model ~= nil then model:FindFirstChild("Box") else nil
+			local pr = if box ~= nil then box:FindFirstChildOfClass("ProximityPrompt") else nil
+			check(pr ~= nil, "boss3plus1 gift prompt " .. gp.Key)
+			if box ~= nil and box:IsA("BasePart") and pr ~= nil then
+				position(gp.Owner, box.CFrame * CFrame.new(0, 2, 2.5))
+				task.wait(0.4)
+				check(rpc(gp.Owner, "Hold", pr) == "held", "boss3plus1 open " .. gp.Key)
+			end
+		end
+		local tf = World.Map:FindFirstChild("TrueFinaleRoom")
+		local board = if tf ~= nil then tf:FindFirstChild("TrueSummaryBoard", true) else nil
+		local sg = if board ~= nil then board:FindFirstChildOfClass("SurfaceGui") else nil
+		local lbl = if sg ~= nil then sg:FindFirstChildOfClass("TextLabel") else nil
+		local bText = if lbl ~= nil and lbl:IsA("TextLabel") then lbl.Text else ""
+		record("boss3plus1 board " .. string.gsub(bText, "\n", " / "))
+		check(
+			string.find(bText, "Подарков открыто: 3/3", 1, true) ~= nil
+				and string.find(bText, host.DisplayName, 1, true) == nil,
+			"boss3plus1 board 3/3 without host"
+		)
+		return
+	end
 	local function call(stage: string, part: string)
 		local point = World.Interactables:FindFirstChild("Start_" .. part) :: BasePart
 		position(caller, point.CFrame * CFrame.new(0, 0, 3))
@@ -930,6 +1201,7 @@ local function main()
 		or args.mode == "cart"
 		or args.mode == "roles"
 		or args.mode == "roles3plus1"
+		or args.mode == "boss3plus1"
 	then
 		elevatorTest(pair)
 		return
