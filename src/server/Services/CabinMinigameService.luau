@@ -117,6 +117,23 @@ local function isPositionInsideCabin(worldPos: Vector3): boolean
 	return false
 end
 
+local function isNearWindowInside(worldPos: Vector3): boolean
+	for _, win in ipairs(_windows) do
+		if win.Active then
+			local inPos = win.InsidePoint.Position
+			local outPos = win.OutsidePoint.Position
+			local inward = Vector3.new(inPos.X - outPos.X, 0, inPos.Z - outPos.Z)
+			local flat = Vector3.new(worldPos.X - inPos.X, 0, worldPos.Z - inPos.Z)
+			if math.abs(worldPos.Y - inPos.Y) <= 8.0 and flat.Magnitude <= 6.5 then
+				if inward.Magnitude <= 0.05 or flat:Dot(inward.Unit) >= -0.75 then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 local function isPlayerInsideCabin(player: Player): boolean
 	if #_indoorZones == 0 then
 		return true
@@ -126,7 +143,8 @@ local function isPlayerInsideCabin(player: Player): boolean
 	if root == nil or not root:IsA("BasePart") then
 		return true
 	end
-	return isPositionInsideCabin(root.Position)
+	local rootPos = root.Position
+	return isPositionInsideCabin(rootPos) or isNearWindowInside(rootPos)
 end
 
 local function isParticipant(player: Player): boolean
@@ -601,6 +619,18 @@ local function getNearestAliveParticipant(fromPos: Vector3): Player?
 	return best
 end
 
+local function allParticipantsDowned(): boolean
+	if #_participants == 0 then
+		return false
+	end
+	for _, p in ipairs(_participants) do
+		if p.Parent == Players and not ReviveService.IsDowned(p) then
+			return false
+		end
+	end
+	return true
+end
+
 local function finishRound(success: boolean, reason: string, skipTeleport: boolean?)
 	if not _active then
 		return
@@ -776,7 +806,14 @@ end
 
 function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	if _active then
-		return false, "Миниигра в доме уже идёт"
+		if not allParticipantsDowned() then
+			return false, "Миниигра в доме уже идёт"
+		end
+		finishRound(
+			false,
+			"Все игроки упали! Оборона дома провалена",
+			true
+		)
 	end
 	if
 		initiator ~= nil
@@ -1350,6 +1387,17 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				end
 			end
 
+			if allParticipantsDowned() then
+				local wiped = table.clone(_participants)
+				ReviveService.ResetAllToHub(wiped)
+				finishRound(
+					false,
+					"Все игроки упали! Оборона дома провалена",
+					true
+				)
+				break
+			end
+
 			if
 				_remainingSeconds <= 0
 				and not ReviveService.IsAllDownedPending()
@@ -1440,6 +1488,17 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 								win.OutsidePoint.Position.Z
 							)).Magnitude
 							else math.huge
+
+						if
+							mState == "Chase"
+							and distToWindow <= CabinMonsterService.WindowReach(6.5)
+							and CabinMonsterService.HasBlockedChase()
+						then
+							-- Монстр упёрся в окно/стену в погоне: возвращаем Patrol,
+							-- чтобы в этом же тике сработала ветка удара/краула по окну.
+							CabinMonsterService.ReleaseChase()
+							mState = CabinMonsterService.GetState()
+						end
 
 						if win.BoardsCount <= 0 then
 							-- Досок не осталось: идём именно к пробитому окну и потом прорываемся внутрь

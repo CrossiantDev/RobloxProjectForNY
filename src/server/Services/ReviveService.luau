@@ -108,6 +108,12 @@ local function inCurrentTeam(player: Player): boolean
 		local role = player:GetAttribute("WarehouseRole")
 		return typeof(role) == "string" and role ~= ""
 	end
+	if player:GetAttribute("InCabinMinigame") == true then
+		return true
+	end
+	if round == "Cabin" then
+		return false
+	end
 	return typeof(round) ~= "string" or player:GetAttribute("In" .. round .. "Minigame") == true
 end
 
@@ -128,6 +134,14 @@ local function checkAllDowned()
 	if _pendingRun == RoundLifecycle.Id() or not allDowned() then
 		return
 	end
+	-- Фиксируем состав команды в момент вайпа: к срабатыванию таймера
+	-- атрибуты раунда могут быть уже сброшены finishRound.
+	local team = {}
+	for _, member in Players:GetPlayers() do
+		if inCurrentTeam(member) then
+			table.insert(team, member)
+		end
+	end
 	_pendingRun = RoundLifecycle.Id()
 	_resetSeq += 1
 	local seq = _resetSeq
@@ -136,13 +150,9 @@ local function checkAllDowned()
 			return
 		end
 		_pendingRun = nil
-		if not allDowned() then
-			return
-		end
-		local team = {}
-		for _, member in Players:GetPlayers() do
-			if inCurrentTeam(member) then
-				table.insert(team, member)
+		for _, member in team do
+			if member.Parent == Players and not _frozenUntil[member] then
+				return
 			end
 		end
 		ReviveService.AllPlayersDowned:Fire()

@@ -43,6 +43,7 @@ local CABIN_PATROL_SPEED = 9.5
 local CABIN_APPROACH_SPEED = 11.8
 local CABIN_CHASE_SPEED = 13.5
 local CABIN_ATTACK_COOLDOWN = 2.8
+local CHASE_BLOCKED_TIMEOUT = 0.8
 
 local _serviceTrove = Trove.new()
 local _activeTrove: any = nil
@@ -63,6 +64,7 @@ local _teleportYardOnUnstun = false
 local _chaseTarget: Player? = nil
 local _lastKnownTargetPos: Vector3? = nil
 local _lastSeenTime = 0
+local _chaseBlockedSince = 0
 local _stunUntil = 0
 local _holdMoveUntil = 0
 local _lastAttackTime = 0
@@ -221,6 +223,20 @@ local function distXZ(a: Vector3, b: Vector3): number
 	local dx = a.X - b.X
 	local dz = a.Z - b.Z
 	return math.sqrt(dx * dx + dz * dz)
+end
+
+local function getRigScale(): number
+	local model = _monsterModel
+	if model == nil then
+		return 1
+	end
+	local ok, scale = pcall(function()
+		return model:GetScale()
+	end)
+	if ok and typeof(scale) == "number" and scale > 0 then
+		return scale
+	end
+	return 1
 end
 
 local function isPlayerTargetable(player: Player): boolean
@@ -486,7 +502,7 @@ local function performRegularAttack(target: Player)
 		if curRoot ~= nil and curRoot:IsA("BasePart") and curHum ~= nil then
 			local dist = (curRoot.Position - mRoot.Position).Magnitude
 			if
-				dist <= GameConfig.MONSTER_ATTACK_RANGE + 3.2
+				dist <= (GameConfig.MONSTER_ATTACK_RANGE + 3.2) * getRigScale()
 				and CombatGeometry.Clear(mRoot.Position, curRoot.Position, mRoot.Parent, curChar)
 			then
 				local newHealth = math.max(1, curHum.Health - GameConfig.MONSTER_ATTACK_DAMAGE)
@@ -804,7 +820,7 @@ local function performFinisher(target: Player)
 		and mRoot == _monsterRoot
 		and attackTime == _lastAttackTime
 		and isPlayerTargetable(target)
-		and (mRoot.Position - tRoot.Position).Magnitude <= GameConfig.MONSTER_ATTACK_RANGE + 3.2
+		and (mRoot.Position - tRoot.Position).Magnitude <= (GameConfig.MONSTER_ATTACK_RANGE + 3.2) * getRigScale()
 		and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mModel, char)
 	then
 		tHum.Health = 1
@@ -1166,11 +1182,12 @@ local function moveAlongPath(
 						else nil
 					if tRoot ~= nil and tRoot:IsA("BasePart") then
 						local dy = math.abs(tRoot.Position.Y - mRoot.Position.Y)
+						local rigScale = getRigScale()
 						if
 							(
 								distXZ(tRoot.Position, mRoot.Position)
-									<= GameConfig.MONSTER_ATTACK_RANGE
-								and dy <= 7.0
+									<= GameConfig.MONSTER_ATTACK_RANGE * rigScale
+								and dy <= 7.0 * rigScale
 							)
 							or (
 								RoundClock.Now() >= _directMoveBlockedUntil
@@ -1498,9 +1515,23 @@ function CabinMonsterService.ForceChase(player: Player)
 		_chaseTarget = player
 		_lastKnownTargetPos = tRoot.Position
 		_lastSeenTime = RoundClock.Now()
+		_chaseBlockedSince = 0
 		if not _combatLock and _state ~= "Stunned" then
 			setState("Chase")
 		end
+	end
+end
+
+function CabinMonsterService.HasBlockedChase(): boolean
+	return _chaseBlockedSince ~= 0
+end
+
+function CabinMonsterService.ReleaseChase()
+	_chaseBlockedSince = 0
+	_chaseTarget = nil
+	_lastKnownTargetPos = nil
+	if _active and not _combatLock and _state ~= "Stunned" then
+		setState("Patrol")
 	end
 end
 
@@ -1514,6 +1545,7 @@ function CabinMonsterService.Stun(durationSeconds: number?)
 	_stunUntil = RoundClock.Now() + dur
 	_chaseTarget = nil
 	_lastKnownTargetPos = nil
+	_chaseBlockedSince = 0
 	if _monsterHumanoid ~= nil then
 		_monsterHumanoid.WalkSpeed = 0
 	end
@@ -1532,6 +1564,7 @@ function CabinMonsterService.ResetToFarWaypoint()
 	setState("Patrol")
 	_chaseTarget = nil
 	_lastKnownTargetPos = nil
+	_chaseBlockedSince = 0
 	if #_waypoints == 0 then
 		return
 	end
@@ -1604,6 +1637,7 @@ function CabinMonsterService.Activate(
 	_teleportYardOnUnstun = false
 	_chaseTarget = nil
 	_lastKnownTargetPos = nil
+	_chaseBlockedSince = 0
 	_stunUntil = 0
 	_holdMoveUntil = 0
 	_lastAttackTime = 0
@@ -1693,15 +1727,18 @@ function CabinMonsterService.Activate(
 				local tRoot = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
 				local tHum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 				if tRoot ~= nil and tRoot:IsA("BasePart") and tHum ~= nil then
+					local now = RoundClock.Now()
+					local rigScale = getRigScale()
+					local reach = GameConfig.MONSTER_ATTACK_RANGE * rigScale
+					local verticalReach = 7.0 * rigScale
 					local dist = (tRoot.Position - mRoot.Position).Magnitude
 					local dy = math.abs(tRoot.Position.Y - mRoot.Position.Y)
-					if
-						dist <= GameConfig.MONSTER_ATTACK_RANGE
-						and dy <= 7.0
-						and RoundClock.Now() - _lastAttackTime >= CABIN_ATTACK_COOLDOWN
+					local inReach = dist <= reach and dy <= verticalReach
+					local canStrike = inReach
 						and isPlayerTargetable(target)
 						and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mRoot.Parent, char)
-					then
+					if canStrike and now - _lastAttackTime >= CABIN_ATTACK_COOLDOWN then
+						_chaseBlockedSince = 0
 						if
 							_isLinekeeper
 							or tHum.Health <= GameConfig.MONSTER_FINISHER_HP_THRESHOLD
@@ -1710,7 +1747,33 @@ function CabinMonsterService.Activate(
 						else
 							task.spawn(performRegularAttack, target)
 						end
-					elseif dist > GameConfig.MONSTER_VISION_RANGE * 1.45 then
+					elseif canStrike then
+						_chaseBlockedSince = 0
+					else
+						-- Цель в досягаемости, но между нами геометрия (стена/окно), либо
+						-- монстр упёрся в точку последней видимости: не паркуемся в Run,
+						-- короткий таймаут возвращает Patrol, где включается ветка окна.
+						local parked = inReach
+							or (
+								seen == nil
+								and _lastKnownTargetPos ~= nil
+								and distXZ(mRoot.Position, _lastKnownTargetPos) <= 5.0
+							)
+						if parked then
+							if _chaseBlockedSince == 0 then
+								_chaseBlockedSince = now
+							elseif now - _chaseBlockedSince >= CHASE_BLOCKED_TIMEOUT then
+								_chaseBlockedSince = 0
+								_chaseTarget = nil
+								_lastKnownTargetPos = nil
+								setState("Patrol")
+							end
+						else
+							_chaseBlockedSince = 0
+						end
+					end
+					if _state == "Chase" and dist > GameConfig.MONSTER_VISION_RANGE * 1.45 then
+						_chaseBlockedSince = 0
 						_chaseTarget = nil
 						_lastKnownTargetPos = nil
 						setState("Patrol")
@@ -1829,6 +1892,7 @@ function CabinMonsterService.Deactivate()
 	_combatLock = false
 	_chaseTarget = nil
 	_lastKnownTargetPos = nil
+	_chaseBlockedSince = 0
 	_moveGoal = nil
 	_moveLookTarget = nil
 	_allowDoors = false
