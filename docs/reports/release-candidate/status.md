@@ -1,7 +1,11 @@
 # Release Candidate — статус фазы RC (Station #66)
 
-**Дата обновления:** 27.12.2026 · **Ветка:** `codex/station66-playtest` · **HEAD:** `35da3fb` (предыдущие коммиты — `adf9ccc`, `fc1f741`)
-**Коммиты фазы RC:** `e5f5bbf` (прод-безопасный `KeyframePoseSampler` + fallback для CrouchIdle и `playPairedClip`), `b589c8f` (RadioTowerStage на старте сервера), `5169386` (финиш RadioTower-раунда, `Warehouse.IsActive=false` при спуске, синхронизация Paused/G_PAUSE, QA), `d953d7d`, `11955b0`, `a65e796` (release post-holds после брифинга/role-transition), `46e07df`, `997c441`, `24e4f32` (QA: все режимы decrypt), `f27ba45` (QA: ClampOne — новый код на каждый зажим), `d0ca519`, `70d532f` (QA: переоткрытие пломбы перед каждым зажимом), `a04ace8` (естественный свет и видимость Угря в Zone1_Cooling), `4864b2e` (проба укуса Угря не режется геометрией), `fc1f741` (дизангейдж Lunge + вертикальный фильтр целей Угря); `adf9ccc` (док: RC-статус с Play-результатами Угря/Маяка/Котельщика), `1a80806` (Rojo sourcemap), `35da3fb` (Linekeeper: незалипание окна/вайп-восстановление).
+**Целевой состав 3+1** — три игрока и ведущий за пультом. Вне Studio администратор всегда наблюдает. В Studio для проверки этого состава выбрать «Наблюдаю», для одиночного прогона оставить «Играю».
+
+**Открытая проверка перед выпуском** — на четырёх клиентах проверить вход ведущего до и после игроков, лифт, все раунды, возврат после поражения, босса, прямой запуск финала и три подарка. У ведущего работает пульт, позиция персонажа не меняется при командных переносах. Повторить после переподключения ведущего и выхода всех игроков. Отдельно проверить принудительное наблюдение вне Studio. Старые одиночные прогоны эту проверку не закрывают.
+
+**Дата обновления:** 27.12.2026 · **Ветка:** `codex/station66-playtest` · **HEAD:** `fd2cefd` (ранее `35da3fb`, `adf9ccc`, `fc1f741`)
+**Коммиты фазы RC:** `e5f5bbf` (прод-безопасный `KeyframePoseSampler` + fallback для CrouchIdle и `playPairedClip`), `b589c8f` (RadioTowerStage на старте сервера), `5169386` (финиш RadioTower-раунда, `Warehouse.IsActive=false` при спуске, синхронизация Paused/G_PAUSE, QA), `d953d7d`, `11955b0`, `a65e796` (release post-holds после брифинга/role-transition), `46e07df`, `997c441`, `24e4f32` (QA: все режимы decrypt), `f27ba45` (QA: ClampOne — новый код на каждый зажим), `d0ca519`, `70d532f` (QA: переоткрытие пломбы перед каждым зажимом), `a04ace8` (естественный свет и видимость Угря в Zone1_Cooling), `4864b2e` (проба укуса Угря не режется геометрией), `fc1f741` (дизангейдж Lunge + вертикальный фильтр целей Угря); `adf9ccc` (док: RC-статус с Play-результатами Угря/Маяка/Котельщика), `1a80806` (Rojo sourcemap), `35da3fb` (Linekeeper: незалипание окна/вайп-восстановление), `47339dc` (баланс под троих: Склад, Дом, Архив), `5beb2ee` (3+1 observer host + фиксы Реактора), `8f304f4` (Boss66/финал: гейты, пустой состав, окно фазы 3 от живых), `fd2cefd` (SYS_START spectate threshold `crewCount >= 3`).
 
 **Общий статус:** **PARTIAL** — прод-блокеры закрыты в коде (не проверены в опубликованной игре), кооп-тесты frost / lifts / roles / warehouse — все DONE (PASS); Угорь — Play-ядро подтверждено (почти PASS), Маяк — часть 1 подтверждена, Котельщик — полный цикл подтверждён (PARTIAL), Архив — патруль/Listen/Finisher-переход подтверждены (PARTIAL); Дом — окно/пролаз/вайп подтверждены, Finisher-механики нет (PARTIAL); мобильные (4 раскладки лобби) и производительность (базовые метрики, циклы утечек) — PARTIAL; бой босса, сквозной прогон — NOT RUN; видео — BLOCKED.
 **Гейт выхода в RC:** подтвердить прод-путь (публикация), пройти NOT RUN сценарии, права AnimationId.
@@ -15,7 +19,7 @@
 | 0 | Прод-совместимость анимаций | PARTIAL | BLOCKER/HIGH закрыты в `e5f5bbf`; прод-путь не проверен (BLOCKED); права AnimationId NOT RUN |
 | 1 | Целостность сцены в облаке (RadioTowerStage) | PARTIAL | `b589c8f`: строится на старте сервера; в облачном плейсе отдельно не перепроверено |
 | 2 | Кооп: frost (2p) | PASS | все PASS; pump legacy SKIP; thaw 25.15–25.18 с ≤34 |
-| 2 | Кооп: roles (4p) | PASS | все PASS (после перехода на `FinaleService.StartTrueCelebration`) |
+| 2 | Кооп: roles (4p) | PARTIAL | ранее DONE; регрессия после 3+1-правок: `FAIL prompt Friend1` (1 из проверок, не observer mode), точечный разбор не выполнен |
 | 2 | Кооп: lifts (4p) | PASS | все PASS; office-view SKIP для операторов |
 | 2 | Кооп: warehouse (4p) | PASS | DONE, все PASS (цикл код→зажим ×3); итог серии: frost/lifts/roles/warehouse — DONE (PASS) |
 | 2 | Угорь (ReactorUnderwater, Zone1_Cooling) | PARTIAL→почти PASS | Play: свет/локомоция/Lunge→Kill→Hub подтверждены; NOT RUN/BLOCKED: оглушение (CoolingShock), Finisher-камера, реальное плавание |
@@ -123,7 +127,17 @@
 | Форматирование | `stylua --check` | PASS (на каждом коммите) |
 | Линт | `selene src/` | PASS (0/0/0) |
 | Пробелы/конфликты | `git diff --check` | PASS (на каждом коммите) |
-| Кооп-тесты | `ExecuteMultiplayerTestAsync` (StudioTestService, `tools/playtest/StationTeamQA`) | PASS: frost/lifts/roles/warehouse — все DONE (на коде `70d532f`/`fc1f741`) |
+| Кооп-тесты | `ExecuteMultiplayerTestAsync` (StudioTestService, `tools/playtest/StationTeamQA`) | регрессия 4 прогона: frost 2p, lifts 4p, warehouse 4p — PASS (DONE); roles 4p — 1 FAIL (`prompt Friend1`) |
+
+## 8. Аудит 3+1 (3 активных + админ-наблюдатель)
+
+Подробно: `docs/reports/coop-balance-3players/` (`status.md`, `issues.md`, `balance.md`, `test-matrix.md`, `playthrough.md`).
+
+- **P0 не найдено.**
+- **P1 закрыты** коммитами `47339dc` (Склад `ClampsRequired` 3→2, `CodeVisibleSeconds` 10→15; Дом окна 5→4, `ExtraHeatDecayPerPlayer` 0.18→0.10 + пересчёт при выходе; Архив `MonsterHuntSpeed` 17.2→15.8), `5beb2ee` (observer host 3+1 + фиксы Реактора, Tier2, `StunActiveMonster`, петарда, дистанция ремонта, стержень при выходе), `8f304f4` (гейты Boss66/финала, пустой состав, окно фазы 3 от живых, Abort/ревайв, `canOpenGift`/`autoAssignRoles`), `fd2cefd` (regression fix `SYS_START` threshold).
+- **Регрессия StudioTestService (4 прогона, `bootTimeout=180`):** frost 2p DONE; lifts 4p DONE; warehouse 4p DONE; roles 4p FAILED 1 — `FAIL prompt Friend1` (первая попытка не-владельца Liza: Hold не вернул «held»; `PASS Player3 access Friend1`, остальные label/prompt/access для владельцев PASS; вероятно тайминг/`prompt.Enabled` или ожидание харнесса; QA-скрипты удалены после серии, не перепроверено).
+- **Studio:** Edit; QA-скрипты удалены из Studio и `src`; python остановлен; 12 изменённых файлов в Studio Edit совпали с диском (через инъекцию — Rojo не доставлял).
+- **Остаётся:** финальный сквозной прогон 3+1 (не проводился); живой Play изменённых механик (Boss66 фазы/окно, CoolingShock втроём, петарда по Реактору, ремонт с отходом); точечный разбор `roles prompt Friend1`.
 | Play-проверки Угорь/Маяк/Котельщик/Архив | Play-прогоны в Studio | PASS (частично): Угорь — свет/локомоция/Lunge→Kill→Hub; Маяк — Peek→Kill→Hub; Котельщик — патруль/Run→Kill→Hub; Архив — патруль 62.2 с/Listen 1.63 с/Finisher-переход; остальное NOT RUN |
 | Мобильные (4 раскладки) | `StudioDeviceSimulatorService` | PASS (частично): лобби — HUD цельный, кнопки не обрезаны; динамика мини-игр/portrait/мультитач NOT RUN |
 | Производительность | Studio/Stats, 60 Hz лок | PASS (частично): база 60 fps, циклы утечек без роста Instances, ΔFPS=0 с боссом; 30/60/120 FPS, soak, мультиплеер NOT RUN |
