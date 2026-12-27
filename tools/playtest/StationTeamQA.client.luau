@@ -318,6 +318,9 @@ local function act(action: string, data: any): string
 			return "disabled"
 		end
 		local obj = data.Parent
+		if obj == nil then
+			return "orphan"
+		end
 		local camera = workspace.CurrentCamera :: Camera
 		local old = camera.CameraType
 		camera.CameraType = Enum.CameraType.Scriptable

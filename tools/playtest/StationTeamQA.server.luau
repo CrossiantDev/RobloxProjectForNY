@@ -427,7 +427,22 @@ local function finaleRoles(list: { Player })
 		if allowed then
 			check(targetLabel.Text == player.DisplayName, "label " .. key)
 		end
-		check(rpc(player, "Hold", prompt) == "held", "prompt " .. key)
+		local holdResult = rpc(player, "Hold", prompt)
+		if holdResult ~= "held" then
+			record(
+				"diag "
+					.. key
+					.. " enabled="
+					.. tostring(prompt.Enabled)
+					.. " parent="
+					.. tostring(prompt.Parent ~= nil)
+					.. " boxParent="
+					.. tostring(targetBox.Parent ~= nil)
+					.. " char="
+					.. tostring(player.Character ~= nil)
+			)
+		end
+		check(holdResult == "held", "prompt " .. key)
 		task.wait(0.4)
 		local shown = rpc(player, "GiftView") == "open"
 		local marked = string.find(targetLabel.Text, "✓", 1, true) ~= nil
