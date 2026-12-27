@@ -74,8 +74,7 @@ local function isHost(player: Player): boolean
 	return PultConfig.IsAdminPlayer(player)
 end
 
--- Only the person running the shift can opt out of the crew. Studio grants
--- everyone panel access, so IsPultAdmin alone cannot identify that person.
+-- Studio grants everyone panel access, so IsPultAdmin alone cannot identify the observer.
 local function followCrew(cycle: boolean)
 	local observer = observerId and Players:GetPlayerByUserId(observerId)
 	if not observer then
@@ -159,6 +158,22 @@ local function assignRole(player: Player, nextRole: PultConfig.StoryRoleId?)
 	end
 end
 
+local function setObserverPlayer(target: Player)
+	if observerId ~= nil and observerId ~= target.UserId then
+		local prev = Players:GetPlayerByUserId(observerId)
+		if prev ~= nil and prev.Parent == Players then
+			prev:SetAttribute("IsSpectatorHost", false)
+			if prev:GetAttribute("StoryRole") == "Host" then
+				assignRole(prev, nil)
+			end
+		end
+		focus = nil
+	end
+	observerId = target.UserId
+	target:SetAttribute("IsSpectatorHost", true)
+	assignRole(target, "Host")
+end
+
 local function autoAssignRoles()
 	local taken: { [string]: boolean } = {}
 	for _, plr in ipairs(Players:GetPlayers()) do
@@ -167,13 +182,19 @@ local function autoAssignRoles()
 			taken[r] = true
 		end
 	end
+	local allowHost = RunService:IsStudio() and observerId == nil
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr:GetAttribute("StoryRole") == nil then
-			if isHost(plr) and not taken["Host"] then
+			if plr:GetAttribute("IsSpectatorHost") then
+				continue
+			elseif allowHost and isHost(plr) and not taken["Host"] then
 				assignRole(plr, "Host")
 				taken["Host"] = true
 			else
 				for _, roleId in ipairs(PultConfig.RoleOrder) do
+					if roleId == "Host" and not allowHost then
+						continue
+					end
 					if not taken[roleId] then
 						assignRole(plr, roleId)
 						taken[roleId] = true
@@ -528,6 +549,9 @@ local function startFinale(rehearsal: boolean)
 	else
 		_finaleStarted = true
 		_rehearsalUntil = 0
+		if observerId then
+			autoAssignRoles()
+		end
 	end
 	RoundLifecycle.Close()
 	ElevatorService.Abort()
@@ -787,7 +811,7 @@ local function handleCommand(player: Player, payload: unknown)
 	elseif actionId == "SYS_ROLE" then
 		local uid = tonumber(args.UserId)
 		local target = if uid ~= nil then Players:GetPlayerByUserId(uid) else nil
-		if target == nil then
+		if target == nil or target:GetAttribute("IsSpectatorHost") then
 			return
 		end
 		local cur = target:GetAttribute("StoryRole")
@@ -797,6 +821,9 @@ local function handleCommand(player: Player, payload: unknown)
 				nextIdx = (idx % #PultConfig.RoleOrder) + 1
 				break
 			end
+		end
+		if observerId and PultConfig.RoleOrder[nextIdx] == "Host" then
+			nextIdx = 1
 		end
 		assignRole(target, PultConfig.RoleOrder[nextIdx])
 		addLog(string.format("Роль %s -> %s", target.Name, PultConfig.RoleOrder[nextIdx]))
@@ -821,19 +848,39 @@ local function handleCommand(player: Player, payload: unknown)
 			return
 		end
 		local startStage = math.clamp(math.floor(tonumber(args.StartStage) or 1), 1, 5)
+		local startFresh = Workspace:GetAttribute("ShiftStarted") ~= true
+		local crewCount = 0
+		for _, p in ipairs(Players:GetPlayers()) do
+			if
+				p ~= player
+				and not PultConfig.IsObserverOnly(p)
+				and p:GetAttribute("IsSpectatorHost") ~= true
+			then
+				crewCount += 1
+			end
+		end
+		local spectate = if startFresh
+			then if PultConfig.IsObserverOnly(player)
+				then true
+				elseif typeof(args.Observe) == "boolean" then args.Observe
+				else crewCount >= 4
+			else PultConfig.IsObserverOnly(player) or player:GetAttribute("IsSpectatorHost") == true
+		if not spectate then
+			crewCount += 1
+		end
+		if crewCount < 1 then
+			addLog(
+				player.Name
+					.. ": старт отклонён — нет игроков вне режима наблюдателя"
+			)
+			return
+		end
+		if startFresh and spectate then
+			setObserverPlayer(player)
+		end
 		if startStage == 5 then
 			startFinale(false)
 			return
-		end
-		if Workspace:GetAttribute("ShiftStarted") ~= true then
-			local spectate = if typeof(args.Observe) == "boolean"
-				then args.Observe
-				else #Players:GetPlayers() >= 4
-			if spectate then
-				observerId = player.UserId
-				player:SetAttribute("IsSpectatorHost", true)
-				assignRole(player, "Host")
-			end
 		end
 		autoAssignRoles()
 		Workspace:SetAttribute("ShiftStarted", true)
@@ -917,7 +964,13 @@ local function handleCommand(player: Player, payload: unknown)
 		local target = if uid ~= nil then Players:GetPlayerByUserId(uid) else nil
 		local hChar = player.Character
 		local hRoot = if hChar ~= nil then hChar:FindFirstChild("HumanoidRootPart") else nil
-		if target ~= nil and target.Character ~= nil and hRoot ~= nil and hRoot:IsA("BasePart") then
+		if
+			target
+			and not target:GetAttribute("IsSpectatorHost")
+			and target.Character
+			and hRoot
+			and hRoot:IsA("BasePart")
+		then
 			target.Character:PivotTo(hRoot.CFrame * CFrame.new(0, 0, -4))
 			addLog("ТП к хосту: " .. getRoleDisplay(target))
 		end
@@ -1032,6 +1085,9 @@ local function buildSnapshot(): { [string]: any }
 	local playersInfo = {}
 	local now = os.clock()
 	for _, p in ipairs(Players:GetPlayers()) do
+		if p:GetAttribute("IsSpectatorHost") == true then
+			continue
+		end
 		local char = p.Character
 		local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 		local alive = hum ~= nil and hum.Health > 0 and p:GetAttribute("IsDowned") ~= true
@@ -1140,14 +1196,21 @@ function PultService.Start()
 				freezeActor(char, false)
 			end
 		end)
+		local saved = _savedRoles[player.UserId]
 		if isHost(player) then
 			player:SetAttribute("IsPultAdmin", true)
-			if observerId == player.UserId then
+			if PultConfig.IsObserverOnly(player) then
+				setObserverPlayer(player)
+			elseif observerId == player.UserId then
 				player:SetAttribute("IsSpectatorHost", true)
+				assignRole(player, "Host")
 			end
+			if observerId == player.UserId then
+				addLog(player.Name .. " — ведущий, вне игровой команды")
+			end
+			autoAssignRoles()
 		end
-		local saved = _savedRoles[player.UserId]
-		if saved ~= nil then
+		if saved ~= nil and not player:GetAttribute("IsSpectatorHost") then
 			player:SetAttribute("StoryRole", saved)
 			addLog("Вернулся: " .. player.Name .. " (" .. saved .. ")")
 		end
@@ -1162,7 +1225,11 @@ function PultService.Start()
 
 	_trove:Connect(Players.PlayerRemoving, function(player: Player)
 		if player.UserId == observerId then
+			observerId = nil
 			focus = nil
+			if _savedRoles[player.UserId] == "Host" then
+				_savedRoles[player.UserId] = nil
+			end
 		end
 		if isHost(player) and RoundClock.IsPaused() then
 			setPaused(false)

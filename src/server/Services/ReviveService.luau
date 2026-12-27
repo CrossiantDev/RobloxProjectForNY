@@ -288,7 +288,7 @@ function ReviveService.ResetAllToHub(team: { Player }?)
 	end
 
 	for index, player in ipairs(team or Players:GetPlayers()) do
-		if player.Parent ~= Players then
+		if player.Parent ~= Players or player:GetAttribute("IsSpectatorHost") then
 			continue
 		end
 		ReviveService.RevivePlayer(player)

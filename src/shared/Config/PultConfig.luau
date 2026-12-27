@@ -620,6 +620,11 @@ function PultConfig.IsAdminPlayer(player: Player): boolean
 	return false
 end
 
+-- Три участника и ведущий. В Studio оставляем выбор для соло- и кооп-тестов.
+function PultConfig.IsObserverOnly(player: Player): boolean
+	return not game:GetService("RunService"):IsStudio() and PultConfig.IsAdminPlayer(player)
+end
+
 function PultConfig.GetActionMeta(actionId: string): PultActionMeta?
 	for _, meta in ipairs(PultConfig.StageActions) do
 		if meta.Id == actionId then

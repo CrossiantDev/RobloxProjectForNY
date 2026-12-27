@@ -378,11 +378,16 @@ local function buildTabShift(scroll: ScrollingFrame, snap: { [string]: any })
 		makeSectionHeader(scroll, "НАСТРОЙКИ СТАРТА", order)
 		order += 1
 
-		local watching = if _observe == nil then #playersList >= 4 else _observe
+		local locked = PultConfig.IsObserverOnly(Players.LocalPlayer)
+		local watching = if locked
+			then true
+			elseif _observe == nil then #playersList >= 4
+			else _observe
 		local mode = makePixelButton(
 			scroll,
-			if watching
-				then "ВЕДУЩИЙ · НАБЛЮДАЮ"
+			if locked
+				then "ВЕДУЩИЙ · ТОЛЬКО НАБЛЮДЕНИЕ"
+				elseif watching then "ВЕДУЩИЙ · НАБЛЮДАЮ"
 				else "ВЕДУЩИЙ · ИГРАЮ",
 			PAL.DarkBtn,
 			PAL.Service,
@@ -392,10 +397,13 @@ local function buildTabShift(scroll: ScrollingFrame, snap: { [string]: any })
 		mode.Name = "ObserverMode"
 		mode.LayoutOrder = order
 		order += 1
-		mode.Activated:Connect(function()
-			_observe = not watching
-			rebuildActiveTab()
-		end)
+		mode.Interactable = not locked
+		if not locked then
+			mode.Activated:Connect(function()
+				_observe = not watching
+				rebuildActiveTab()
+			end)
+		end
 
 		local stageBtn = makePixelButton(
 			scroll,

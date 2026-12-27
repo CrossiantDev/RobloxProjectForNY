@@ -18,6 +18,7 @@ local CabinMonsterService = require(script.Parent.CabinMonsterService)
 local InventoryService = require(script.Parent.InventoryService)
 local MonsterService = require(script.Parent.MonsterService)
 local RadioTowerHordeService = require(script.Parent.RadioTowerHordeService)
+local RadioTowerMinigameService = require(script.Parent.RadioTowerMinigameService)
 local ReviveService = require(script.Parent.ReviveService)
 local ZoneService = require(script.Parent.ZoneService)
 
@@ -257,6 +258,12 @@ local function stunActiveMonster(
 	if RadioTowerHordeService.IsActive() then
 		local hits = RadioTowerHordeService.StunInRange(targetPos, range, durationSeconds, 28)
 		return #hits > 0
+	end
+	if
+		RadioTowerMinigameService.IsActive()
+		and RadioTowerMinigameService.StunActiveMonster(durationSeconds)
+	then
+		return true
 	end
 	local singlePos = getActiveMonsterPosition(targetPos)
 	if singlePos == nil or (singlePos - targetPos).Magnitude > range then

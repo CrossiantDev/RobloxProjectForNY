@@ -86,13 +86,13 @@ local function toBasePart(instance: Instance?): BasePart?
 	return nil
 end
 
-local function getActivePlayers(): { Player }
+local function getActivePlayers(includeDead: boolean?): { Player }
 	local active: { Player } = {}
 	for _, player in ipairs(Players:GetPlayers()) do
 		if
 			player.Parent == Players
 			and player:GetAttribute("IsSpectatorHost") ~= true
-			and player:GetAttribute("ArchiveDead") ~= true
+			and (includeDead or player:GetAttribute("ArchiveDead") ~= true)
 		then
 			table.insert(active, player)
 			if #active >= Boss66Config.MaxGiftBoxes then
@@ -103,8 +103,7 @@ local function getActivePlayers(): { Player }
 	return active
 end
 
--- Assigns the active players to named roles dynamically: 3 players -> 3 named
--- gifts (Host, Friend1, Friend2), a 4th player may optionally get the 4th box.
+-- Only participating players receive gifts, including a playing host in Studio.
 local function refreshRoleAssignments()
 	table.clear(_rolePlayer)
 	table.clear(_playerRole)
@@ -297,6 +296,9 @@ local function fireFinaleEventPlayer(player: Player, payload: { [string]: any })
 end
 
 local function canOpenGift(player: Player, roleKey: FriendKey): boolean
+	if player:GetAttribute("IsSpectatorHost") then
+		return false
+	end
 	if PultConfig.IsAdminPlayer(player) then
 		return true
 	end
@@ -670,7 +672,7 @@ local function tryWireFakeGiftPrompt(): boolean
 	if not _fakeGiftPromptsWired[prompt] then
 		_fakeGiftPromptsWired[prompt] = true
 		_serviceTrove:Connect(prompt.Triggered, function(player: Player)
-			if RoundClock.IsPaused() then
+			if player:GetAttribute("IsSpectatorHost") or RoundClock.IsPaused() then
 				return
 			end
 			local now = RoundClock.Now()
@@ -783,7 +785,7 @@ local function teleportTeamToTrueFinale()
 	end
 	local activePlayers = getActivePlayers()
 	if #activePlayers == 0 then
-		activePlayers = Players:GetPlayers()
+		activePlayers = getActivePlayers(true)
 	end
 	local tfCenter = Boss66Config.TrueFinale.Center
 	local tfFloor = Boss66Config.TrueFinale.FloorY

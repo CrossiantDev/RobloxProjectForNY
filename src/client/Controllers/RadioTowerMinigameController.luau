@@ -378,6 +378,10 @@ local function applyState(data: any)
 	if typeof(data) ~= "table" then
 		return
 	end
+	local localPlayer = Players.LocalPlayer
+	if localPlayer ~= nil and localPlayer:GetAttribute("IsSpectatorHost") == true then
+		return
+	end
 
 	-- Handle Doors-style lift ride command
 	if typeof(data.LiftRide) == "table" then

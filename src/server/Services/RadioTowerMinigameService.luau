@@ -118,6 +118,7 @@ local _hidingSpots: { BasePart } = {}
 local _waterVolume: BasePart? = nil
 local _steamEmitters: { ParticleEmitter } = {}
 local _flashLamps: { Light } = {}
+local _flashBaseBrightness: { [Light]: number } = {}
 local _portals: { [string]: PortalRef } = {}
 
 local _coreGlow: BasePart? = nil
@@ -1765,10 +1766,7 @@ local function stepMonster(_dt: number, now: number)
 		and targetPlayer
 		and targetPos
 		and bestDist <= cfg.KillRange
-		and (
-			not m.IsBeacon
-			or CombatGeometry.Clear(m.Root.Position, targetPos, m.Model, targetPlayer.Character)
-		)
+		and CombatGeometry.Clear(m.Root.Position, targetPos, m.Model, targetPlayer.Character)
 	then
 		if m.IsBeacon then
 			beginGrip(m, targetPlayer, now)
@@ -1800,11 +1798,18 @@ local function stepMonster(_dt: number, now: number)
 			then
 				return
 			end
+			if ReviveService.IsImmune(victim) then
+				cancelMonsterKill(m, true)
+				return
+			end
 			local hrp = victimChar:FindFirstChild("HumanoidRootPart")
 			if hrp == nil or not hrp:IsA("BasePart") then
 				return
 			end
-			if (hrp.Position - m.Root.Position).Magnitude > cfg.KillRange + 2 then
+			if
+				(hrp.Position - m.Root.Position).Magnitude > cfg.KillRange + 2
+				or not CombatGeometry.Clear(m.Root.Position, hrp.Position, m.Model, victimChar)
+			then
 				cancelMonsterKill(m, true)
 				return
 			end
@@ -2844,7 +2849,9 @@ end
 
 local function handleHelperAbility(player: Player, tier: number, abilityId: string)
 	if
-		_phase ~= "InZone"
+		_seatedHelpers[player] == nil
+		or ReviveService.IsDowned(player)
+		or _phase ~= "InZone"
 		or _activeZone == nil
 		or isInField(player)
 		or (_playerSubZone[player] or "Zone0_Hub") ~= "Zone0_Hub"
@@ -2893,7 +2900,7 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 				stunMonster(_monster, now + 6.0)
 			end
 			for _, l in ipairs(_flashLamps) do
-				local orig = l.Brightness
+				local orig = _flashBaseBrightness[l] or l.Brightness
 				l.Brightness = math.max(orig * 3.2, 6.5)
 				RoundLifecycle.Delay(3.2, function()
 					if l.Parent ~= nil then
@@ -2910,8 +2917,9 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 			})
 		end
 	elseif tier == 2 then
-		-- Strictly server-gated: requires 2+ alive operators staying in Zone0_Hub!
-		if helperCount < 2 or abilityId ~= meta.Tier2.Id or now < _tier2ReadyAt then
+		-- Server-gated: 2 seated operators, or 1 operator + 2 field players (3-person crew).
+		local tier2Ready = helperCount >= 2 or (helperCount >= 1 and #_participants >= 3)
+		if not tier2Ready or abilityId ~= meta.Tier2.Id or now < _tier2ReadyAt then
 			return
 		end
 		_tier2ReadyAt = now + meta.Tier2.Cooldown
@@ -2992,6 +3000,41 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 	end
 end
 
+local function getRepairPart(rep: any): BasePart?
+	if rep.Zone == "Zone2_Boiler" then
+		for _, t in ipairs(_activeTasks) do
+			if t.Zone == "Zone2_Boiler" and t.Index == rep.Index then
+				return t.Part
+			end
+		end
+	elseif rep.Zone == "Zone1_Cooling" then
+		for _, box in ipairs(_coolingBoxes) do
+			if box.Index == rep.Index then
+				return box.Part
+			end
+		end
+	elseif rep.Zone == "Zone3_Switchgear" then
+		for _, n in ipairs(_fusePanelNodes) do
+			if n.Kind == rep.Kind and n.Index == rep.Index then
+				return n.Part
+			end
+		end
+	end
+	return nil
+end
+
+local function isRepairInRange(player: Player, rep: any): boolean
+	local part = getRepairPart(rep)
+	if part == nil then
+		return false
+	end
+	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if hrp == nil or not hrp:IsA("BasePart") then
+		return false
+	end
+	return (hrp.Position - part.Position).Magnitude <= 26
+end
+
 local function handleClientAction(player: Player, payload: any)
 	if
 		not _active
@@ -3005,12 +3048,14 @@ local function handleClientAction(player: Player, payload: any)
 
 	if kind == "LeaveConsole" then
 		_seatedHelpers[player] = nil
+		updatePortalsAndBoard()
 		broadcastState()
 		return
 	elseif kind == "SitConsole" then
 		if not isInField(player) and not ReviveService.IsDowned(player) then
 			_boardedSet[player] = nil
 			_seatedHelpers[player] = if payload.Post == 2 then 2 else 1
+			updatePortalsAndBoard()
 			broadcastState()
 		end
 		return
@@ -3047,6 +3092,10 @@ local function handleClientAction(player: Player, payload: any)
 			return
 		end
 		_playerRepairing[player] = nil
+		if not isRepairInRange(player, rep) then
+			broadcastState()
+			return
+		end
 
 		if rep.Zone == "Zone2_Boiler" then
 			for _, t in ipairs(_activeTasks) do
@@ -3202,6 +3251,7 @@ local function cleanupRound()
 	table.clear(_hidingSpots)
 	table.clear(_steamEmitters)
 	table.clear(_flashLamps)
+	table.clear(_flashBaseBrightness)
 	table.clear(_portals)
 	table.clear(_playerSubZone)
 	table.clear(_playerUnderwater)
@@ -3268,6 +3318,14 @@ finishRound = function(victory: boolean, reason: string)
 		})
 		ReviveService.ResetAllToHub(team)
 	end
+end
+
+function RadioTowerMinigameService.StunActiveMonster(seconds: number): boolean
+	if not _active or _phase ~= "InZone" or _monster == nil then
+		return false
+	end
+	stunMonster(_monster, RoundClock.Now() + math.max(0.5, seconds))
+	return true
 end
 
 function RadioTowerMinigameService.IsActive(): boolean
@@ -3352,13 +3410,6 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p.Parent == Players and not p:GetAttribute("IsSpectatorHost") then
 			table.insert(team, p)
-		end
-	end
-	if #team == 0 then
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p.Parent == Players then
-				table.insert(team, p)
-			end
 		end
 	end
 	if #team == 0 then
@@ -3453,6 +3504,7 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 			for _, d in ipairs(flFolder:GetDescendants()) do
 				if d:IsA("Light") then
 					table.insert(_flashLamps, d)
+					_flashBaseBrightness[d] = d.Brightness
 				end
 			end
 		end
@@ -3535,6 +3587,13 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 					continue
 				end
 				local pos = hrp.Position
+				local activeRepair = _playerRepairing[p]
+				if
+					activeRepair ~= nil
+					and (ReviveService.IsDowned(p) or not isRepairInRange(p, activeRepair))
+				then
+					_playerRepairing[p] = nil
+				end
 				local detected = _playerSubZone[p] or "Zone0_Hub"
 				for zName, zPart in pairs(_zoneVolumes) do
 					if isInsidePart(pos, zPart, 4) then
@@ -3680,7 +3739,27 @@ function RadioTowerMinigameService.Start()
 		_playerRepairing[player] = nil
 		_seatedHelpers[player] = nil
 		_boardedSet[player] = nil
+		local coolingRod = _coolingCarriedBy[player]
 		_coolingCarriedBy[player] = nil
+		if coolingRod ~= nil then
+			player:SetAttribute("CarryingFuse", false)
+			if
+				_active
+				and _phase == "InZone"
+				and _activeZone == "Zone1_Cooling"
+				and _coolingNeeded > 0
+			then
+				_coolingNeeded -= 1
+				if _coolingInserted >= _coolingNeeded then
+					evacuateFieldTeam(
+						"Носитель стержня покинул игру — охлаждение запущено! Открыт лифт 3 — Электрощитовая.",
+						true
+					)
+				else
+					broadcastState()
+				end
+			end
+		end
 		if _switchgearFuseCarrier == player then
 			_switchgearFuseCarrier = nil
 			if _active and _phase == "InZone" and not _switchgearDone.Fuse then
@@ -3725,12 +3804,21 @@ function RadioTowerMinigameService.Start()
 				end
 				if not anyAlive then
 					RoundLifecycle.Delay(3.0, function()
-						if _active then
-							finishRound(
-								false,
-								"Все оставшиеся участники обморожены."
-							)
+						if not _active or _evacuating then
+							return
 						end
+						if _phase ~= "InZone" and _phase ~= "Hub" and _phase ~= "Boarding" then
+							return
+						end
+						for _, p in ipairs(_participants) do
+							if p.Parent == Players and not ReviveService.IsDowned(p) then
+								return
+							end
+						end
+						finishRound(
+							false,
+							"Все оставшиеся участники обморожены."
+						)
 					end)
 				end
 			end
