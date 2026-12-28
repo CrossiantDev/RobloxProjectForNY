@@ -1549,7 +1549,7 @@ local function getCutsceneAnimation(clipName: string): Animation?
 	end
 	_cutsceneAnimPending[clipName] = true
 	local okId, registeredId = pcall(function()
-		return KeyframeSequenceProvider:RegisterKeyframeSequenceAsync(kfs)
+		return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs)
 	end)
 	_cutsceneAnimPending[clipName] = nil
 	if not okId or typeof(registeredId) ~= "string" or registeredId == "" then

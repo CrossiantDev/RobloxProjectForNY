@@ -79,7 +79,7 @@ local function loadAnimations()
 		local kfs = folder:FindFirstChild(clipName)
 		if kfs ~= nil and kfs:IsA("KeyframeSequence") then
 			local okReg, contentId = pcall(function()
-				return KeyframeSequenceProvider:RegisterKeyframeSequenceAsync(kfs)
+				return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs)
 			end)
 			if okReg and typeof(contentId) == "string" and contentId ~= "" then
 				local animation = Instance.new("Animation")
