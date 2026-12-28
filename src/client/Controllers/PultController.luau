@@ -11,8 +11,10 @@ local PultConfig = require(ReplicatedStorage.Shared.Config.PultConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local VoiceAtlasConfig = require(ReplicatedStorage.Shared.Config.VoiceAtlasConfig)
 
 local AudioController = require(script.Parent.AudioController)
+local DialogueController = require(script.Parent.DialogueController)
 
 local PultController = {}
 
@@ -70,6 +72,8 @@ local _observe: boolean? = nil
 local _selectedTargetUserId = 0 -- 0 = ВСЕМ
 local _selectedEmotion: GameTypes.DialoguePortrait = "KioskSmug"
 local _selectedVoiceCategory = "Подкол"
+local _selectedManualGroup = "Помощь"
+local _voiceSearchQuery = ""
 local _voiceLarge = false
 local _isHoldingAction = false
 local _voiceDraftText = ""
@@ -95,6 +99,7 @@ local _headerPlayersLabel: TextLabel? = nil
 local _tabButtons: { [TabName]: TextButton } = {}
 local _contentScroll: ScrollingFrame? = nil
 local _voiceInputBox: TextBox? = nil
+local _voiceSearchBox: TextBox? = nil
 
 local function sendCmd(actionId: string, args: { [string]: any }?)
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.PultCommand)
@@ -527,6 +532,22 @@ local function buildTabShift(scroll: ScrollingFrame, snap: { [string]: any })
 		order += 1
 		bindHoldButton(preview, 1, function()
 			sendCmd("G_REHEARSE", {})
+		end)
+	elseif snap.TrueFinaleActive == true then
+		local saluteBtn = makePixelButton(
+			scroll,
+			"ДЕРЖИ 1с: САЛЮТ И F_FN09",
+			PAL.HelpBg,
+			PAL.Help,
+			PAL.Yellow,
+			42
+		)
+		saluteBtn.Name = "FinaleSaluteNow"
+		saluteBtn.Size = UDim2.new(1, 0, 0, 44)
+		saluteBtn.LayoutOrder = order
+		order += 1
+		bindHoldButton(saluteBtn, 1.0, function()
+			sendCmd("G_FINALE_SALUTE", {})
 		end)
 	end
 
@@ -983,8 +1004,149 @@ local function buildTabVoice(scroll: ScrollingFrame, snap: { [string]: any })
 		sendCmd("V_TOGGLE_AUTO", {})
 	end)
 
-	-- Заготовки
-	makeSectionHeader(scroll, "ЗАГОТОВКИ", order)
+	-- Статус текущей речи и кулдауна шуток
+	local av = snap.ActiveVoice
+	local qCd = tonumber(snap.QuipCooldownRemaining) or 0
+	local statusTxt = if typeof(av) == "table" and typeof(av.Id) == "string"
+		then string.format(
+			"ГОВОРИТ: %s (%.1fс) · КД шуток: %dс",
+			av.Id,
+			tonumber(av.RemainingSec) or 0,
+			qCd
+		)
+		else string.format("ТИШИНА · КД шуток: %dс", qCd)
+	local statusLbl = Instance.new("TextLabel")
+	statusLbl.LayoutOrder = order
+	order += 1
+	statusLbl.Size = UDim2.new(1, 0, 0, 26)
+	statusLbl.BackgroundColor3 = PAL.DarkBtn
+	statusLbl.FontFace = PIXEL_FONT
+	statusLbl.TextScaled = true
+	statusLbl.TextColor3 = if typeof(av) == "table" then PAL.Yellow else PAL.Muted
+	statusLbl.Text = statusTxt
+	statusLbl.Parent = scroll
+	addStroke(statusLbl, if typeof(av) == "table" then PAL.Voice else PAL.Muted, 1)
+	addTextLimit(statusLbl, 7, 10)
+
+	-- Готовая озвучка v3 (27 ручных реплик с поиском и превью)
+	makeSectionHeader(scroll, "ОЗВУЧКА V3 (27 РУЧНЫХ)", order)
+	order += 1
+
+	local searchBox = Instance.new("TextBox")
+	searchBox.LayoutOrder = order
+	order += 1
+	searchBox.Size = UDim2.new(1, 0, 0, 32)
+	searchBox.BackgroundColor3 = PAL.DarkBtn
+	searchBox.FontFace = PIXEL_FONT
+	searchBox.TextScaled = true
+	searchBox.ClearTextOnFocus = false
+	searchBox.PlaceholderText = "Поиск (ID, имя, текст)..."
+	searchBox.Text = _voiceSearchQuery
+	searchBox.TextColor3 = PAL.White
+	searchBox.Parent = scroll
+	addStroke(searchBox, PAL.Service, 1.5)
+	addTextLimit(searchBox, 7, 11)
+	_voiceSearchBox = searchBox
+	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+		_voiceSearchQuery = searchBox.Text
+		_uiFreezeUntil = math.max(_uiFreezeUntil, os.clock() + 1.5)
+	end)
+	searchBox.FocusLost:Connect(function()
+		rebuildActiveTab()
+	end)
+
+	local mgRow = Instance.new("Frame")
+	mgRow.LayoutOrder = order
+	order += 1
+	mgRow.Size = UDim2.new(1, 0, 0, 30)
+	mgRow.BackgroundTransparency = 1
+	mgRow.Parent = scroll
+
+	local mgLayout = Instance.new("UIListLayout")
+	mgLayout.FillDirection = Enum.FillDirection.Horizontal
+	mgLayout.Padding = UDim.new(0.008, 0)
+	mgLayout.Parent = mgRow
+
+	for _, grpName in ipairs(PultConfig.ManualVoiceGroups) do
+		local act = (_selectedManualGroup == grpName) and _voiceSearchQuery == ""
+		local gb = makePixelButton(
+			mgRow,
+			string.sub(grpName, 1, 5),
+			if act then PAL.VoiceBg else PAL.DarkBtn,
+			if act then PAL.Yellow else PAL.Muted,
+			if act then PAL.Yellow else PAL.White,
+			30
+		)
+		gb.Size = UDim2.fromScale(0.136, 1)
+		gb.Activated:Connect(function()
+			_voiceSearchQuery = ""
+			_selectedManualGroup = grpName
+			rebuildActiveTab()
+		end)
+	end
+
+	local queryLower = string.lower(_voiceSearchQuery)
+	for _, entry in ipairs(PultConfig.ManualVoiceLines) do
+		local clipSpec = VoiceAtlasConfig.GetClip(entry.Id)
+		local subText = if clipSpec ~= nil then clipSpec.Subtitle else ""
+		local durSec = if clipSpec ~= nil then clipSpec.Duration else 0
+		local matches = if queryLower ~= ""
+			then (string.find(string.lower(entry.Id), queryLower, 1, true) ~= nil or string.find(
+				string.lower(entry.Title),
+				queryLower,
+				1,
+				true
+			) ~= nil or string.find(string.lower(subText), queryLower, 1, true) ~= nil or string.find(
+				string.lower(entry.Group),
+				queryLower,
+				1,
+				true
+			) ~= nil)
+			else (entry.Group == _selectedManualGroup)
+		if matches then
+			local row = Instance.new("Frame")
+			row.LayoutOrder = order
+			order += 1
+			row.Size = UDim2.new(1, 0, 0, 38)
+			row.BackgroundTransparency = 1
+			row.Parent = scroll
+
+			local sendManual = makePixelButton(
+				row,
+				string.format("▶ %s (%.1fс)", entry.Title, durSec),
+				if entry.Kind == "Scene"
+					then PAL.TrollBg
+					elseif entry.Kind == "Help" then PAL.HelpBg
+					else PAL.DarkBtn,
+				if entry.Kind == "Scene"
+					then PAL.Troll
+					elseif entry.Kind == "Help" then PAL.Help
+					else PAL.Voice,
+				PAL.White,
+				38
+			)
+			sendManual.Size = UDim2.fromScale(0.83, 1)
+			sendManual.TextXAlignment = Enum.TextXAlignment.Left
+			sendManual.Activated:Connect(function()
+				AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.5 })
+				sendCmd("V_VOICE_ID", {
+					VoiceId = entry.Id,
+					TargetUserId = _selectedTargetUserId,
+					Large = _voiceLarge,
+				})
+			end)
+
+			local prevBtn = makePixelButton(row, "♪", PAL.ServiceBg, PAL.Service, PAL.Yellow, 38)
+			prevBtn.Position = UDim2.fromScale(0.85, 0)
+			prevBtn.Size = UDim2.fromScale(0.15, 1)
+			prevBtn.Activated:Connect(function()
+				DialogueController.PreviewVoiceLocal(entry.Id)
+			end)
+		end
+	end
+
+	-- Заготовки (текстовые)
+	makeSectionHeader(scroll, "ЗАГОТОВКИ (ТЕКСТ)", order)
 	order += 1
 
 	local catRow = Instance.new("Frame")
@@ -1047,7 +1209,13 @@ rebuildActiveTab = function()
 		return
 	end
 	-- Не перерисовываем вкладку ГОЛОС если ведущий прямо сейчас печатает в TextBox
-	if _activeTab == "Voice" and _voiceInputBox ~= nil and _voiceInputBox:IsFocused() then
+	if
+		_activeTab == "Voice"
+		and (
+			(_voiceInputBox ~= nil and _voiceInputBox:IsFocused())
+			or (_voiceSearchBox ~= nil and _voiceSearchBox:IsFocused())
+		)
+	then
 		return
 	end
 	local savedPos = _contentScroll.CanvasPosition

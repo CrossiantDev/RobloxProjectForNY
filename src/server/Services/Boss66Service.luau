@@ -17,6 +17,7 @@ local Trove = require(ReplicatedStorage.Packages.Trove)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local Carry = require(script.Parent.Parent.Util.Boss66Carry)
 local Claw = require(script.Parent.Parent.Util.Boss66Claw)
+local DialogueService = require(script.Parent.DialogueService)
 local GameStateService = require(script.Parent.GameStateService)
 local FinaleService = require(script.Parent.FinaleService)
 local ReviveService = require(script.Parent.ReviveService)
@@ -31,12 +32,18 @@ local _started = false
 local _trapTriggered = false
 local _active = false
 local _stunned = false
+local _introLocked = false
+local _wipeRecovering = false
 local _completed = false
 local _victoryRun = 0
 local _attackEpoch = 0
 local _phase = 0
 local _hp = Boss66Config.Phases[1].HpStart
 local _slamMountCounter = 0
+local _leverReadyAnnounced = false
+local _phase3AllNodesSynced = false
+local _phase2QuietPlayed = false
+local _activeTelegraphCount = 0
 
 local _participants: { Player } = {}
 local _nodes: { [number]: boolean } = { [1] = false, [2] = false, [3] = false }
@@ -332,6 +339,8 @@ local function resetPhaseProgress()
 	_nodes = { [1] = false, [2] = false, [3] = false }
 	_relays = { [1] = false, [2] = false, [3] = false }
 	_phase3WindowEndsAt = nil
+	_phase3AllNodesSynced = false
+	_leverReadyAnnounced = false
 	_stunned = false
 	_attackEpoch += 1
 	table.clear(_relayDebounce)
@@ -419,7 +428,11 @@ local function refreshPrompts()
 	if _phase >= 1 and _phase <= #Boss66Config.Phases then
 		phaseDef = Boss66Config.Phases[_phase]
 	end
-	local phaseActive = _active and not _stunned and phaseDef ~= nil
+	local phaseActive = _active
+		and not _stunned
+		and not _introLocked
+		and not _wipeRecovering
+		and phaseDef ~= nil
 	for index = 1, 3 do
 		local nodePrompt = _promptNodes[index]
 		if nodePrompt ~= nil and nodePrompt.Parent ~= nil then
@@ -486,13 +499,16 @@ local function handleNodeRequest(player: Player, index: number): boolean
 	if nodePart ~= nil then
 		nodePart:SetAttribute("Activated", true)
 	end
+	local nodesRequired = getPhaseNodesRequired(phaseDef)
+	local activeNodes = countActiveNodes()
 	if _phase == 3 then
 		local aliveCount = math.max(1, #getAliveParticipants())
 		local windowSeconds = getPhase3WindowSeconds(aliveCount)
 		if _phase3WindowEndsAt == nil or now > _phase3WindowEndsAt then
 			_phase3WindowEndsAt = now + windowSeconds
 		end
-		if countActiveNodes() >= getPhaseNodesRequired(phaseDef) then
+		if activeNodes >= nodesRequired then
+			_phase3AllNodesSynced = true
 			_phase3WindowEndsAt = math.max(
 				_phase3WindowEndsAt or 0,
 				now + Boss66Config.Overload.Phase3PostSyncHoldSeconds
@@ -504,14 +520,31 @@ local function handleNodeRequest(player: Player, index: number): boolean
 		Event = "NodeActivated",
 		NodeIndex = index,
 		ByName = player.DisplayName,
-		NodesActive = countActiveNodes(),
-		NodesRequired = getPhaseNodesRequired(phaseDef),
+		NodesActive = activeNodes,
+		NodesRequired = nodesRequired,
 		Phase = _phase,
 	}
-	if _phase == 3 and countActiveNodes() >= 3 then
+	if _phase == 3 and activeNodes >= nodesRequired then
 		payload.Line = Boss66Config.Texts.FinalButtonHint
 	end
 	sendState(payload)
+	if not _leverReadyAnnounced then
+		if _phase == 2 and activeNodes >= nodesRequired and countActiveRelays() >= 3 then
+			_leverReadyAnnounced = true
+			DialogueService.PlayVoice("F_BS16", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Story,
+				Portrait = "Kiosk",
+			})
+		elseif _phase == 3 and activeNodes >= nodesRequired then
+			_leverReadyAnnounced = true
+			DialogueService.PlayVoice("F_BS15", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Danger,
+				Portrait = "KioskHappy",
+			})
+		end
+	end
 	return true
 end
 
@@ -553,6 +586,21 @@ local function handleRelayRequest(player: Player, index: number): boolean
 		RelaysActive = countActiveRelays(),
 		Phase = _phase,
 	})
+	local phaseDef = Boss66Config.Phases[_phase]
+	if
+		not _leverReadyAnnounced
+		and _phase == 2
+		and phaseDef ~= nil
+		and countActiveNodes() >= getPhaseNodesRequired(phaseDef)
+		and countActiveRelays() >= 3
+	then
+		_leverReadyAnnounced = true
+		DialogueService.PlayVoice("F_BS16", {
+			Targets = _participants,
+			Priority = DialogueService.Priority.Story,
+			Portrait = "Kiosk",
+		})
+	end
 	return true
 end
 
@@ -563,8 +611,11 @@ local function finishVictory()
 	end
 	_active = false
 	_stunned = false
+	_introLocked = false
+	_wipeRecovering = false
 	_completed = true
 	_hp = 0
+	DialogueService.CancelAll("BossDefeated")
 	Workspace:SetAttribute("Boss66Active", false)
 	Workspace:SetAttribute("Boss66Phase", 0)
 	Workspace:SetAttribute("Boss66Defeated", true)
@@ -587,9 +638,9 @@ local function finishVictory()
 		if trove ~= _cycleTrove or runId ~= _victoryRun then
 			return
 		end
+		-- Omit contradictory legacy RebootApology; TrueFinale room starts F_FN01 -> FIN_01.
 		sendState({
 			Event = "Reboot2027",
-			Line = Boss66Config.Texts.RebootApology,
 			ScreenMode = Boss66Config.Texts.ScreenModes.Happy2027,
 			Reboot2027At = cfg.Reboot2027Seconds,
 			Duration = cfg.DefeatShutdownSeconds,
@@ -609,9 +660,9 @@ local function finishVictory()
 	end))
 end
 
-local startAttackLoop: (number) -> ()
+local startAttackLoop: (number, number?) -> ()
 
-local function advanceToPhase(nextPhase: number)
+local function advanceToPhase(nextPhase: number, firstAttackDelayOverride: number?)
 	local phaseDef = Boss66Config.Phases[nextPhase]
 	if phaseDef == nil then
 		finishVictory()
@@ -622,15 +673,45 @@ local function advanceToPhase(nextPhase: number)
 	resetPhaseProgress()
 	Workspace:SetAttribute("Boss66Phase", nextPhase)
 	refreshPrompts()
+	local screenMode = if nextPhase == 1
+		then Boss66Config.Texts.ScreenModes.Angry
+		elseif nextPhase == 2 then Boss66Config.Texts.ScreenModes.Dezhurny
+		else Boss66Config.Texts.ScreenModes.Dezhurny
 	sendState({
 		Event = "PhaseChanged",
 		Phase = nextPhase,
 		PhaseTitle = phaseDef.Title,
 		Hp = _hp,
 		Line = phaseDef.IntroLine,
-		NodesRequired = phaseDef.NodesRequired,
+		NodesRequired = getPhaseNodesRequired(phaseDef),
+		ScreenMode = screenMode,
 	})
-	startAttackLoop(nextPhase)
+	startAttackLoop(nextPhase, firstAttackDelayOverride)
+	if nextPhase == 2 and not _phase2QuietPlayed then
+		local trove = _cycleTrove
+		if trove ~= nil then
+			trove:Add(task.spawn(function()
+				RoundClock.Wait(Boss66Config.VoiceTiming.Phase2QuietLineDelay)
+				if
+					trove ~= _cycleTrove
+					or not _active
+					or _phase ~= 2
+					or _stunned
+					or _phase2QuietPlayed
+				then
+					return
+				end
+				if _activeTelegraphCount == 0 and not DialogueService.IsStoryOrAlertBusy() then
+					_phase2QuietPlayed = true
+					DialogueService.PlayVoice("F_BS08", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Reaction,
+						Portrait = "KioskGlitch",
+					})
+				end
+			end))
+		end
+	end
 end
 
 local function beginOverload(player: Player, phaseDef: Boss66Config.PhaseDef): boolean
@@ -645,6 +726,11 @@ local function beginOverload(player: Player, phaseDef: Boss66Config.PhaseDef): b
 	_hp = math.max(phaseDef.HpEnd, _hp - Boss66Config.Overload.HpDamage)
 	refreshPrompts()
 	local nextPhase = phaseDef.Index + 1
+	local vt = Boss66Config.VoiceTiming
+	if phaseDef.Index == 3 then
+		-- Immediately interrupt F_BS15 when antivirus is triggered.
+		DialogueService.CancelAll("AntivirusPressed")
+	end
 	sendState({
 		Event = "OverloadStunStart",
 		Duration = Boss66Config.Overload.StunSeconds,
@@ -653,20 +739,92 @@ local function beginOverload(player: Player, phaseDef: Boss66Config.PhaseDef): b
 		Phase = phaseDef.Index,
 		ByUserId = player.UserId,
 		ByName = player.DisplayName,
-		ScreenMode = Boss66Config.Texts.ScreenModes.Overloaded,
+		ScreenMode = if phaseDef.Index == 2
+			then Boss66Config.Texts.ScreenModes.Dezhurny
+			else Boss66Config.Texts.ScreenModes.Overloaded,
 	})
-	trove:Add(task.spawn(function()
-		RoundClock.Wait(Boss66Config.Overload.StunSeconds)
-		if trove ~= _cycleTrove or not _active or _phase ~= phaseDef.Index then
-			return
-		end
-		_stunned = false
-		if nextPhase > #Boss66Config.Phases then
-			finishVictory()
-		else
-			advanceToPhase(nextPhase)
-		end
-	end))
+	if phaseDef.Index == 1 then
+		-- Problem 3: F_BS04 (2.56s) -> Dezhurny breakthrough + short F_BS06 (3.83s).
+		DialogueService.PlayVoice("F_BS04", {
+			Targets = _participants,
+			Priority = DialogueService.Priority.Cutscene,
+			Portrait = "KioskGlitch",
+			Force = true,
+		})
+		trove:Add(task.spawn(function()
+			RoundClock.Wait(vt.Phase1To2DezhurnyAt)
+			if trove ~= _cycleTrove or not _active or _phase ~= 1 then
+				return
+			end
+			sendState({
+				Event = "DezhurnyBreakthrough",
+				ScreenMode = Boss66Config.Texts.ScreenModes.Dezhurny,
+			})
+			DialogueService.PlayVoice("F_BS06", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Cutscene,
+				Portrait = "KioskHappy",
+				Force = true,
+			})
+		end))
+		trove:Add(task.spawn(function()
+			RoundClock.Wait(Boss66Config.Overload.StunSeconds)
+			if trove ~= _cycleTrove or not _active or _phase ~= 1 then
+				return
+			end
+			_stunned = false
+			advanceToPhase(2, vt.Phase1To2FirstAttackDelay)
+		end))
+	elseif phaseDef.Index == 2 then
+		-- Problem 4: Dual-voice battle over one kiosk (F_BS10 5.44s -> F_BS11 6.24s -> F_BS12 2.88s).
+		DialogueService.PlayVoice("F_BS10", {
+			Targets = _participants,
+			Priority = DialogueService.Priority.Cutscene,
+			Portrait = "KioskSmug",
+			Force = true,
+		})
+		trove:Add(task.spawn(function()
+			RoundClock.Wait(vt.Phase2To3VirusHijackAt)
+			if trove ~= _cycleTrove or not _active or _phase ~= 2 then
+				return
+			end
+			sendState({
+				Event = "VirusCounterHijack",
+				ScreenMode = Boss66Config.Texts.ScreenModes.Virus,
+			})
+			DialogueService.PlayVoice("F_BS11", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Cutscene,
+				Portrait = "KioskGlitch",
+				Force = true,
+			})
+			RoundClock.Wait(math.max(0.2, vt.Phase2To3UnlockAt - vt.Phase2To3VirusHijackAt))
+			if trove ~= _cycleTrove or not _active or _phase ~= 2 then
+				return
+			end
+			_stunned = false
+			advanceToPhase(3, vt.Phase2To3FirstAttackDelay)
+			DialogueService.PlayVoice("F_BS12", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Cutscene,
+				Portrait = "KioskHappy",
+				Force = true,
+			})
+		end))
+	else
+		trove:Add(task.spawn(function()
+			RoundClock.Wait(Boss66Config.Overload.StunSeconds)
+			if trove ~= _cycleTrove or not _active or _phase ~= phaseDef.Index then
+				return
+			end
+			_stunned = false
+			if nextPhase > #Boss66Config.Phases then
+				finishVictory()
+			else
+				advanceToPhase(nextPhase, nil)
+			end
+		end))
+	end
 	return true
 end
 
@@ -692,20 +850,39 @@ local function handleOverloadRequest(player: Player): boolean
 	local activeNodes = countActiveNodes()
 	local nodesRequired = getPhaseNodesRequired(phaseDef)
 	if activeNodes < nodesRequired then
-		sendState({
-			Event = "ActionDenied",
-			Reason = string.format(
-				"Нужно энергоузлов: %d/%d",
-				activeNodes,
-				nodesRequired
-			),
-		})
+		local reason =
+			string.format("Нужно энергоузлов: %d/%d", activeNodes, nodesRequired)
+		sendState({ Event = "ActionDenied", Reason = reason })
+		if _phase == 1 then
+			-- Phase 1 before Dezhurny breakthrough: text-only cue, no Dezhurny voice!
+			DialogueService.ShowTextCue(
+				"Не все узлы! Включайте остальные!",
+				{
+					Targets = { player },
+					SfxId = "ShopError",
+					Duration = 2.6,
+				}
+			)
+		else
+			DialogueService.PlayVoice("F_BS03", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Hint,
+				CooldownKey = "Boss_BS03",
+				CooldownSec = 8,
+			})
+		end
 		return false
 	end
 	if phaseDef.RequiresRelayReset and countActiveRelays() < 3 then
 		sendState({
 			Event = "ActionDenied",
 			Reason = "Сначала сбросьте все 3 реле!",
+		})
+		DialogueService.PlayVoice("F_BS07", {
+			Targets = _participants,
+			Priority = DialogueService.Priority.Hint,
+			CooldownKey = "Boss_BS07",
+			CooldownSec = 8,
 		})
 		return false
 	end
@@ -1349,7 +1526,7 @@ local function runAttack(attackName: string, phaseIndex: number)
 	end))
 end
 
-startAttackLoop = function(phaseIndex: number)
+startAttackLoop = function(phaseIndex: number, firstAttackDelayOverride: number?)
 	local trove = _cycleTrove
 	if trove == nil then
 		return
@@ -1362,18 +1539,22 @@ startAttackLoop = function(phaseIndex: number)
 		local step = 0
 		while _active and _phase == phaseIndex and trove == _cycleTrove do
 			local delaySec = if step == 0
-				then (Boss66Config.Overload.FirstAttackDelaySeconds or 1.2)
+				then (firstAttackDelayOverride or Boss66Config.Overload.FirstAttackDelaySeconds or 1.2)
 				else phaseDef.AttackInterval
 			RoundClock.Wait(delaySec)
 			if not _active or _phase ~= phaseIndex or trove ~= _cycleTrove then
 				break
 			end
-			if _stunned then
+			if _stunned or _introLocked or _wipeRecovering then
 				continue
 			end
 			local pattern = phaseDef.AttackPattern
 			step += 1
 			local attackName = pattern[((step - 1) % #pattern) + 1]
+			_activeTelegraphCount += 1
+			task.delay(2.5, function()
+				_activeTelegraphCount = math.max(0, _activeTelegraphCount - 1)
+			end)
 			runAttack(attackName, phaseIndex)
 		end
 	end))
@@ -1383,6 +1564,8 @@ local function resetTeamAfterWipe(wipePhase: number)
 	if not _active or _phase ~= wipePhase then
 		return
 	end
+	DialogueService.CancelAll("BossWipe")
+	_wipeRecovering = true
 	local covers = getCoverBases()
 	local center = Boss66Config.Coordinates.BossArena
 	local floorY = Boss66Config.Coordinates.BossArenaFloorY
@@ -1416,6 +1599,23 @@ local function resetTeamAfterWipe(wipePhase: number)
 		PhaseTitle = if phaseDef ~= nil then phaseDef.Title else "",
 		Line = Boss66Config.Texts.PhaseReset,
 	})
+	DialogueService.PlayVoice(if _phase == 1 then "F_BS05" else "F_BS14", {
+		Targets = _participants,
+		Priority = DialogueService.Priority.Cutscene,
+		Portrait = if _phase == 1 then "KioskGlitch" else "KioskCreepy",
+		Force = true,
+	})
+	local trove = _cycleTrove
+	if trove ~= nil then
+		trove:Add(task.delay(Boss66Config.VoiceTiming.WipeRecoverDelay, function()
+			if trove == _cycleTrove and _active then
+				_wipeRecovering = false
+				refreshPrompts()
+			end
+		end))
+	else
+		_wipeRecovering = false
+	end
 end
 
 local function startMonitorLoop()
@@ -1436,7 +1636,10 @@ local function startMonitorLoop()
 			end
 			local now = RoundClock.Now()
 			if _phase3WindowEndsAt ~= nil and now >= _phase3WindowEndsAt then
+				local wasSynced = _phase3AllNodesSynced
 				_phase3WindowEndsAt = nil
+				_phase3AllNodesSynced = false
+				_leverReadyAnnounced = false
 				_nodes = { [1] = false, [2] = false, [3] = false }
 				for index = 1, 3 do
 					local nodePart = findBasePart(Boss66Config.Scene.PowerNodes[index])
@@ -1449,6 +1652,14 @@ local function startMonitorLoop()
 					Event = "Phase3WindowExpired",
 					Line = Boss66Config.Texts.Phase3WindowExpired,
 				})
+				if not wasSynced then
+					DialogueService.PlayVoice("F_BS13", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Story,
+						CooldownKey = "Boss_BS13",
+						CooldownSec = 6,
+					})
+				end
 			end
 			if _stunned or wipePending then
 				continue
@@ -1828,6 +2039,9 @@ local function beginFight()
 	wireScenePrompts()
 	_active = true
 	_completed = false
+	_introLocked = true
+	_wipeRecovering = false
+	_phase2QuietPlayed = false
 	_phase = 1
 	_hp = Boss66Config.Phases[1].HpStart
 	resetPhaseProgress()
@@ -1836,15 +2050,53 @@ local function beginFight()
 	Workspace:SetAttribute("Boss66Phase", 1)
 	refreshPrompts()
 	local phaseDef = Boss66Config.Phases[1]
+	local vt = Boss66Config.VoiceTiming
 	sendState({
 		Event = "FightStart",
 		Phase = 1,
 		PhaseTitle = phaseDef.Title,
 		Hp = _hp,
 		Line = phaseDef.IntroLine,
-		NodesRequired = phaseDef.NodesRequired,
+		NodesRequired = getPhaseNodesRequired(phaseDef),
+		ScreenMode = Boss66Config.Texts.ScreenModes.Virus,
+		IntroDuration = vt.IntroUnlockAt,
 	})
-	startAttackLoop(1)
+	DialogueService.PlayVoice("F_BS01", {
+		Targets = _participants,
+		Priority = DialogueService.Priority.Cutscene,
+		Portrait = "KioskGlitch",
+		Force = true,
+	})
+	local trove = _cycleTrove
+	if trove ~= nil then
+		trove:Add(task.spawn(function()
+			RoundClock.Wait(vt.IntroLine2At)
+			if trove ~= _cycleTrove or not _active or _phase ~= 1 then
+				return
+			end
+			sendState({
+				Event = "BossIntroReady",
+				ScreenMode = Boss66Config.Texts.ScreenModes.Angry,
+			})
+			DialogueService.PlayVoice("F_BS02", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Cutscene,
+				Portrait = "KioskGlitch",
+				Force = true,
+			})
+			RoundClock.Wait(math.max(0.2, vt.IntroUnlockAt - vt.IntroLine2At))
+			if trove ~= _cycleTrove or not _active or _phase ~= 1 then
+				return
+			end
+			_introLocked = false
+			refreshPrompts()
+			startAttackLoop(1, Boss66Config.Overload.FirstAttackDelaySeconds)
+		end))
+	else
+		_introLocked = false
+		refreshPrompts()
+		startAttackLoop(1, Boss66Config.Overload.FirstAttackDelaySeconds)
+	end
 	startMonitorLoop()
 end
 
@@ -1896,6 +2148,9 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 	_actionCooldown[player] = now
 	_trapTriggered = true
 	_completed = false
+	-- Cancel fake-room lines (F_FK01, F_FK02, F_FK04) cleanly before trap cutscene.
+	FinaleService.CancelFakeRoomLines()
+	DialogueService.CancelAll("TrapTriggered")
 	if _cycleTrove ~= nil then
 		_cycleTrove:Clean()
 	end
@@ -1909,32 +2164,68 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 	sendState({
 		Event = "TrapCutsceneStart",
 		Slots = cutsceneSlots,
-		Duration = cutscene.Duration,
+		Duration = cutscene.TotalDuration,
 		TrapOpenAt = markers.TrapOpen,
 	})
 	sendState({
 		Event = "TrapReveal",
-		Line = Boss66Config.Texts.TrapReveal,
 		ByUserId = player.UserId,
 		ByName = player.DisplayName,
+	})
+	DialogueService.PlayVoice("F_FK05", {
+		Targets = _participants,
+		Priority = DialogueService.Priority.Cutscene,
+		Portrait = "KioskSmug",
+		Force = true,
 	})
 	trove:Add(task.spawn(function()
 		RoundClock.Wait(math.max(0, cutsceneSimStart + markers.RedGlitch - RoundClock.Now()))
 		if trove ~= _cycleTrove or not _trapTriggered then
 			return
 		end
-		sendState({ Event = "VirusReveal", Line = Boss66Config.Texts.VirusReveal })
+		sendState({ Event = "VirusReveal" })
+		DialogueService.PlayVoice("F_FK06", {
+			Targets = _participants,
+			Priority = DialogueService.Priority.Cutscene,
+			Portrait = "KioskCreepy",
+			Force = true,
+		})
+		RoundClock.Wait(math.max(0, cutsceneSimStart + markers.LockClank - RoundClock.Now()))
+		if trove ~= _cycleTrove or not _trapTriggered then
+			return
+		end
+		sendState({ Event = "TrapLockClank" })
+		-- Pre-stream BossArena66 for all falling participants before trapdoor opens.
+		for _, p in ipairs(_participants) do
+			if p.Parent == Players and p:GetAttribute("IsSpectatorHost") ~= true then
+				task.spawn(function()
+					pcall(function()
+						p:RequestStreamAroundAsync(Boss66Config.Coordinates.BossArena)
+					end)
+				end)
+			end
+		end
 		RoundClock.Wait(math.max(0, cutsceneSimStart + markers.TrapOpen - RoundClock.Now()))
 		if trove ~= _cycleTrove or not _trapTriggered then
 			return
 		end
 		releaseCutsceneHolds(cutsceneHolds)
 		openTrapdoors(trove)
+		sendState({ Event = "TrapDoorsOpened" })
 		local falls, fallStart = startTeamFall()
 		if not runTeamFall(trove, falls, fallStart) then
 			return
 		end
 		sendState({ Event = "PlayersLanded" })
+		-- Let the landing camera tail finish cleanly until TotalDuration (10.5s).
+		local rem = cutsceneSimStart + cutscene.TotalDuration - RoundClock.Now()
+		if rem > 0 then
+			RoundClock.Wait(rem)
+		end
+		if trove ~= _cycleTrove or not _trapTriggered then
+			return
+		end
+		sendState({ Event = "TrapCutsceneEnd" })
 		beginFight()
 	end))
 	return true
@@ -1956,10 +2247,13 @@ function Boss66Service.Abort()
 	_victoryRun += 1
 	_active = false
 	_stunned = false
+	_introLocked = false
+	_wipeRecovering = false
 	_trapTriggered = false
 	_completed = false
 	_phase = 0
 	_hp = Boss66Config.Phases[1].HpStart
+	DialogueService.CancelAll("BossAborted")
 	Workspace:SetAttribute("Boss66Active", false)
 	Workspace:SetAttribute("Boss66Phase", 0)
 	Workspace:SetAttribute("Boss66Defeated", false)
@@ -2117,6 +2411,35 @@ function Boss66Service.Start()
 				returnParticipantToArena(player)
 			end)
 		end)
+		_serviceTrove:Connect(player:GetAttributeChangedSignal("IsDowned"), function()
+			if
+				_active
+				and not _stunned
+				and not _wipeRecovering
+				and _phase >= 2
+				and player:GetAttribute("IsDowned") == true
+				and table.find(_participants, player) ~= nil
+			then
+				local trove = _cycleTrove
+				task.delay(0.35, function()
+					if
+						trove == _cycleTrove
+						and _active
+						and not _wipeRecovering
+						and _phase >= 2
+						and not allParticipantsDowned()
+						and player:GetAttribute("IsDowned") == true
+					then
+						DialogueService.PlayVoice("F_BS09", {
+							Targets = _participants,
+							Priority = DialogueService.Priority.Story,
+							CooldownKey = "Boss_BS09",
+							CooldownSec = 14,
+						})
+					end
+				end)
+			end
+		end)
 		_serviceTrove:Connect(player.CharacterRemoving, function()
 			if _active and table.find(_participants, player) ~= nil then
 				Carry.Cancel(player)
@@ -2135,6 +2458,10 @@ function Boss66Service.Start()
 		_nodeCooldown[player] = nil
 		_relayDebounce[player] = nil
 		_trapCooldown[player] = nil
+		local phaseDef = if _phase >= 1 and _phase <= #Boss66Config.Phases
+			then Boss66Config.Phases[_phase]
+			else nil
+		local oldReq = if _active and phaseDef ~= nil then getPhaseNodesRequired(phaseDef) else 0
 		for index = #_participants, 1, -1 do
 			if _participants[index] == player then
 				table.remove(_participants, index)
@@ -2142,6 +2469,21 @@ function Boss66Service.Start()
 		end
 		if _active and #_participants == 0 then
 			Boss66Service.Abort()
+		elseif _active and phaseDef ~= nil then
+			local newReq = getPhaseNodesRequired(phaseDef)
+			if newReq ~= oldReq then
+				-- Text-only cue F_QA12 when roster change alters required node count.
+				DialogueService.ShowTextCue(
+					"Состав изменился. Сверьтесь со счётчиком узлов.",
+					{
+						Targets = _participants,
+						SfxId = "ShopError",
+						Duration = 4.0,
+					}
+				)
+				refreshPrompts()
+				sendState({ Event = "RosterChanged", NodesRequired = newReq })
+			end
 		end
 	end)
 	_serviceTrove:Connect(GameStateService.PhaseChanged, function(phase: string)

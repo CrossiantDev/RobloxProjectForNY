@@ -7,3 +7,4 @@ dist/
 .DS_Store
 Thumbs.db
 assets/audio/*.ogg
+assets/audio/dialogue_ru/*.ogg

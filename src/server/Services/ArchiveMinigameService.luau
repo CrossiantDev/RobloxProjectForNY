@@ -302,6 +302,13 @@ local function enterLocker(player: Player, locker: LockerState)
 	local monsterPos = ArchiveMonsterService.GetPosition()
 	if monsterPos ~= nil and (monsterPos - locker.ExitPoint.Position).Magnitude <= 38 then
 		ArchiveMonsterService.ReportSound(locker.ExitPoint.Position, 65, true)
+		DialogueService.PlayVoice("F_AR06", {
+			Targets = _participants,
+			Priority = DialogueService.Priority.Danger,
+			CooldownKey = "Archive_LockerHeard",
+			CooldownSec = 25,
+			Portrait = "KioskCreepy",
+		})
 		local maxHide = getMaxHideSeconds()
 		local enteredAt = _hideEnteredAt[player] or RoundClock.Now()
 		local remaining = math.max(0, maxHide - (RoundClock.Now() - enteredAt))
@@ -565,6 +572,12 @@ local function spawnClueFolderProp(
 		model:Destroy()
 
 		if _foundCount >= ARCH_CFG.CluesCount then
+			DialogueService.PlayVoice("F_AR09", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Story,
+				Portrait = "Kiosk",
+				Force = true,
+			})
 			broadcastState({
 				Notice = string.format(
 					"%s нашёл последнюю цифру №%d (%d)! Код собран — возвращайтесь к двери выхода!",
@@ -574,6 +587,27 @@ local function spawnClueFolderProp(
 				),
 			})
 		else
+			if ArchiveMonsterService.GetState() ~= "Chase" then
+				if _foundCount == 1 then
+					DialogueService.PlayVoice("F_AR04", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Hint,
+						Portrait = "Kiosk",
+					})
+				elseif _foundCount == 2 then
+					DialogueService.PlayVoice("F_AR10", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Hint,
+						Portrait = "KioskGlitch",
+					})
+				elseif _foundCount == 3 then
+					DialogueService.PlayVoice("F_AR11", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Story,
+						Portrait = "KioskCreepy",
+					})
+				end
+			end
 			broadcastState({
 				Notice = string.format(
 					"%s нашёл часть кода №%d: цифра %d (%d/%d)",
@@ -1060,6 +1094,13 @@ function ArchiveMinigameService.StartRound(
 						lastRingAt = now
 						ringSound:Play()
 						ArchiveMonsterService.ReportSound(phonePart.Position, 160, true)
+						DialogueService.PlayVoice("F_AR08", {
+							Targets = _participants,
+							Priority = DialogueService.Priority.Hint,
+							CooldownKey = "Archive_PhoneDecoy",
+							CooldownSec = 30,
+							Portrait = "KioskSmug",
+						})
 						broadcastState({
 							Notice = "Звонок телефона! Архивариус идёт на звук.",
 						})
@@ -1137,6 +1178,11 @@ function ArchiveMinigameService.StartRound(
 							DialogueService.TriggerHint("Archive_Locker", { player }, 40)
 						end
 						if elapsed >= maxHide then
+							DialogueService.PlayVoice("F_AR07", {
+								Targets = { player },
+								Priority = DialogueService.Priority.Story,
+								Portrait = "KioskAnnoyed",
+							})
 							exitLocker(
 								player,
 								false,

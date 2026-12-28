@@ -704,6 +704,19 @@ Boss66Config.Prompts = {
 	FakeGiftRange = 9,
 }
 
+Boss66Config.VoiceTiming = {
+	IntroLine1At = 0.0,
+	IntroLine2At = 5.45,
+	IntroUnlockAt = 9.85,
+	Phase1To2DezhurnyAt = 2.85,
+	Phase1To2FirstAttackDelay = 3.6,
+	Phase2QuietLineDelay = 14.0,
+	Phase2To3VirusHijackAt = 5.65,
+	Phase2To3UnlockAt = 12.1,
+	Phase2To3FirstAttackDelay = 3.2,
+	WipeRecoverDelay = 3.0,
+}
+
 Boss66Config.Texts = {
 	FinalButton = "АНТИВИРУС ГОСТ-99 · СБРОС 2027",
 	TrapReveal = "Ещё рано радоваться...",
@@ -723,6 +736,8 @@ Boss66Config.Texts = {
 		Smug = "Smug",
 		Angry = "Angry",
 		Glitch = "Glitch",
+		Virus = "Virus",
+		Dezhurny = "Dezhurny",
 		Overloaded = "Overloaded",
 		Happy2027 = "Happy2027",
 	},

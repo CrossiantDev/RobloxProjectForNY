@@ -28,6 +28,7 @@ local _trove = Trove.new()
 local _initialized = false
 
 local _modal: Frame? = nil
+local _openRoleKey: string? = nil
 local _titleLabel: TextLabel? = nil
 local _cardImage: ImageLabel? = nil
 local _placeholderFrame: Frame? = nil
@@ -264,6 +265,14 @@ local function buildGui(playerGui: PlayerGui)
 
 	_trove:Connect(closeBtn.Activated, function()
 		modal.Visible = false
+		local roleKey = _openRoleKey
+		_openRoleKey = nil
+		if typeof(roleKey) == "string" and roleKey ~= "" then
+			local evt = RemoteNames.GetEvent(RemoteNames.Events.FinaleEvent)
+			if evt ~= nil then
+				evt:FireServer({ Kind = "GiftClosed", RoleKey = roleKey })
+			end
+		end
 	end)
 
 	local toast = Instance.new("TextLabel")
@@ -428,6 +437,7 @@ local function handleFinaleEvent(payload: unknown)
 			showToast(data.Text)
 		end
 	elseif data.Kind == "ResetTrueFinale" then
+		_openRoleKey = nil
 		clearSnowVfx()
 		cancelTransitionFade()
 		_toastSeq += 1
@@ -438,6 +448,7 @@ local function handleFinaleEvent(payload: unknown)
 			_modal.Visible = false
 		end
 	elseif data.Kind == "OpenGift" then
+		_openRoleKey = if typeof(data.RoleKey) == "string" then data.RoleKey else nil
 		AudioController.PlaySfx("Victory", { VolumeScale = 0.7 })
 		local title = if typeof(data.GiftTitle) == "string"
 			then data.GiftTitle

@@ -19,6 +19,7 @@ local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local AudioController = require(script.Parent.AudioController)
+local DialogueController = require(script.Parent.DialogueController)
 
 local Boss66Controller = {}
 
@@ -258,6 +259,17 @@ local function updateCrtEntry(entry: CrtEntry, mode: string)
 		entry.Status.TextColor3 = PALETTE.WarnYellow
 		entry.GlitchBar.BackgroundColor3 = PALETTE.AlertRed
 		entry.GlitchBar.Visible = true
+	elseif mode == modes.Virus then
+		entry.Bg.BackgroundColor3 = Color3.fromRGB(48, 8, 10)
+		entry.Status.Text = "ВИРУС США-99 · ЗАХВАТ"
+		entry.Status.TextColor3 = Color3.fromRGB(255, 110, 96)
+		entry.GlitchBar.BackgroundColor3 = PALETTE.AlertRed
+		entry.GlitchBar.Visible = true
+	elseif mode == modes.Dezhurny then
+		entry.Bg.BackgroundColor3 = Color3.fromRGB(10, 34, 22)
+		entry.Status.Text = "ДЕЖУРНЫЙ №66 · НА СВЯЗИ"
+		entry.Status.TextColor3 = PALETTE.GlowGreen
+		entry.GlitchBar.Visible = false
 	else
 		entry.Bg.BackgroundColor3 = PALETTE.CrtDark
 		entry.Status.Text = "ДЕЖУРНЫЙ №66 · ГОТОВ К СМЕНЕ"
@@ -1891,37 +1903,46 @@ local function handleStateEvent(payload: unknown)
 	end
 
 	if ev == "TrapCutsceneStart" then
+		DialogueController.PreloadAtlases({ 3 })
 		startTrapCutscene(data)
 	elseif ev == "TrapReveal" then
 		applyCrtMode(modes.Smug)
-		local markers = Boss66Config.Cutscene.Markers
-		showBanner(
-			tostring(data.Line or Boss66Config.Texts.TrapReveal),
-			PALETTE.Amber,
-			math.max(0.5, markers.RedGlitch - 0.2)
-		)
-		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.55 })
+		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.45 })
 	elseif ev == "VirusReveal" then
 		applyCrtMode(modes.Glitch)
-		local markers = Boss66Config.Cutscene.Markers
-		showBanner(
-			tostring(data.Line or Boss66Config.Texts.VirusReveal),
-			PALETTE.AlertRed,
-			math.max(0.5, markers.TrapOpen - markers.RedGlitch - 0.2)
-		)
+		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.65 })
+	elseif ev == "TrapLockClank" then
+		AudioController.PlaySfx("BreakerSnap", { VolumeScale = 0.85 })
+		AudioController.PlaySfx("LockerSlam", { VolumeScale = 0.45 })
+	elseif ev == "TrapDoorsOpened" then
 		AudioController.PlaySfx("BossTrapOpen", { VolumeScale = 0.95 })
 	elseif ev == "PlayersFalling" then
 		AudioController.PlaySfx("MonsterGrowl", { VolumeScale = 0.35 })
 		startCutsceneFall()
 	elseif ev == "PlayersLanded" then
-		endTrapCutscene()
+		-- Keep cutscene camera alive until TrapCutsceneEnd at TotalDuration (10.5s).
 		playCutsceneLand()
+	elseif ev == "TrapCutsceneEnd" then
+		endTrapCutscene()
+	elseif ev == "BossIntroReady" then
+		applyPhaseArenaLighting(1)
+		applyCrtMode(modes.Angry)
+	elseif ev == "DezhurnyBreakthrough" then
+		applyCrtMode(modes.Dezhurny)
+		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.6 })
+	elseif ev == "VirusCounterHijack" then
+		applyCrtMode(modes.Virus)
+		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.75 })
+		playBossRigAnim("ScanSweep", false, false)
 	elseif ev == "FightStart" or ev == "PhaseChanged" then
 		_clawSeq += 1
 		tryBindCrt()
 		ensureBossRigIdle(true)
 		applyPhaseArenaLighting(_phase)
-		local mode = if _phase == 1 then modes.Angry else modes.Glitch
+		local mode = if typeof(data.ScreenMode) == "string"
+			then data.ScreenMode
+			elseif _phase == 1 then modes.Angry
+			else modes.Glitch
 		applyCrtMode(mode)
 	elseif ev == "NodeActivated" then
 		AudioController.PlaySfx("TurbineSyncLock", { VolumeScale = 0.55 })

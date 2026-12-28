@@ -303,6 +303,10 @@ function ReviveService.DownPlayer(player: Player)
 		end
 		if not CombatGeometry.Clear(helperRoot.Position, root.Position, helper, char) then
 			playSfxAt(root, "ShopError", 0.45)
+			DialogueService.ShowTextCue("Обойди стеллаж.", {
+				Targets = { rescuer },
+				Duration = 2.4,
+			})
 			return
 		end
 		ReviveService.RevivePlayer(player)

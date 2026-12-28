@@ -12,6 +12,7 @@ local StoryConfig = require(ReplicatedStorage.Shared.Config.StoryConfig)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 
+local DialogueService = require(script.Parent.DialogueService)
 local GameStateService = require(script.Parent.GameStateService)
 local ReviveService = require(script.Parent.ReviveService)
 
@@ -45,10 +46,17 @@ local FIREWORK_COLORS = {
 
 local _serviceTrove = Trove.new()
 local _finaleTrove: any = nil
+local _fakeRoomTrove: any = nil
 local _trueFinaleTrove: any = nil
 local _initialized = false
 local _trueCelebrationActive = false
 local _openedGifts: { [FriendKey]: boolean } = {}
+local _closedGifts: { [FriendKey]: boolean } = {}
+local _giftsUnlocked = false
+local _readingSilence = false
+local _finalSaluteTriggered = false
+local _fakeTrapTriggered = false
+local _fakeProximitySpoken = false
 local _giftBillboards: { [FriendKey]: TextLabel } = {}
 local _activeRoles: { FriendKey } = {}
 local _rolePlayer: { [FriendKey]: Player } = {}
@@ -311,7 +319,101 @@ local function canOpenGift(player: Player, roleKey: FriendKey): boolean
 	return false
 end
 
+local startArenaFireworks: (trove: any) -> ()
+
+local function triggerFinalSaluteAndFireworks()
+	if _finalSaluteTriggered or not _trueCelebrationActive then
+		return
+	end
+	local trove = _trueFinaleTrove
+	if trove == nil then
+		return
+	end
+	_finalSaluteTriggered = true
+	_readingSilence = false
+	DialogueService.PlayVoice("F_FN09", {
+		Priority = DialogueService.Priority.Cutscene,
+		Portrait = "KioskHappy",
+		Force = true,
+	})
+	-- Fire first rocket strictly after "Заслужили!" near the end of F_FN09 (8.08s).
+	trove:Add(task.delay(7.8, function()
+		if not _trueCelebrationActive or trove ~= _trueFinaleTrove then
+			return
+		end
+		fireFinaleEventAll({
+			Kind = "Toast",
+			Text = Boss66Config.Texts.AllGiftsOpened,
+		})
+		startArenaFireworks(trove)
+	end))
+end
+
+local function checkAllGiftsClosed()
+	if not _trueCelebrationActive or _finalSaluteTriggered or #_activeRoles == 0 then
+		return
+	end
+	-- Count only currently present non-spectator recipients.
+	local presentRequired = 0
+	local closedPresent = 0
+	for _, key in ipairs(_activeRoles) do
+		local owner = _rolePlayer[key]
+		if
+			owner ~= nil
+			and owner.Parent == Players
+			and owner:GetAttribute("IsSpectatorHost") ~= true
+		then
+			presentRequired += 1
+			if _closedGifts[key] == true then
+				closedPresent += 1
+			end
+		end
+	end
+	if presentRequired > 0 and closedPresent >= presentRequired then
+		triggerFinalSaluteAndFireworks()
+	end
+end
+
+function FinaleService.ForceFinishCards()
+	if not _trueCelebrationActive then
+		return
+	end
+	for _, key in ipairs(_activeRoles) do
+		_closedGifts[key] = true
+	end
+	triggerFinalSaluteAndFireworks()
+end
+
+function FinaleService.CancelFakeRoomLines()
+	_fakeTrapTriggered = true
+	if _fakeRoomTrove ~= nil then
+		_fakeRoomTrove:Clean()
+		_fakeRoomTrove = nil
+	end
+end
+
+local function unlockGiftsForReading()
+	if _giftsUnlocked or not _trueCelebrationActive then
+		return
+	end
+	_giftsUnlocked = true
+	_readingSilence = true
+	DialogueService.CancelAll("ReadingGiftsSilence")
+	refreshGiftLabels()
+	fireFinaleEventAll({
+		Kind = "Toast",
+		Text = "Подарки под ёлкой можно открывать!",
+	})
+end
+
 local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey)
+	if not _giftsUnlocked then
+		fireFinaleEventPlayer(player, {
+			Kind = "Toast",
+			Text = "Сначала дослушайте поздравление Дежурного!",
+		})
+		return
+	end
 	local recipient = getRoleDisplayName(roleKey)
 	if not canOpenGift(player, roleKey) then
 		fireFinaleEventPlayer(player, {
@@ -345,6 +447,7 @@ local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey
 		then profile.GiftImageId
 		else ""
 
+	-- Silence during postcard reading; fireworks trigger only after all recipients close their cards.
 	fireFinaleEventPlayer(player, {
 		Kind = "OpenGift",
 		RoleKey = roleKey,
@@ -353,20 +456,6 @@ local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey
 		GiftMessage = message,
 		GiftImageId = imageId,
 	})
-
-	fireFinaleEventAll({
-		Kind = "Firework",
-		Position = box.Position + Vector3.new(0, 4.5, 0),
-		Color = FIREWORK_COLORS[math.random(1, #FIREWORK_COLORS)],
-		Small = true,
-	})
-
-	if #_activeRoles > 0 and countOpenedGifts() >= #_activeRoles then
-		fireFinaleEventAll({
-			Kind = "Toast",
-			Text = Boss66Config.Texts.AllGiftsOpened,
-		})
-	end
 end
 
 local function getGiftSlotPosition(slotIndex: number): Vector3
@@ -714,7 +803,7 @@ local function getCelebrationBurstPos(): Vector3
 	return anchor + Vector3.new(math.random(-10, 10), 16 + math.random(0, 4), math.random(-10, 10))
 end
 
-local function startArenaFireworks(trove: any)
+startArenaFireworks = function(trove: any)
 	trove:Add(task.spawn(function()
 		while _trueCelebrationActive do
 			fireFinaleEventAll({
@@ -837,9 +926,16 @@ local function teleportTeamToTrueFinale()
 	return true
 end
 
--- Called by Boss66Service after DefeatShutdown + 2s silence.
+-- Called by Boss66Service after DefeatShutdown + Reboot2027.
 function FinaleService.StartTrueCelebration()
+	FinaleService.CancelFakeRoomLines()
 	_trueCelebrationActive = true
+	_giftsUnlocked = false
+	_readingSilence = false
+	_finalSaluteTriggered = false
+	table.clear(_openedGifts)
+	table.clear(_closedGifts)
+
 	if _finaleTrove ~= nil then
 		_finaleTrove:Clean()
 		_finaleTrove = nil
@@ -853,6 +949,26 @@ function FinaleService.StartTrueCelebration()
 	Workspace:SetAttribute("Boss66ArenaActive", false)
 	Workspace:SetAttribute("TrueFinaleActive", true)
 
+	local function beginTrueDialogueAndBoxes()
+		refreshActiveGiftBoxes()
+		refreshGiftLabels()
+		-- Fireworks intentionally wait until all recipients close their cards and F_FN09 finishes!
+		fireFinaleEventAll({
+			Kind = "TrueCelebration",
+		})
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Parent == Players and p:GetAttribute("IsSpectatorHost") ~= true then
+				DialogueService.TriggerForPlayer(p, "KioskFinale", nil, false)
+			end
+		end
+		-- Safety unlock if everyone closes/skips dialog early or waits too long.
+		trove:Add(task.delay(65, function()
+			if _trueCelebrationActive and not _giftsUnlocked and trove == _trueFinaleTrove then
+				unlockGiftsForReading()
+			end
+		end))
+	end
+
 	local hasTrueRoom = getTrueFinaleRoom() ~= nil
 	if hasTrueRoom then
 		fireFinaleEventAll({ Kind = "TrueFinaleTransition" })
@@ -862,30 +978,13 @@ function FinaleService.StartTrueCelebration()
 				return
 			end
 			teleportTeamToTrueFinale()
-			table.clear(_openedGifts)
-			refreshActiveGiftBoxes()
-			refreshGiftLabels()
-			startArenaFireworks(trove)
-			fireFinaleEventAll({
-				Kind = "TrueCelebration",
-				Text = Boss66Config.Texts.RebootApology,
-				AllGiftsToast = Boss66Config.Texts.AllGiftsOpened,
-			})
+			beginTrueDialogueAndBoxes()
 		end))
 		return
 	end
 
-	table.clear(_openedGifts)
-	refreshActiveGiftBoxes()
-	refreshGiftLabels()
 	revealRealGiftRig(trove)
-	startArenaFireworks(trove)
-
-	fireFinaleEventAll({
-		Kind = "TrueCelebration",
-		Text = Boss66Config.Texts.RebootApology,
-		AllGiftsToast = Boss66Config.Texts.AllGiftsOpened,
-	})
+	beginTrueDialogueAndBoxes()
 end
 
 local function startFinaleCelebration()
@@ -895,36 +994,85 @@ local function startFinaleCelebration()
 	if _finaleTrove ~= nil then
 		_finaleTrove:Clean()
 	end
+	if _fakeRoomTrove ~= nil then
+		_fakeRoomTrove:Clean()
+	end
+	_fakeTrapTriggered = false
+	_fakeProximitySpoken = false
 	_finaleTrove = Trove.new()
+	local fakeTrove = Trove.new()
+	_fakeRoomTrove = fakeTrove
 	refreshGiftLabels()
 
-	-- Праздничный салют в Новогодней комнате (останавливается при выходе из Finale)
-	local room = Boss66Config.Coordinates.FinaleNewYearRoom
-	_finaleTrove:Add(task.spawn(function()
-		while GameStateService.GetCurrentPhase() == "Finale" and not _trueCelebrationActive do
-			local burstPos = Vector3.new(
-				room.X + math.random(-10, 10),
-				room.Y + 9 + math.random(0, 4),
-				room.Z + 2 + math.random(-10, 10)
-			)
-			fireFinaleEventAll({
-				Kind = "Firework",
-				Position = burstPos,
-				Color = FIREWORK_COLORS[math.random(1, #FIREWORK_COLORS)],
-				Small = false,
-			})
-			task.wait(Boss66Config.Progress.CelebrationFireworkInterval)
+	-- NO fireworks and NO FIN_01 in the fake New Year room!
+	-- Play atmospheric welcome F_FK01 immediately, F_FK02 after 8s, F_FK04 once near FakeGift.
+	fakeTrove:Add(task.spawn(function()
+		task.wait(0.6)
+		if _fakeTrapTriggered or _trueCelebrationActive or _fakeRoomTrove ~= fakeTrove then
+			return
+		end
+		DialogueService.PlayVoice("F_FK01", {
+			Priority = DialogueService.Priority.Story,
+			Portrait = "KioskSmug",
+			Force = true,
+		})
+		task.wait(8.2)
+		if _fakeTrapTriggered or _trueCelebrationActive or _fakeRoomTrove ~= fakeTrove then
+			return
+		end
+		DialogueService.PlayVoice("F_FK02", {
+			Priority = DialogueService.Priority.Reaction,
+			Portrait = "Kiosk",
+		})
+	end))
+
+	fakeTrove:Add(task.spawn(function()
+		local giftPos = Boss66Config.Cutscene.FakeGift
+		local earliestAt = os.clock() + 8.4
+		while
+			not _fakeTrapTriggered
+			and not _trueCelebrationActive
+			and _fakeRoomTrove == fakeTrove
+		do
+			task.wait(0.35)
+			if os.clock() < earliestAt or _fakeProximitySpoken then
+				continue
+			end
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p.Parent == Players and p:GetAttribute("IsSpectatorHost") ~= true then
+					local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+					if root ~= nil and root:IsA("BasePart") then
+						if (root.Position - giftPos).Magnitude <= 11.0 then
+							_fakeProximitySpoken = true
+							DialogueService.PlayVoice("F_FK04", {
+								Priority = DialogueService.Priority.Hint,
+								Portrait = "KioskSmug",
+							})
+							break
+						end
+					end
+				end
+			end
 		end
 	end))
 end
 
 local function stopFinaleCelebration()
 	_trueCelebrationActive = false
+	_giftsUnlocked = false
+	_readingSilence = false
+	_finalSaluteTriggered = false
+	table.clear(_openedGifts)
+	table.clear(_closedGifts)
 	Workspace:SetAttribute("TrueFinaleActive", false)
 	for _, key in ipairs(ROLE_KEYS) do
 		deactivateGiftBox(key)
 	end
 	fireFinaleEventAll({ Kind = "ResetTrueFinale" })
+	if _fakeRoomTrove ~= nil then
+		_fakeRoomTrove:Clean()
+		_fakeRoomTrove = nil
+	end
 	if _finaleTrove ~= nil then
 		_finaleTrove:Clean()
 		_finaleTrove = nil
@@ -985,9 +1133,37 @@ function FinaleService.Start()
 		bindPlayerRole(player)
 		refreshActiveGiftBoxes()
 	end)
+	local finaleEvt = RemoteNames.GetEvent(RemoteNames.Events.FinaleEvent)
+	if finaleEvt ~= nil then
+		_serviceTrove:Connect(finaleEvt.OnServerEvent, function(player: Player, payload: unknown)
+			if typeof(payload) ~= "table" or not _trueCelebrationActive then
+				return
+			end
+			if player:GetAttribute("IsSpectatorHost") == true then
+				return
+			end
+			local data = payload :: { [string]: any }
+			if data.Kind == "FinaleDialogueDone" then
+				unlockGiftsForReading()
+			elseif data.Kind == "GiftClosed" and typeof(data.RoleKey) == "string" then
+				local roleKey = data.RoleKey :: FriendKey
+				if
+					_rolePlayer[roleKey] == player
+					or (PultConfig.IsAdminPlayer(player) and _rolePlayer[roleKey] == nil)
+				then
+					_closedGifts[roleKey] = true
+					checkAllGiftsClosed()
+				end
+			end
+		end)
+	end
+
 	_serviceTrove:Connect(Players.PlayerRemoving, function(player: Player)
 		_fakeGiftCooldown[player] = nil
-		task.defer(refreshActiveGiftBoxes)
+		task.defer(function()
+			refreshActiveGiftBoxes()
+			checkAllGiftsClosed()
+		end)
 	end)
 
 	if GameStateService.GetCurrentPhase() == "Finale" then

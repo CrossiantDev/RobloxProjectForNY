@@ -6,6 +6,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local ImageFriendArt = require(ReplicatedStorage.Shared.Util.ImageFriendArt)
+local DialogueService = require(script.Parent.Parent.Services.DialogueService)
 
 local CabinCatHazard = {}
 
@@ -350,6 +351,7 @@ function CabinCatHazard.Start(
 	local friendPart: Part? = nil
 	local nextMeowAt = os.clock() + 12
 	local nextLaughAt = 0
+	local hungryWarned = false
 	local killedPlayers: { [Player]: number } = {}
 
 	local function findNearestAliveTarget(fromPos: Vector3): (Player?, BasePart?)
@@ -392,6 +394,18 @@ function CabinCatHazard.Start(
 
 			-- Визуал миски и глаз по степени голода
 			foodFill.Transparency = if _hunger > 55 then 0 else 1
+			if _hunger > 50 then
+				hungryWarned = false
+			elseif _hunger < 40 and _hunger > 0 and not hungryWarned then
+				hungryWarned = true
+				DialogueService.PlayVoice("F_HO02", {
+					Targets = participants,
+					Priority = DialogueService.Priority.Hint,
+					CooldownKey = "Cabin_CatHungry",
+					CooldownSec = 30,
+					Portrait = "KioskCreepy",
+				})
+			end
 			local furious = _hunger <= 25
 			local eyeMat = if furious then Enum.Material.Neon else Enum.Material.SmoothPlastic
 			if eyeYellow.Material ~= eyeMat then
@@ -424,6 +438,12 @@ function CabinCatHazard.Start(
 				playSoundOn(fp, SFX_FRIEND_LAUGH, 1.6, false)
 				nextLaughAt = os.clock() + 2.4
 				broadcastNotice("ВЫ НЕ ПОКОРМИЛИ КОТА...")
+				DialogueService.PlayVoice("F_HO03", {
+					Targets = participants,
+					Priority = DialogueService.Priority.Danger,
+					Portrait = "KioskCreepy",
+					Force = true,
+				})
 			end
 		else
 			local fp = friendPart

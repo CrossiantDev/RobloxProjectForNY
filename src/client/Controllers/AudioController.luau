@@ -25,6 +25,8 @@ local _trove = Trove.new()
 local _initialized = false
 local _musicGroup: SoundGroup? = nil
 local _sfxGroup: SoundGroup? = nil
+local _voiceDuckTween: Tween? = nil
+local _voiceDuckCount = 0
 local _musicSounds: { [string]: Sound } = {}
 local _sfxTemplates: { [string]: Sound } = {}
 local _activeTweens: { [string]: Tween } = {}
@@ -40,6 +42,7 @@ local _isBossDefeated = false
 local _bossPaSeq = 0
 local _bossPaSounds: { Sound } = {}
 local _bossPaWatchConn: RBXScriptConnection? = nil
+local _bossPaDucked = false
 local _lastRadarBeepAt = 0
 local _radioPressureOverride: number? = nil
 local _radioStingerOverride = false
@@ -371,11 +374,43 @@ function AudioController.PlaySfx(sfxId: string, opts: PlaySfxOptions?)
 	end
 end
 
+function AudioController.SetVoiceDucking(active: boolean)
+	if active then
+		_voiceDuckCount += 1
+	else
+		_voiceDuckCount = math.max(0, _voiceDuckCount - 1)
+	end
+	local musicGroup = _musicGroup
+	if musicGroup == nil then
+		return
+	end
+	local shouldDuck = _voiceDuckCount > 0
+	local targetVol = if shouldDuck
+		then AudioConfig.DEFAULT_MUSIC_VOLUME * 0.48
+		else AudioConfig.DEFAULT_MUSIC_VOLUME
+	if _voiceDuckTween ~= nil then
+		_voiceDuckTween:Cancel()
+		_voiceDuckTween = nil
+	end
+	local dur = if shouldDuck then 0.2 else 0.45
+	local tween = TweenService:Create(
+		musicGroup,
+		TweenInfo.new(dur, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+		{ Volume = targetVol }
+	)
+	_voiceDuckTween = tween
+	tween:Play()
+end
+
 function AudioController.StopBossPaSound()
 	_bossPaSeq += 1
 	if _bossPaWatchConn ~= nil then
 		_bossPaWatchConn:Disconnect()
 		_bossPaWatchConn = nil
+	end
+	if _bossPaDucked then
+		_bossPaDucked = false
+		AudioController.SetVoiceDucking(false)
 	end
 	for _, snd in ipairs(_bossPaSounds) do
 		if snd.Parent ~= nil then
@@ -405,10 +440,14 @@ function AudioController.PlayBossPaSound(
 	soundId: string,
 	timePos: number?,
 	endTime: number?,
-	volume: number?
+	volume: number?,
+	onFinished: (() -> ())?
 )
 	AudioController.StopBossPaSound()
 	if soundId == "" then
+		if onFinished ~= nil then
+			onFinished()
+		end
 		return
 	end
 
@@ -419,6 +458,7 @@ function AudioController.PlayBossPaSound(
 	local startPos = if timePos ~= nil and timePos > 0 then timePos else 0
 	local created: { Sound } = {}
 
+	-- Voice atlases are already pre-processed with PA/virus coloration; avoid stacking heavy EQ.
 	local function createPaSound(parent: Instance, isSpatial: boolean): Sound
 		local snd = Instance.new("Sound")
 		snd.Name = "BossPaVoice"
@@ -433,14 +473,9 @@ function AudioController.PlayBossPaSound(
 			snd.RollOffMinDistance = 18
 			snd.RollOffMaxDistance = 145
 		end
-		local eq = Instance.new("EqualizerSoundEffect")
-		eq.LowGain = -14
-		eq.MidGain = 4
-		eq.HighGain = -6
-		eq.Parent = snd
 		local reverb = Instance.new("ReverbSoundEffect")
-		reverb.DecayTime = 1.5
-		reverb.WetLevel = -10
+		reverb.DecayTime = 1.1
+		reverb.WetLevel = -19
 		reverb.Parent = snd
 		snd.Parent = parent
 		return snd
@@ -457,9 +492,23 @@ function AudioController.PlayBossPaSound(
 
 	_bossPaSounds = created
 
+	local function finishPa()
+		if _bossPaSeq ~= seq then
+			return
+		end
+		AudioController.StopBossPaSound()
+		if onFinished ~= nil then
+			onFinished()
+		end
+	end
+
 	local function startAll()
 		if _bossPaSeq ~= seq then
 			return
+		end
+		if not _bossPaDucked then
+			_bossPaDucked = true
+			AudioController.SetVoiceDucking(true)
 		end
 		local startedAt = os.clock()
 		local clipDur = if endTime ~= nil and endTime > startPos then (endTime - startPos) else nil
@@ -481,8 +530,11 @@ function AudioController.PlayBossPaSound(
 			end
 			local lead = created[1]
 			local elapsed = os.clock() - startedAt
-			local pastEnd = (endTime ~= nil and lead ~= nil and lead.TimePosition >= endTime)
-				or (clipDur ~= nil and elapsed >= clipDur + 0.25)
+			local pastEnd = (
+				endTime ~= nil
+				and lead ~= nil
+				and lead.TimePosition >= (endTime - 0.02)
+			) or (clipDur ~= nil and elapsed >= clipDur + 0.08)
 			local anyPlaying = false
 			for _, snd in ipairs(created) do
 				if snd.Parent ~= nil and snd.IsPlaying then
@@ -491,7 +543,7 @@ function AudioController.PlayBossPaSound(
 				end
 			end
 			if pastEnd or not anyPlaying then
-				AudioController.StopBossPaSound()
+				finishPa()
 			end
 		end)
 	end
@@ -507,12 +559,16 @@ function AudioController.PlayBossPaSound(
 				and lead ~= nil
 				and lead.Parent ~= nil
 				and not lead.IsLoaded
-				and (os.clock() - waitStart) < 2.5
+				and (os.clock() - waitStart) < 1.5
 			do
 				task.wait(0.05)
 			end
 			if _bossPaSeq == seq and lead ~= nil and lead.Parent ~= nil then
-				startAll()
+				if lead.IsLoaded then
+					startAll()
+				else
+					finishPa()
+				end
 			end
 		end)
 	end
@@ -598,6 +654,14 @@ end
 
 function AudioController.Destroy()
 	AudioController.StopBossPaSound()
+	_voiceDuckCount = 0
+	if _voiceDuckTween ~= nil then
+		_voiceDuckTween:Cancel()
+		_voiceDuckTween = nil
+	end
+	if _musicGroup ~= nil then
+		_musicGroup.Volume = AudioConfig.DEFAULT_MUSIC_VOLUME
+	end
 	_trove:Clean()
 end
 

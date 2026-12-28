@@ -138,22 +138,12 @@ DialogueConfig.Reactions = {
 				VoiceId = "FAIL_WH_01",
 			},
 			{
-				Text = 'Код горел <font color="#FFEE44">10 секунд</font>. Десять! Я за десять секунд успеваю налить чай, выдать сдачу и обидеться, что её не забрали.',
-				Portrait = "KioskAnnoyed",
-				VoiceId = "FAIL_WH_02",
-			},
-			{
 				Text = "Петрович просил передать спасибо за шум. Его сто лет никуда не приглашали, а тут аж целый фуршет.",
 				Portrait = "KioskCreepy",
 				VoiceId = "FAIL_WH_03",
 			},
 		},
 		Cabin = {
-			{
-				Text = "Шесть досок на окно. Петрович считал их вслух. Вы не слышали? А я слышал.",
-				Portrait = "KioskCreepy",
-				VoiceId = "FAIL_HO_01",
-			},
 			{
 				Text = 'Печь погасла: время <font color="#FF6666">вдвое медленнее</font>, холод злее. Даже я, железный, так быстро не остываю.',
 				Portrait = "KioskAnnoyed",
@@ -172,11 +162,6 @@ DialogueConfig.Reactions = {
 		},
 		Archive = {
 			{
-				Text = 'Ошибка кода — и <font color="#FF6666">весь Архив</font> в курсе. Петрович даже тапки снял, чтобы бежать быстрее.',
-				Portrait = "KioskCreepy",
-				VoiceId = "FAIL_AR_01",
-			},
-			{
 				Text = 'Я же говорил: в шкафу не дольше <font color="#FFEE44">14 секунд</font>. Шкаф тоже говорил. Вы никого не слушаете.',
 				Portrait = "KioskAnnoyed",
 				VoiceId = "FAIL_AR_02",
@@ -194,34 +179,12 @@ DialogueConfig.Reactions = {
 		},
 		RadioTower = {
 			{
-				Text = "Дрезина ездит не на бензине, а на вас. Вас рядом не оказалось.",
+				Text = "Питание не подано. Реактор ждёт следующую смену.",
 				Portrait = "KioskAnnoyed",
-				VoiceId = "FAIL_TW_01",
 			},
 			{
-				Text = "Два рычага, один такт. Вы нашли третий вариант: лежать.",
-				Portrait = "KioskSmug",
-				VoiceId = "FAIL_TW_02",
-			},
-			{
-				Text = 'Сиг… нал не… пробит. Новый год перенесён на… <font color="#FF6666">ОШИБКА: год не найден</font>.',
+				Text = 'Сбой запуска. <font color="#FF6666">Попробуйте снова</font> и не отходите от ремонта.',
 				Portrait = "KioskGlitch",
-				VoiceId = "FAIL_TW_03",
-			},
-			{
-				Text = "Я устал. Я ухожу. …Шучу, я к полу на болтах. А вот вы — ушли.",
-				Portrait = "KioskSmug",
-				VoiceId = "FAIL_TW_04",
-			},
-			{
-				Text = "Антенны ловили волну. Вы ловили Петровича. Счёт в его пользу.",
-				Portrait = "KioskSmug",
-				VoiceId = "FAIL_TW_05",
-			},
-			{
-				Text = "Предохранители лежали в будках. Там они и лежат.",
-				Portrait = "KioskAnnoyed",
-				VoiceId = "FAIL_TW_06",
 			},
 		},
 	} :: { [string]: { QuipEntry } },
@@ -229,14 +192,14 @@ DialogueConfig.Reactions = {
 	-- 11. Победа на этапе
 	Victory = {
 		Warehouse = {
-			Text = 'Три ящика! Приняты, проштампованы, <font color="#FFEE44">+75 талонов</font>. Кажется, я горжусь. Сейчас проверю в инструкции, можно ли мне.',
+			Text = "Ну что же, первая задача есть. Отличная работа.",
 			Portrait = "KioskHappy",
-			VoiceId = "WIN_WH",
+			VoiceId = "F_WH10",
 		},
 		Cabin = {
-			Text = 'Две минуты — и дом стоит. Петрович ушёл ни с чем, <font color="#FFEE44">+100 талонов</font>. Доски оставьте себе.',
+			Text = "Задача два выполнена. Ещё на шаг ближе. Осталось совсем чуть-чуть.",
 			Portrait = "KioskSmug",
-			VoiceId = "WIN_HO",
+			VoiceId = "F_HO10",
 		},
 		Archive = {
 			Text = 'Код верный! <font color="#FFEE44">+95 талонов</font>. Архивариус гордился бы. Если бы Петрович его не… неважно.',
@@ -244,9 +207,9 @@ DialogueConfig.Reactions = {
 			VoiceId = "WIN_AR",
 		},
 		RadioTower = {
-			Text = 'Сигнал… ПРОБИТ! <font color="#FFEE44">+110 талонов</font>. Я впервые слышу что-то, кроме метели… Это куранты?',
+			Text = "Питание есть. Проверка связи… Раз, два. Теперь меня слышно во всех цехах.",
 			Portrait = "KioskGlitch",
-			VoiceId = "WIN_TW",
+			VoiceId = "F_RX17",
 		},
 	} :: { [string]: QuipEntry },
 
@@ -338,12 +301,12 @@ DialogueConfig.Reactions = {
 			VoiceId = "HINT_WH_GATES",
 		},
 		Warehouse_Code = {
-			Text = 'Бегун, код горит <font color="#FFEE44">10 секунд</font>. Не любуйся — запоминай.',
+			Text = "Семь раз отмерь, один раз… Всё. Код истёк.",
 			Portrait = "Kiosk",
-			VoiceId = "HINT_WH_CODE",
+			VoiceId = "F_WH09",
 		},
 		Cabin_Radio = {
-			Text = 'Рация сломана — время <font color="#FF6666">ползёт еле-еле</font>. Чините, или куранты пробьют к Восьмому марта.',
+			Text = 'Рация сломана — время <font color="#FF6666">ползёт еле-еле</font>.',
 			Portrait = "KioskGlitch",
 			VoiceId = "HINT_HO_RADIO",
 		},
@@ -370,132 +333,106 @@ DialogueConfig.Reactions = {
 		Archive_Code = {
 			Text = 'Код вводите аккуратно. Одна ошибка — и <font color="#FF6666">крик на весь Архив</font>.',
 			Portrait = "KioskAnnoyed",
-			VoiceId = "HINT_AR_CODE",
 		},
 		RadioTower_Push = {
 			Text = "Дрезина стоит. Рычаг сам себя не качает, я проверял.",
 			Portrait = "KioskAnnoyed",
-			VoiceId = "HINT_TW_PUSH",
 		},
 		RadioTower_PumpMiss = {
 			Text = "Мимо такта. Дрезина вежливо делает вид, что едет.",
 			Portrait = "KioskSmug",
-			VoiceId = "HINT_TW_PUMP_MISS",
 		},
 		RadioTower_PumpSync = {
 			Text = "Два рычага в такт! Записал. Покажу начальству, если оно найдётся.",
 			Portrait = "KioskHappy",
-			VoiceId = "HINT_TW_PUMP_SYNC",
 		},
 		RadioTower_FuseLow = {
 			Text = 'Последний <font color="#FFEE44">предохранитель</font>. Дальше поедем на энтузиазме, а он у вас слабый.',
 			Portrait = "KioskAnnoyed",
-			VoiceId = "HINT_TW_FUSE_LOW",
 		},
 		RadioTower_FuseEmpty = {
 			Text = 'Предохранителей <font color="#FF6666">ноль</font>. Дрезина ползёт на честном слове. Будки у путей.',
 			Portrait = "KioskGlitch",
-			VoiceId = "HINT_TW_FUSE_EMPTY",
 		},
 		RadioTower_Blackout = {
 			Text = 'Свет в тоннеле отключили за неуплату. <font color="#FFEE44">Щиток</font> у выхода, ему нужен предохранитель.',
 			Portrait = "KioskGlitch",
-			VoiceId = "HINT_TW_BLACKOUT",
 		},
 		RadioTower_Watcher = {
 			Text = "Тем, в темноте, не нравится, когда на них смотрят. Смотрите. Не моргайте.",
 			Portrait = "KioskCreepy",
-			VoiceId = "HINT_TW_WATCHER",
 		},
 		RadioTower_Lever = {
 			Text = 'Щиток ожил. Ворота откроются через <font color="#FFEE44">8 секунд</font>, не разбегайтесь.',
 			Portrait = "Kiosk",
-			VoiceId = "HINT_TW_LEVER",
 		},
 		RadioTower_TunnelExit = {
 			Text = "Свет! Счёт за электричество пришлют мне. Я его не открою.",
 			Portrait = "KioskHappy",
-			VoiceId = "HINT_TW_TUNNEL_EXIT",
 		},
 		RadioTower_Switch = {
 			Text = 'Стрелка. Мост — коротко и <font color="#FF6666">шумно</font>. Дачи — долго и тихо.',
 			Portrait = "Kiosk",
-			VoiceId = "HINT_TW_SWITCH",
 		},
 		RadioTower_SwitchShort = {
 			Text = "Мост. Смелый выбор. Записал в графу «последние слова».",
 			Portrait = "KioskSmug",
-			VoiceId = "HINT_TW_SWITCH_SHORT",
 		},
 		RadioTower_SwitchLong = {
 			Text = "Дачи. Тихо, долго и пахнет прошлогодним шашлыком.",
 			Portrait = "KioskHappy",
-			VoiceId = "HINT_TW_SWITCH_LONG",
 		},
 		RadioTower_SwitchTimeout = {
 			Text = "Вы молчали, я выбрал сам. Дачи. Я всегда выбираю дачи.",
 			Portrait = "KioskSmug",
-			VoiceId = "HINT_TW_SWITCH_TIMEOUT",
 		},
 		RadioTower_Rubble = {
 			Text = 'Завал. Разберите руками или выжгите <font color="#FFEE44">полным разрядом</font>. Руками дольше, зато бесплатно.',
 			Portrait = "KioskAnnoyed",
-			VoiceId = "HINT_TW_RUBBLE",
 		},
 		RadioTower_RubbleClear = {
 			Text = "Путь свободен. Ёлку жалко, она была не наша.",
 			Portrait = "Kiosk",
-			VoiceId = "HINT_TW_RUBBLE_CLEAR",
 		},
 		RadioTower_Stowaway = {
 			Text = "Безбилетник на крыше! Снимите его, у меня нет ни рук, ни билетов.",
 			Portrait = "KioskAnnoyed",
-			VoiceId = "HINT_TW_STOWAWAY",
 		},
 		RadioTower_WireCut = {
 			Text = 'Провод перекушен. Катушка обиделась и не копит <font color="#FFEE44">разряд</font>.',
 			Portrait = "KioskGlitch",
-			VoiceId = "HINT_TW_WIRE_CUT",
 		},
 		RadioTower_WireFixed = {
 			Text = "Провод цел. Изолента — лучшее, что вы изобрели.",
 			Portrait = "KioskHappy",
-			VoiceId = "HINT_TW_WIRE_FIXED",
 		},
 		RadioTower_Emp = {
 			Text = 'Разряд <font color="#FFEE44">готов</font>! Подпустите их поближе к тележке, будет красиво.',
 			Portrait = "KioskHappy",
-			VoiceId = "HINT_TW_EMP",
 		},
 		RadioTower_EmpWeak = {
 			Text = "Слабенько. Но обиделись они по-настоящему.",
 			Portrait = "KioskSmug",
-			VoiceId = "HINT_TW_EMP_WEAK",
 		},
 		RadioTower_Overheat = {
 			Text = "Катушка перегрелась. Три секунды тишины, пожалуйста.",
 			Portrait = "KioskAnnoyed",
-			VoiceId = "HINT_TW_OVERHEAT",
 		},
 		RadioTower_Antennas = {
 			Text = 'Три антенны, три <font color="#FFEE44">частоты</font>. Ловите волну на всех сразу, иначе эфир не пробить.',
 			Portrait = "Kiosk",
-			VoiceId = "HINT_TW_ANTENNAS",
 		},
 		RadioTower_AntennaLost = {
 			Text = "Антенна сбилась. Сигнал ждёт, а Петрович — нет.",
 			Portrait = "KioskAnnoyed",
-			VoiceId = "HINT_TW_ANTENNA_LOST",
 		},
 		RadioTower_Signal50 = {
 			Text = 'Сигнал <font color="#FFEE44">50%</font>. Я что-то слышу. Возможно, это вы кричите.',
 			Portrait = "KioskGlitch",
-			VoiceId = "HINT_TW_SIGNAL_50",
 		},
 		RadioTower_Signal90 = {
 			Text = "Ещё чуть-чуть! Ничего не трогайте. То есть антенны трогайте.",
 			Portrait = "KioskHappy",
-			VoiceId = "HINT_TW_SIGNAL_90",
 		},
 	} :: { [string]: QuipEntry },
 }
@@ -536,6 +473,14 @@ DialogueConfig.Trees = {
 				Text = "Макс — есть. Пульс высокий. Для этой станции это не норма. Обычно он равен нулю.",
 				Portrait = "KioskAnnoyed",
 				VoiceId = "INTRO_04",
+				NextNodeId = "F_LB02",
+			},
+			F_LB02 = {
+				Id = "F_LB02",
+				Speaker = "Дежурный",
+				Text = "Трое. Полный состав. Великолепно. Теперь можно приступать.",
+				Portrait = "KioskHappy",
+				VoiceId = "F_LB02",
 				NextNodeId = "INTRO_05",
 			},
 			INTRO_05 = {
@@ -556,9 +501,18 @@ DialogueConfig.Trees = {
 						NextNodeId = "INTRO_08",
 						Once = true,
 					},
+					{ Label = "Где начальник?", NextNodeId = "F_LB04", Once = true },
 					{ Label = "Ты вообще кто?", NextNodeId = "INTRO_09", Once = true },
 					{ Label = "Ладно. Что на пульте?", NextNodeId = "INTRO_10" },
 				},
+			},
+			F_LB04 = {
+				Id = "F_LB04",
+				Speaker = "Дежурный",
+				Text = "Уехал в шесть. Ни ответа ни привета.",
+				Portrait = "KioskAnnoyed",
+				VoiceId = "F_LB04",
+				NextNodeId = "INTRO_05",
 			},
 			INTRO_06 = {
 				Id = "INTRO_06",
@@ -617,7 +571,6 @@ DialogueConfig.Trees = {
 						NextNodeId = "INTRO_13",
 						Once = true,
 					},
-					{ Label = "Что с камерами?", NextNodeId = "INTRO_14", Once = true },
 					{
 						Label = "Можно ещё вопрос?",
 						NextNodeId = "INTRO_15",
@@ -640,14 +593,6 @@ DialogueConfig.Trees = {
 				Text = "Сиреной. Он идёт на неё, а вы в это время делаете вид, что вас нет.",
 				Portrait = "Kiosk",
 				VoiceId = "INTRO_13",
-				NextNodeId = "INTRO_11",
-			},
-			INTRO_14 = {
-				Id = "INTRO_14",
-				Speaker = "Дежурный",
-				Text = "Камер шесть. Четвёртая иногда показывает лишнее. В девяносто девятом это называлось не баг, а особенность.",
-				Portrait = "KioskSmug",
-				VoiceId = "INTRO_14",
 				NextNodeId = "INTRO_11",
 			},
 			INTRO_15 = {
@@ -728,20 +673,7 @@ DialogueConfig.Trees = {
 				Text = 'Рация в доме <font color="#FF6666">ломается</font>. Пока она молчит, время еле ползёт. Схема на крышке, правда от другой рации.',
 				Portrait = "KioskAnnoyed",
 				VoiceId = "ACT2_07",
-				NextNodeId = "ACT2_08",
-			},
-			ACT2_08 = {
-				Id = "ACT2_08",
-				Speaker = "Дежурный",
-				Text = 'В окна будут стучать. Это Петрович. Заколачивайте — до <font color="#FFEE44">шести досок</font> на окно.',
-				Portrait = "KioskCreepy",
-				VoiceId = "ACT2_08",
 				Choices = {
-					{
-						Label = "А если кто-то замёрзнет?",
-						NextNodeId = "ACT2_09",
-						Once = true,
-					},
 					{
 						Label = "Может, открыть и посмотреть?",
 						NextNodeId = "ACT2_10",
@@ -752,16 +684,8 @@ DialogueConfig.Trees = {
 						NextNodeId = "ACT2_11",
 						Once = true,
 					},
-					{ Label = "Понятно, идём", NextNodeId = "ACT2_12" },
+					{ Label = "Понятно, идём", NextNodeId = nil },
 				},
-			},
-			ACT2_09 = {
-				Id = "ACT2_09",
-				Speaker = "Дежурный",
-				Text = "Поднимайте сразу. Лежачих Петрович любит больше всего.",
-				Portrait = "KioskCreepy",
-				VoiceId = "ACT2_09",
-				NextNodeId = "ACT2_08",
 			},
 			ACT2_10 = {
 				Id = "ACT2_10",
@@ -769,7 +693,7 @@ DialogueConfig.Trees = {
 				Text = "Не открывать. Даже если голос знакомый. Особенно если знакомый.",
 				Portrait = "KioskCreepy",
 				VoiceId = "ACT2_10",
-				NextNodeId = "ACT2_08",
+				NextNodeId = "ACT2_07",
 			},
 			ACT2_11 = {
 				Id = "ACT2_11",
@@ -777,15 +701,7 @@ DialogueConfig.Trees = {
 				Text = "Дед Мороз ходит через дверь. И здесь он не появлялся с девяносто первого года.",
 				Portrait = "KioskSmug",
 				VoiceId = "ACT2_11",
-				NextNodeId = "ACT2_08",
-			},
-			ACT2_12 = {
-				Id = "ACT2_12",
-				Speaker = "Дежурный",
-				Text = "И ещё. Если стук прекратится — пересчитайте друг друга. Для отчётности.",
-				Portrait = "KioskCreepy",
-				VoiceId = "ACT2_12",
-				NextNodeId = nil,
+				NextNodeId = "ACT2_07",
 			},
 		},
 	} :: GameTypes.DialogueTree,
@@ -824,14 +740,14 @@ DialogueConfig.Trees = {
 				Text = 'Радиорубка заперта на <font color="#FFEE44">четырёхзначный код</font>. Цифры разбросаны по полкам и папкам Архива.',
 				Portrait = "Kiosk",
 				VoiceId = "ACT3_03",
-				NextNodeId = "ACT3_04",
+				NextNodeId = "F_AR01",
 			},
-			ACT3_04 = {
-				Id = "ACT3_04",
+			F_AR01 = {
+				Id = "F_AR01",
 				Speaker = "Дежурный",
-				Text = 'Петрович в Архиве <font color="#FF6666">слышит всё</font>: бег, шаги в полный рост, шорох в папках.',
+				Text = "Тут Архивариус. Видит плохо. Зато слышит, как вы передумали идти на цыпочках.",
 				Portrait = "KioskCreepy",
-				VoiceId = "ACT3_04",
+				VoiceId = "F_AR01",
 				NextNodeId = "ACT3_05",
 			},
 			ACT3_05 = {
@@ -840,20 +756,12 @@ DialogueConfig.Trees = {
 				Text = 'На корточках вы почти бесшумны. В шкафах прятаться можно, но не дольше <font color="#FF6666">14 секунд</font> — кончится воздух.',
 				Portrait = "Kiosk",
 				VoiceId = "ACT3_05",
-				NextNodeId = "ACT3_06",
-			},
-			ACT3_06 = {
-				Id = "ACT3_06",
-				Speaker = "Дежурный",
-				Text = 'Код вводите аккуратно. Ошибка на клавиатуре <font color="#FF6666">орёт на весь Архив</font>.',
-				Portrait = "KioskAnnoyed",
-				VoiceId = "ACT3_06",
 				Choices = {
 					{ Label = "Может, код 1234?", NextNodeId = "ACT3_07", Once = true },
 					{ Label = "А если 0000?", NextNodeId = "ACT3_08", Once = true },
 					{
 						Label = "А если он поймает?",
-						NextNodeId = "ACT3_09",
+						NextNodeId = "F_AR02",
 						Once = true,
 					},
 					{
@@ -861,7 +769,7 @@ DialogueConfig.Trees = {
 						NextNodeId = "ACT3_10",
 						Once = true,
 					},
-					{ Label = "Идём", NextNodeId = "ACT3_11" },
+					{ Label = "Идём", NextNodeId = "F_AR03" },
 				},
 			},
 			ACT3_07 = {
@@ -870,7 +778,7 @@ DialogueConfig.Trees = {
 				Text = "Нет. Я проверял.",
 				Portrait = "KioskSmug",
 				VoiceId = "ACT3_07",
-				NextNodeId = "ACT3_06",
+				NextNodeId = "ACT3_05",
 			},
 			ACT3_08 = {
 				Id = "ACT3_08",
@@ -878,15 +786,15 @@ DialogueConfig.Trees = {
 				Text = "Нет. Вы предсказуемы, как прошлая смена.",
 				Portrait = "KioskAnnoyed",
 				VoiceId = "ACT3_08",
-				NextNodeId = "ACT3_06",
+				NextNodeId = "ACT3_05",
 			},
-			ACT3_09 = {
-				Id = "ACT3_09",
+			F_AR02 = {
+				Id = "F_AR02",
 				Speaker = "Дежурный",
-				Text = "До конца этапа будете только смотреть. Архивариус вот так смотрит уже много лет.",
+				Text = "Поднять товарища можно. Только сперва отведите от него Архивариуса.",
 				Portrait = "KioskCreepy",
-				VoiceId = "ACT3_09",
-				NextNodeId = "ACT3_06",
+				VoiceId = "F_AR02",
+				NextNodeId = "ACT3_05",
 			},
 			ACT3_10 = {
 				Id = "ACT3_10",
@@ -894,7 +802,15 @@ DialogueConfig.Trees = {
 				Text = "Пищит — он рядом. Пищит без остановки — не дышите. Пищит голосом — выбросьте.",
 				Portrait = "KioskCreepy",
 				VoiceId = "ACT3_10",
-				NextNodeId = "ACT3_06",
+				NextNodeId = "ACT3_05",
+			},
+			F_AR03 = {
+				Id = "F_AR03",
+				Speaker = "Дежурный",
+				Text = "Код в четырёх кусках, на двух этажах. Так засекретили, что сам не нашёл.",
+				Portrait = "KioskSmug",
+				VoiceId = "F_AR03",
+				NextNodeId = "ACT3_11",
 			},
 			ACT3_11 = {
 				Id = "ACT3_11",
@@ -907,93 +823,24 @@ DialogueConfig.Trees = {
 		},
 	} :: GameTypes.DialogueTree,
 
-	-- 4. KioskAct3_Code (KioskTower) — Радиовышка
+	-- 4. KioskAct3_Code — Реактор №66 (вместо устаревшей Радиовышки)
 	KioskAct3_Code = {
 		Id = "KioskAct3_Code",
-		StartNodeId = "TOWER_01",
+		StartNodeId = "F_RX01",
 		Nodes = {
-			TOWER_01 = {
-				Id = "TOWER_01",
+			F_RX01 = {
+				Id = "F_RX01",
 				Speaker = "Дежурный",
-				Text = 'Код подошёл, рубка открыта. Осталось пробить сигнал с <font color="#FFEE44">Радиовышки</font>.',
-				Portrait = "KioskHappy",
-				VoiceId = "TOWER_01",
-				NextNodeId = "TOWER_02",
-			},
-			TOWER_02 = {
-				Id = "TOWER_02",
-				Speaker = "Дежурный",
-				Text = "В депо стоит дрезина с катушкой Теслы. Голыми руками не трогать, перчаток не продаю.",
-				Portrait = "Kiosk",
-				VoiceId = "TOWER_02",
-				NextNodeId = "TOWER_03",
-			},
-			TOWER_03 = {
-				Id = "TOWER_03",
-				Speaker = "Дежурный",
-				Text = 'Едет она от <font color="#FFEE44">рычагов</font>. Качайте в такт, мимо такта — это просто зарядка.',
-				Portrait = "Kiosk",
-				VoiceId = "TOWER_03",
-				NextNodeId = "TOWER_04",
-			},
-			TOWER_04 = {
-				Id = "TOWER_04",
-				Speaker = "Дежурный",
-				Text = 'Катушка ест <font color="#FFEE44">предохранители</font>. Будки вдоль путей, в руки влезает один.',
-				Portrait = "KioskAnnoyed",
-				VoiceId = "TOWER_04",
-				NextNodeId = "TOWER_05",
-			},
-			TOWER_05 = {
-				Id = "TOWER_05",
-				Speaker = "Дежурный",
-				Text = "По пути тоннель, стрелка и завал. Маршрут составлял не я, я бы сделал хуже.",
+				Text = "Лифт открыт. Внизу ток для ваших ворот. Музыка приличная, больше приличного ничего.",
 				Portrait = "KioskSmug",
-				VoiceId = "TOWER_05",
-				NextNodeId = "TOWER_05B",
-			},
-			TOWER_05B = {
-				Id = "TOWER_05B",
-				Speaker = "Дежурный",
-				Text = 'У вышки три <font color="#FFEE44">антенны</font>. Поймайте волну на всех сразу и держите минуту.',
-				Portrait = "Kiosk",
-				VoiceId = "TOWER_05B",
-				NextNodeId = "TOWER_06",
-			},
-			TOWER_06 = {
-				Id = "TOWER_06",
-				Speaker = "Дежурный",
-				Text = 'Петрович будет не один. Их будет <font color="#FF6666">много</font>.',
-				Portrait = "KioskCreepy",
-				VoiceId = "TOWER_06",
+				VoiceId = "F_RX01",
 				Choices = {
 					{
 						Label = "Почему раньше не сказал?!",
 						NextNodeId = "TOWER_07",
 						Once = true,
 					},
-					{
-						Label = "Сколько — много?",
-						NextNodeId = "TOWER_08",
-						Once = true,
-					},
-					{
-						Label = "Чем отбиваться?",
-						NextNodeId = "TOWER_09",
-						Once = true,
-					},
-					{
-						Label = "Что значит «обычно»?",
-						NextNodeId = "TOWER_10",
-						Once = true,
-						RequiresVisited = "TOWER_09",
-					},
-					{
-						Label = "А если не в такт?",
-						NextNodeId = "TOWER_12",
-						Once = true,
-					},
-					{ Label = "Поехали", NextNodeId = "TOWER_11" },
+					{ Label = "Спускаемся в Реактор", NextNodeId = nil },
 				},
 			},
 			TOWER_07 = {
@@ -1002,56 +849,24 @@ DialogueConfig.Trees = {
 				Text = "Вы не спрашивали. Отвечать на незаданные вопросы регламент не требует.",
 				Portrait = "KioskSmug",
 				VoiceId = "TOWER_07",
-				NextNodeId = "TOWER_06",
-			},
-			TOWER_08 = {
-				Id = "TOWER_08",
-				Speaker = "Дежурный",
-				Text = "Счётчик дошёл до 99 и обнулился. Так что, может, ни одного.",
-				Portrait = "KioskGlitch",
-				VoiceId = "TOWER_08",
-				NextNodeId = "TOWER_06",
-			},
-			TOWER_09 = {
-				Id = "TOWER_09",
-				Speaker = "Дежурный",
-				Text = 'Катушка копит <font color="#FFEE44">разряд</font>, пока вы качаете и бьёте. Бьёт всех вокруг, кроме своих. Обычно.',
-				Portrait = "Kiosk",
-				VoiceId = "TOWER_09",
-				NextNodeId = "TOWER_06",
-			},
-			TOWER_10 = {
-				Id = "TOWER_10",
-				Speaker = "Дежурный",
-				Text = "Это значит: отойдите на шаг.",
-				Portrait = "KioskAnnoyed",
-				VoiceId = "TOWER_10",
-				NextNodeId = "TOWER_06",
-			},
-			TOWER_12 = {
-				Id = "TOWER_12",
-				Speaker = "Дежурный",
-				Text = "Тогда дрезина стоит, а вы танцуете. Петрович оценит.",
-				Portrait = "KioskSmug",
-				VoiceId = "TOWER_12",
-				NextNodeId = "TOWER_06",
-			},
-			TOWER_11 = {
-				Id = "TOWER_11",
-				Speaker = "Дежурный",
-				Text = "Качайте. Мотор у дрезины есть — это вы. А я пока загружу финальную реплику.",
-				Portrait = "KioskSmug",
-				VoiceId = "TOWER_11",
-				NextNodeId = nil,
+				NextNodeId = "F_RX01",
 			},
 		},
 	} :: GameTypes.DialogueTree,
 
-	-- 5. KioskFinale — полночь
+	-- 5. KioskFinale — настоящий Новый год (только после победы над Боссом №66)
 	KioskFinale = {
 		Id = "KioskFinale",
-		StartNodeId = "FIN_01",
+		StartNodeId = "F_FN01",
 		Nodes = {
+			F_FN01 = {
+				Id = "F_FN01",
+				Speaker = "Дежурный",
+				Text = "Шестьдесят шестая на связи. Так… До полуночи две секунды.",
+				Portrait = "Kiosk",
+				VoiceId = "F_FN01",
+				NextNodeId = "FIN_01",
+			},
 			FIN_01 = {
 				Id = "FIN_01",
 				Speaker = "Дежурный",
@@ -1082,6 +897,14 @@ DialogueConfig.Trees = {
 				Text = 'Поправка: на дворе <font color="#FFEE44">2027 год</font>. Выходит, я двадцать восемь лет встречал не тот Новый год.',
 				Portrait = "KioskHappy",
 				VoiceId = "FIN_04",
+				NextNodeId = "F_FN02",
+			},
+			F_FN02 = {
+				Id = "F_FN02",
+				Speaker = "Дежурный",
+				Text = "Нашёл вашу ведомость. Исправляю. «Здесь» — это «здесь». Акт недействителен.",
+				Portrait = "KioskHappy",
+				VoiceId = "F_FN02",
 				Choices = {
 					{ Label = "Мы справились?", NextNodeId = "FIN_05", Once = true },
 					{ Label = "Ты сломался?", NextNodeId = "FIN_06", Once = true },
@@ -1094,7 +917,7 @@ DialogueConfig.Trees = {
 				Text = "Вы справились, а я выдавал талоны. Засчитываю как мой успех.",
 				Portrait = "KioskSmug",
 				VoiceId = "FIN_05",
-				NextNodeId = "FIN_04",
+				NextNodeId = "F_FN02",
 			},
 			FIN_06 = {
 				Id = "FIN_06",
@@ -1102,7 +925,7 @@ DialogueConfig.Trees = {
 				Text = "Проверяю… Нет. Просто вы впервые видите меня в хорошем настроении.",
 				Portrait = "KioskHappy",
 				VoiceId = "FIN_06",
-				NextNodeId = "FIN_04",
+				NextNodeId = "F_FN02",
 			},
 			FIN_07 = {
 				Id = "FIN_07",
@@ -1119,7 +942,6 @@ DialogueConfig.Trees = {
 				Portrait = "KioskHappy",
 				VoiceId = "FIN_08",
 				Choices = {
-					{ Label = "Пойдёшь с нами?", NextNodeId = "FIN_09", Once = true },
 					{
 						Label = "Что напишешь в журнал?",
 						NextNodeId = "FIN_10",
@@ -1127,14 +949,6 @@ DialogueConfig.Trees = {
 					},
 					{ Label = "Пошли к ёлке", NextNodeId = "FIN_11" },
 				},
-			},
-			FIN_09 = {
-				Id = "FIN_09",
-				Speaker = "Дежурный",
-				Text = "Ног нет, розетка здесь. Пришлите открытку.",
-				Portrait = "KioskSmug",
-				VoiceId = "FIN_09",
-				NextNodeId = "FIN_08",
 			},
 			FIN_10 = {
 				Id = "FIN_10",
@@ -1162,8 +976,8 @@ DialogueConfig.Trees = {
 						Once = true,
 					},
 					{
-						Label = "С Новым годом, Дежурный!",
-						NextNodeId = "FIN_14",
+						Label = "К письмам!",
+						NextNodeId = "F_FN03",
 					},
 				},
 			},
@@ -1178,25 +992,17 @@ DialogueConfig.Trees = {
 			FIN_13 = {
 				Id = "FIN_13",
 				Speaker = "Дежурный",
-				Text = "Благодарность принята. Не знаю, куда её деть, положу к талонам.",
+				Text = "Благодарность принята. Не знаю, куда её деть… положу к талонам.",
 				Portrait = "KioskHappy",
 				VoiceId = "FIN_13",
 				NextNodeId = "FIN_11",
 			},
-			FIN_14 = {
-				Id = "FIN_14",
+			F_FN03 = {
+				Id = "F_FN03",
 				Speaker = "Дежурный",
-				Text = "С Новым годом. В регламенте этого нет, дописал от руки. Рук у меня тоже нет.",
+				Text = "Алиса, Лиза, Макс. У каждого своё письмо. Я пока выключу громкую связь.",
 				Portrait = "KioskHappy",
-				VoiceId = "FIN_14",
-				NextNodeId = "FIN_15",
-			},
-			FIN_15 = {
-				Id = "FIN_15",
-				Speaker = "Дежурный",
-				Text = "До следующей смены. Она тоже выпадет на 31-е.",
-				Portrait = "KioskCreepy",
-				VoiceId = "FIN_15",
+				VoiceId = "F_FN03",
 				NextNodeId = nil,
 			},
 		},

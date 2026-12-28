@@ -75,6 +75,11 @@ local _radioBeaconLight: PointLight? = nil
 local _atticPrompt: ProximityPrompt? = nil
 local _atticCooldownUntil = 0
 local _furnaceOutWarned = false
+local _furnaceWasExtinguished = false
+local _radioInterceptDone = false
+local _radioInterceptActive = false
+local _radioBrokenEpoch = 0
+local _windowWarnSpokenFor: { [number]: boolean } = {}
 local _furnaceLowWarned = false
 local _furnaceRef: Instance? = nil
 
@@ -907,6 +912,11 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	_atticPrompt = nil
 	_atticCooldownUntil = 0
 	_furnaceOutWarned = false
+	_furnaceWasExtinguished = false
+	_radioInterceptDone = false
+	_radioInterceptActive = false
+	_radioBrokenEpoch += 1
+	table.clear(_windowWarnSpokenFor)
 	table.clear(_carryingWood)
 	table.clear(_carryingDryWood)
 	table.clear(_carryProps)
@@ -1073,6 +1083,16 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			setCarryingWood(player, false)
 			_furnaceHeat = math.min(100, _furnaceHeat + heatGain)
 			if _furnaceHeat > 0 then
+				if _furnaceWasExtinguished then
+					_furnaceWasExtinguished = false
+					DialogueService.PlayVoice("F_HO07", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Hint,
+						CooldownKey = "Cabin_Relight",
+						CooldownSec = 35,
+						Portrait = "KioskHappy",
+					})
+				end
 				_furnaceOutWarned = false
 			end
 			updateFurnaceVisuals(_furnaceRef, _furnaceHeat)
@@ -1129,10 +1149,66 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 					return
 				end
 				_radioOnline = true
+				_radioBrokenEpoch += 1
 				_actionsDone += 2
 				_nextRadioFailureAt = _elapsedSeconds + CABIN_CFG.RadioNextFailureDelay
 				updateRadioVisuals(true)
 				broadcastState(nil)
+				DialogueService.PlayVoice("F_HO06", {
+					Targets = _participants,
+					Priority = DialogueService.Priority.Story,
+					Portrait = "KioskSmug",
+				})
+				-- One-shot story intercept F_HO12 -> F_HO08 during a calm pause after first repair.
+				if not _radioInterceptDone and _roundTrove ~= nil then
+					_radioInterceptDone = true
+					local scope = _roundTrove
+					scope:Add(task.spawn(function()
+						RoundClock.Wait(4.6)
+						local deadline = os.clock() + 25
+						while _active and scope == _roundTrove and os.clock() < deadline do
+							if
+								not _breached
+								and CabinMonsterService.GetState() ~= "Chase"
+								and not DialogueService.IsStoryOrAlertBusy()
+							then
+								break
+							end
+							RoundClock.Wait(0.5)
+						end
+						if not _active or scope ~= _roundTrove or _breached then
+							return
+						end
+						_radioInterceptActive = true
+						DialogueService.PlayVoice("F_HO12", {
+							Targets = _participants,
+							Priority = DialogueService.Priority.Story,
+							SpeakerOverride = "РАЦИЯ · ПОМЕХИ",
+							Portrait = "KioskGlitch",
+							CutStaticAtEnd = true,
+						})
+						local startedAt = os.clock()
+						while os.clock() - startedAt < 5.1 do
+							RoundClock.Wait(0.25)
+							local av = DialogueService.GetActiveVoiceInfo()
+							if
+								not _active
+								or scope ~= _roundTrove
+								or _breached
+								or (av ~= nil and av.Id ~= "F_HO12")
+							then
+								_radioInterceptActive = false
+								return
+							end
+						end
+						_radioInterceptActive = false
+						DialogueService.PlayVoice("F_HO08", {
+							Targets = _participants,
+							Priority = DialogueService.Priority.Story,
+							Portrait = "KioskAnnoyed",
+						})
+					end))
+				end
 			end)
 		end
 		updateRadioVisuals(true)
@@ -1373,6 +1449,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			end
 			if furnaceOut and not _furnaceOutWarned then
 				_furnaceOutWarned = true
+				_furnaceWasExtinguished = true
 				broadcastState({
 					Notice = "ПЕЧЬ ПОГАСЛА! Началось обморожение, а рассвет задерживается!",
 				})
@@ -1389,8 +1466,26 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			then
 				_radioOnline = false
 				_radioFailuresCount += 1
+				_radioBrokenEpoch += 1
+				local myEpoch = _radioBrokenEpoch
 				broadcastState(nil)
-				DialogueService.TriggerHint("Cabin_Radio", _participants, 35)
+				if _radioFailuresCount == 1 then
+					-- Play F_QA04 once on first break; do NOT overlap with HINT_HO_RADIO.
+					DialogueService.PlayVoice("F_QA04", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Danger,
+						Portrait = "KioskGlitch",
+					})
+					if _roundTrove ~= nil then
+						_roundTrove:Add(task.delay(16.0, function()
+							if _active and not _radioOnline and _radioBrokenEpoch == myEpoch then
+								DialogueService.TriggerHint("Cabin_Radio", _participants, 40)
+							end
+						end))
+					end
+				else
+					DialogueService.TriggerHint("Cabin_Radio", _participants, 35)
+				end
 			end
 			if _radioPrompt ~= nil then
 				updateRadioVisuals(_radioOnline)
@@ -1550,9 +1645,24 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							then
 								if _breachAt == 0 then
 									_breachAt = now + CABIN_CFG.BreachDelaySeconds
+									if not _windowWarnSpokenFor[win.Index] then
+										_windowWarnSpokenFor[win.Index] = true
+										DialogueService.PlayVoice("F_HO04", {
+											Targets = _participants,
+											Priority = DialogueService.Priority.Danger,
+											Portrait = "KioskCreepy",
+										})
+									end
 								elseif now >= _breachAt then
 									_breachAt = 0
 									_breached = true
+									-- Stop F_HO04 immediately on entry and announce F_HO05.
+									DialogueService.PlayVoice("F_HO05", {
+										Targets = _participants,
+										Priority = DialogueService.Priority.Danger,
+										Portrait = "KioskCreepy",
+										Force = true,
+									})
 									CabinMonsterService.SetAllowDoors(true)
 									CabinMonsterService.SetTeleportYardOnUnstun(true)
 									CabinMonsterService.SetScriptedMoveGoal(nil, nil)
@@ -1677,6 +1787,13 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			broadcastState(nil)
 		end
 	end))
+
+	DialogueService.PlayVoice("F_HO01", {
+		Targets = _participants,
+		Priority = DialogueService.Priority.Story,
+		Portrait = "Kiosk",
+		Force = true,
+	})
 
 	return true, nil
 end

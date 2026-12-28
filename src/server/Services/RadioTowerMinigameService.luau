@@ -137,6 +137,12 @@ local _coolingCarriedBy: { [Player]: number } = {}
 local _coolingInserted = 0
 local _coolingNeeded = 0
 local _switchgearTargetPanel: number? = nil
+local _rxFirstDownSpoken = false
+local _rxDispatchSpoken = false
+local _rxLastZoneSpoken = false
+local _rxHumSpoken = false
+local _rxZoneIntroSpoken: { [string]: boolean } = {}
+local _rxLastBeaconWarnAt = 0
 local _switchgearFusePart: BasePart? = nil
 local _switchgearFuseCarrier: Player? = nil
 local _switchgearDone = { Fuse = false, Turbine = false, Breaker = false }
@@ -809,6 +815,14 @@ local function bindDispatchDesk(hub: Instance)
 			end
 			_boardedSet[player] = nil
 			_seatedHelpers[player] = info.Post
+			if not _rxDispatchSpoken then
+				_rxDispatchSpoken = true
+				DialogueService.PlayVoice("F_RX02", {
+					Targets = _participants,
+					Priority = DialogueService.Priority.Story,
+					Portrait = "Kiosk",
+				})
+			end
 			updatePortalsAndBoard()
 			broadcastState()
 		end)
@@ -1739,6 +1753,18 @@ local function stepMonster(_dt: number, now: number)
 
 	if m.IsBeacon then
 		if targetPos and not m.HadTarget and bestDist > 9 then
+			if targetPlayer ~= nil and now - _rxLastBeaconWarnAt >= 20 then
+				_rxLastBeaconWarnAt = now
+				DialogueService.PlayVoice("F_RX11", {
+					Targets = { targetPlayer },
+					Priority = DialogueService.Priority.Danger,
+					Portrait = "KioskCreepy",
+				})
+				DialogueService.ShowTextCue("⚠ УЙДИ ИЗ ЛУЧА СВЕТА", {
+					Targets = { targetPlayer },
+					Duration = 2.6,
+				})
+			end
 			m.PeekUntil = now + cfg.PeekDuration
 			m.RunStartUntil = m.PeekUntil + cfg.RunStartDuration
 			m.Clicked = false
@@ -2314,6 +2340,13 @@ local function setupCoolingZone(z1: Instance)
 				Notice = player.DisplayName
 					.. " нашёл зелёный стержень! Всплывай и вставь в коробку наверху.",
 			})
+			DialogueService.PlayVoice("F_RX04", {
+				Targets = { player },
+				Priority = DialogueService.Priority.Hint,
+				CooldownKey = "RX_Rod",
+				CooldownSec = 35,
+				Portrait = "Kiosk",
+			})
 		end)
 	end
 
@@ -2582,6 +2615,13 @@ local function setupSwitchgearZone(z3: Instance)
 						return
 					end
 					if _switchgearFuseCarrier ~= player then
+						DialogueService.PlayVoice("F_RX09", {
+							Targets = { player },
+							Priority = DialogueService.Priority.Hint,
+							CooldownKey = "RX_NoPN2",
+							CooldownSec = 16,
+							Portrait = "KioskAnnoyed",
+						})
 						broadcastState({
 							Notice = "Сначала найди предохранитель ПН-2 в Электрощитовой!",
 						})
@@ -2590,6 +2630,13 @@ local function setupSwitchgearZone(z3: Instance)
 					if pInfo.Num ~= _switchgearTargetPanel then
 						playSoundAt(pInfo.Part, AudioConfig.Sfx.ShopError.SoundId, 0.9, 0.9)
 						NoiseService.AddNoise(22, "ReactorWrongPanel")
+						DialogueService.PlayVoice("F_RX10", {
+							Targets = { player },
+							Priority = DialogueService.Priority.Hint,
+							CooldownKey = "RX_WrongPanel",
+							CooldownSec = 15,
+							Portrait = "KioskAnnoyed",
+						})
 						if _monster ~= nil then
 							_monster.TargetIndex = math.random(1, #_monster.Waypoints)
 						end
@@ -2655,12 +2702,27 @@ evacuateFieldTeam = function(reason: string, completedCurrent: boolean)
 	_evacEpoch += 1
 	local evacEpoch = _evacEpoch
 
-	local dur = tonumber(Workspace:GetAttribute("ReactorLiftDuration"))
+	local overrideLiftDur = tonumber(Workspace:GetAttribute("ReactorLiftDuration"))
+	local dur = overrideLiftDur
 		or (
 			if completedCurrent
 				then ReactorCfg.Lift.ReturnSeconds
 				else ReactorCfg.Lift.WipeEvacSeconds
 		)
+	local isIntermediateClear = completedCurrent and getCompletedCount() < #ReactorCfg.ZoneOrder
+	local returnDelay = dur
+	if isIntermediateClear then
+		-- Play F_RX13 (4.64s) with a 1.7s gather buffer during normal gameplay (preserve test override).
+		if overrideLiftDur == nil then
+			returnDelay = dur + 1.7
+		end
+		DialogueService.PlayVoice("F_RX13", {
+			Targets = _participants,
+			Priority = DialogueService.Priority.Story,
+			Portrait = "KioskSmug",
+			KeepAcrossTransition = true,
+		})
+	end
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
 	if evt ~= nil then
 		for _, p in ipairs(returning) do
@@ -2671,7 +2733,7 @@ evacuateFieldTeam = function(reason: string, completedCurrent: boolean)
 					LiftRide = {
 						Dir = "Up",
 						Zone = zId or "Zone0_Hub",
-						Duration = dur,
+						Duration = returnDelay,
 						FromDepth = if zId ~= nil then ReactorCfg.Zones[zId].DepthMeters else -32,
 						ToDepth = 0,
 					},
@@ -2680,7 +2742,7 @@ evacuateFieldTeam = function(reason: string, completedCurrent: boolean)
 		end
 	end
 
-	RoundLifecycle.Delay(dur, function()
+	RoundLifecycle.Delay(returnDelay, function()
 		if evacEpoch ~= _evacEpoch or not _active or _phase ~= "LiftReturning" then
 			return
 		end
@@ -2765,6 +2827,15 @@ enterZone = function(zoneId: string)
 	_tier2ReadyAt = 0
 	local dur = tonumber(Workspace:GetAttribute("ReactorLiftDuration"))
 		or ReactorCfg.Lift.DefaultDescentSeconds
+	if getCompletedCount() >= 2 and not _rxLastZoneSpoken and dur >= 5.0 then
+		_rxLastZoneSpoken = true
+		DialogueService.PlayVoice("F_RX16", {
+			Targets = _fieldPlayers,
+			Priority = DialogueService.Priority.Story,
+			Portrait = "Kiosk",
+			KeepAcrossTransition = true,
+		})
+	end
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
 	if evt ~= nil then
 		for _, p in ipairs(_fieldPlayers) do
@@ -2836,6 +2907,48 @@ enterZone = function(zoneId: string)
 			elseif zoneId == "Zone3_Switchgear" then
 				setupSwitchgearZone(zFolder)
 			end
+		end
+
+		if not _rxZoneIntroSpoken[zoneId] then
+			_rxZoneIntroSpoken[zoneId] = true
+			if zoneId == "Zone1_Cooling" then
+				DialogueService.PlayVoice("F_RX03", {
+					Targets = _fieldPlayers,
+					Priority = DialogueService.Priority.Story,
+					Portrait = "Kiosk",
+				})
+			elseif zoneId == "Zone2_Boiler" then
+				DialogueService.PlayVoice("F_RX07", {
+					Targets = _fieldPlayers,
+					Priority = DialogueService.Priority.Story,
+					Portrait = "KioskSmug",
+				})
+			elseif zoneId == "Zone3_Switchgear" then
+				DialogueService.PlayVoice("F_RX08", {
+					Targets = _participants,
+					Priority = DialogueService.Priority.Story,
+					Portrait = "Kiosk",
+				})
+			end
+		end
+		if not _rxHumSpoken and _zoneTrove ~= nil then
+			local zTrove = _zoneTrove
+			zTrove:Add(task.delay(20.0, function()
+				if
+					_active
+					and _phase == "InZone"
+					and _zoneTrove == zTrove
+					and not _rxHumSpoken
+					and not DialogueService.IsStoryOrAlertBusy()
+				then
+					_rxHumSpoken = true
+					DialogueService.PlayVoice("F_RX14", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Ambient,
+						Portrait = "KioskGlitch",
+					})
+				end
+			end))
 		end
 
 		updatePortalsAndBoard()
@@ -2930,13 +3043,25 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 					.. " включил маяки и напор ремонта (+скорость в Котельной)!",
 			})
 		elseif abilityId == "CoolingShock" then
-			_shockWarnUntil = now + 2.5
+			-- Increased from 2.5s to 3.3s so F_RX05 (2.424s) always finishes with reaction headroom.
+			local warnSeconds = 3.3
+			_shockWarnUntil = now + warnSeconds
 			_lastShocker = player
 			broadcastState({
-				Notice = "ВНИМАНИЕ: РАЗРЯД ПО ВОДЕ ЧЕРЕЗ 2.5 с! Прячьтесь в воздушных карманах!",
+				Notice = string.format(
+					"ВНИМАНИЕ: РАЗРЯД ПО ВОДЕ ЧЕРЕЗ %.1f с! Прячьтесь в воздушных карманах!",
+					warnSeconds
+				),
 				Alert = true,
 			})
-			RoundLifecycle.Delay(2.5, function()
+			DialogueService.PlayVoice("F_RX05", {
+				Targets = _fieldPlayers,
+				Priority = DialogueService.Priority.Danger,
+				MaxDelaySec = 0.65,
+				QueueIfBusy = false,
+				Portrait = "KioskGlitch",
+			})
+			RoundLifecycle.Delay(warnSeconds, function()
 				if not _active or _phase ~= "InZone" or _activeZone ~= "Zone1_Cooling" then
 					return
 				end
@@ -2973,6 +3098,13 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 							if hrpPart ~= nil and hrpPart:IsA("BasePart") then
 								playSoundAt(hrpPart, AudioConfig.Sfx.EmpBlast.SoundId, 0.72, 1.25)
 							end
+							DialogueService.PlayVoice("F_RX06", {
+								Targets = { fp },
+								Priority = DialogueService.Priority.Story,
+								CooldownKey = "RX_Shocked_" .. tostring(fp.UserId),
+								CooldownSec = 15,
+								Portrait = "KioskAnnoyed",
+							})
 							local evtShock =
 								RemoteNames.GetEvent(RemoteNames.Events.RadioTowerStateChanged)
 							if evtShock ~= nil then
@@ -3096,6 +3228,13 @@ local function handleClientAction(player: Player, payload: any)
 			local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 			if hrp ~= nil and hrp:IsA("BasePart") then
 				playSoundAt(hrp, AudioConfig.Sfx.ShopError.SoundId, 0.75, 1.15)
+				DialogueService.PlayVoice("F_RX12", {
+					Targets = { player },
+					Priority = DialogueService.Priority.Hint,
+					CooldownKey = "RX_TooFar_" .. tostring(player.UserId),
+					CooldownSec = 22,
+					Portrait = "KioskSmug",
+				})
 			end
 			broadcastState()
 			return
@@ -3111,6 +3250,20 @@ local function handleClientAction(player: Player, payload: any)
 						or not hrp:IsA("BasePart")
 						or (hrp.Position - t.Part.Position).Magnitude > 26
 					then
+						if
+							hrp ~= nil
+							and hrp:IsA("BasePart")
+							and (hrp.Position - t.Part.Position).Magnitude > 26
+						then
+							playSoundAt(hrp, AudioConfig.Sfx.ShopError.SoundId, 0.75, 1.15)
+							DialogueService.PlayVoice("F_RX12", {
+								Targets = { player },
+								Priority = DialogueService.Priority.Hint,
+								CooldownKey = "RX_TooFar_" .. tostring(player.UserId),
+								CooldownSec = 22,
+								Portrait = "KioskSmug",
+							})
+						end
 						broadcastState()
 						return
 					end
@@ -3275,6 +3428,7 @@ local function cleanupRound()
 	_boardZ3 = nil
 	_boardCode = nil
 	_currentStageIdx = 1
+	DialogueService.SetDownedOverride(nil)
 	if _roundTrove ~= nil then
 		_roundTrove:Clean()
 		_roundTrove = nil
@@ -3435,6 +3589,24 @@ function RadioTowerMinigameService.StartRound(_initiator: Player?): (boolean, st
 	table.clear(_seatedHelpers)
 	_tier1ReadyAt = 0
 	_tier2ReadyAt = 0
+	_rxFirstDownSpoken = false
+	_rxDispatchSpoken = false
+	_rxLastZoneSpoken = false
+	_rxHumSpoken = false
+	_rxLastBeaconWarnAt = 0
+	table.clear(_rxZoneIntroSpoken)
+	DialogueService.SetDownedOverride(function(_player: Player): boolean
+		if _active and not _rxFirstDownSpoken then
+			_rxFirstDownSpoken = true
+			DialogueService.PlayVoice("F_RX15", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Story,
+				Portrait = "Kiosk",
+			})
+			return true
+		end
+		return false
+	end)
 	Workspace:SetAttribute("RadioTowerMinigameActive", true)
 
 	local zvFolder = arena:FindFirstChild("ZoneVolumes")

@@ -17,9 +17,12 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local AudioController = require(script.Parent.AudioController)
+local DialogueController = require(script.Parent.DialogueController)
 local Office = require(script.Parent.Parent.Util.ReactorOperatorOffice)
 local Monitors = require(script.Parent.Parent.Util.ReactorMonitors)
 local Tactile = require(script.Parent.Parent.Util.ReactorTactileGames)
+
+local _atlasesPreloaded = false
 
 local RadioTowerMinigameController = {}
 
@@ -279,7 +282,7 @@ local function buildGui(playerGui: PlayerGui)
 	addStroke(carry, C.Green, 1.4)
 	_carryBadge = carry
 
-	-- Electric shock warning banner (only during 2.5s Tier-2 CoolingShock countdown)
+	-- Electric shock warning banner (3.3s Tier-2 CoolingShock countdown, synced with F_RX05)
 	local shock = Instance.new("TextLabel")
 	shock.Name = "ShockWarning"
 	shock.Visible = false
@@ -291,7 +294,7 @@ local function buildGui(playerGui: PlayerGui)
 	shock.Font = Enum.Font.GothamBlack
 	shock.TextScaled = true
 	shock.TextColor3 = Color3.fromRGB(255, 228, 128)
-	shock.Text = "⚡ РАЗРЯД ЧЕРЕЗ %.1f с • ИЗ ВОДЫ!"
+	shock.Text = "⚡ РАЗРЯД ЧЕРЕЗ %.1f с • В ВОЗДУШНЫЙ КАРМАН!"
 	shock.Parent = gui
 	addCorner(shock, 6)
 	addStroke(shock, C.Red, 2)
@@ -439,10 +442,16 @@ local function applyState(data: any)
 		if _waterBlur ~= nil then
 			_waterBlur.Enabled = false
 		end
+		_atlasesPreloaded = false
 		if typeof(data.Notice) == "string" and data.Notice ~= "" then
 			showNotice(data.Notice, data.Result ~= "Victory")
 		end
 		return
+	end
+
+	if not _atlasesPreloaded then
+		_atlasesPreloaded = true
+		DialogueController.PreloadAtlases({ 2, 3 })
 	end
 
 	local sub = tostring(data.SubZone or "Zone0_Hub")
@@ -529,8 +538,10 @@ local function applyState(data: any)
 		_prevShockWarn = shockActive
 		_shockBanner.Visible = shockActive
 		if _shockBanner.Visible then
-			_shockBanner.Text =
-				string.format("⚡ РАЗРЯД ЧЕРЕЗ %.1f с • ИЗ ВОДЫ!", warnSec)
+			_shockBanner.Text = string.format(
+				"⚡ РАЗРЯД ЧЕРЕЗ %.1f с • В ВОЗДУШНЫЙ КАРМАН!",
+				warnSec
+			)
 		end
 	end
 

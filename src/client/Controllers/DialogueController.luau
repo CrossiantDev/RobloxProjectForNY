@@ -66,6 +66,43 @@ local _cornerSeq = 0
 local _cornerPosShown = UDim2.fromScale(0.015, 0.15)
 local _cornerPosHidden = UDim2.fromScale(-0.42, 0.15)
 
+-- Компактная плашка субтитров для боя с боссом (PA-режим) и важных реплик
+local _bossSubFrame: Frame? = nil
+local _bossSubStroke: UIStroke? = nil
+local _bossSubSpeaker: TextLabel? = nil
+local _bossSubBody: TextLabel? = nil
+local _bossSubSeq = 0
+
+-- Короткий текстовый тост без озвучки (F_QA01, F_QA06, F_QA12, Phase 1 F_BS03)
+local _textCueFrame: Frame? = nil
+local _textCueLabel: TextLabel? = nil
+local _textCueSeq = 0
+
+type QueuedVoiceItem = {
+	Mode: string?,
+	VoiceId: string?,
+	Text: string,
+	Actor: string?,
+	Speaker: string?,
+	Portrait: GameTypes.DialoguePortrait?,
+	Priority: number,
+	Duration: number?,
+	CutStaticAtEnd: boolean?,
+	KeepAcrossTransition: boolean?,
+	SentAt: number?,
+	MaxDelaySec: number?,
+}
+
+local _activePriority = 0
+local _activeVoiceEndsAt = 0
+local _activeVoiceKeep = false
+local _voiceDucked = false
+local _voiceQueue: { QueuedVoiceItem } = {}
+local _previewSound: Sound? = nil
+local _previewSeq = 0
+local _previewWatchConn: RBXScriptConnection? = nil
+local _finaleDoneSent = false
+
 local _activeTree: GameTypes.DialogueTree? = nil
 local _currentNode: GameTypes.DialogueNode? = nil
 local _activeAnchor: BasePart? = nil
@@ -74,6 +111,14 @@ local _atlasSounds: { [number]: Sound } = {}
 local _voiceSeq = 0
 local _voiceWatchConn: RBXScriptConnection? = nil
 local _visitedNodes: { [string]: boolean } = {}
+local showBossSubtitle: (
+	text: string,
+	actor: string?,
+	speakerOverride: string?,
+	mood: GameTypes.DialoguePortrait?,
+	durationSec: number
+) -> ()
+local playQueuedNext: () -> ()
 
 local _typewriterSeq = 0
 local _isTyping = false
@@ -153,8 +198,51 @@ local function isBossPaOnlyMode(): boolean
 	) and Workspace:GetAttribute("Boss66Defeated") ~= true
 end
 
-local function stopActiveVoice()
+local function setLocalDuck(active: boolean)
+	if active and not _voiceDucked then
+		_voiceDucked = true
+		AudioController.SetVoiceDucking(true)
+	elseif not active and _voiceDucked then
+		_voiceDucked = false
+		AudioController.SetVoiceDucking(false)
+	end
+end
+
+local function resolveSpeakerVisual(
+	actor: string?,
+	speakerOverride: string?,
+	mood: GameTypes.DialoguePortrait?
+): (string, Color3, Color3)
+	if speakerOverride ~= nil and speakerOverride ~= "" then
+		return string.upper(speakerOverride),
+			Color3.fromRGB(245, 192, 68),
+			Color3.fromRGB(245, 192, 68)
+	end
+	local bossRevealed = Workspace:GetAttribute("Boss66ArenaActive") == true
+		or Workspace:GetAttribute("Boss66Active") == true
+		or Workspace:GetAttribute("Boss66Defeated") == true
+	if bossRevealed and Workspace:GetAttribute("Boss66Defeated") ~= true then
+		if actor == "Joe" then
+			return "ВИРУС США-99", Color3.fromRGB(255, 92, 82), Color3.fromRGB(220, 52, 42)
+		end
+		return "ДЕЖУРНЫЙ №66", COLORS.KioskName, Color3.fromRGB(114, 255, 190)
+	end
+	if mood == "KioskCreepy" or mood == "KioskAnnoyed" then
+		return "ДЕЖУРНЫЙ", COLORS.KioskCreepyName, COLORS.FrameBorder
+	elseif mood == "KioskHappy" then
+		return "ДЕЖУРНЫЙ", COLORS.KioskHappyName, COLORS.FrameBorder
+	end
+	return "ДЕЖУРНЫЙ", COLORS.KioskName, COLORS.FrameBorder
+end
+
+local function stopActiveVoice(clearQueue: boolean?)
 	_voiceSeq += 1
+	_activePriority = 0
+	_activeVoiceEndsAt = 0
+	_activeVoiceKeep = false
+	if clearQueue then
+		table.clear(_voiceQueue)
+	end
 	if _voiceWatchConn ~= nil then
 		_voiceWatchConn:Disconnect()
 		_voiceWatchConn = nil
@@ -170,49 +258,95 @@ local function stopActiveVoice()
 		_activeVoiceSound:Destroy()
 		_activeVoiceSound = nil
 	end
+	setLocalDuck(false)
 end
 
-local function playVoiceClip(voiceRef: string?): number
-	stopActiveVoice()
+local function playVoiceClip(
+	voiceRef: string?,
+	cutStaticAtEnd: boolean?,
+	onEnded: (() -> ())?
+): number
+	-- Do NOT stop the currently playing voice if the incoming cue has no valid voice clip.
 	if voiceRef == nil or voiceRef == "" then
 		return 0
 	end
 
+	local spec = VoiceAtlasConfig.Clips[voiceRef]
+	local isRawAsset = string.sub(voiceRef, 1, 13) == "rbxassetid://"
+	if spec == nil and not isRawAsset then
+		return 0
+	end
+
+	stopActiveVoice(false)
 	local seq = _voiceSeq
 	local paOnly = isBossPaOnlyMode()
-	local spec = VoiceAtlasConfig.Clips[voiceRef]
+
+	local function finishClip(playStatic: boolean)
+		if _voiceSeq ~= seq then
+			return
+		end
+		if _voiceWatchConn ~= nil then
+			_voiceWatchConn:Disconnect()
+			_voiceWatchConn = nil
+		end
+		setLocalDuck(false)
+		_activePriority = 0
+		_activeVoiceEndsAt = 0
+		if playStatic then
+			AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.45 })
+		end
+		if onEnded ~= nil then
+			onEnded()
+		end
+	end
+
 	if spec ~= nil then
-		local assetId = VoiceAtlasConfig.AtlasSoundIds[spec.Atlas]
-		if assetId == nil or assetId == "" then
-			return 0
+		local assetId = VoiceAtlasConfig.GetAtlasSoundId(spec.Atlas)
+		if assetId == "" then
+			-- Text-only fallback when atlas ID is not configured.
+			local fallbackDur = math.max(0.4, spec.Duration)
+			_activeVoiceEndsAt = os.clock() + fallbackDur
+			task.delay(fallbackDur, function()
+				finishClip(cutStaticAtEnd == true)
+			end)
+			return fallbackDur
 		end
 		local clipDur = math.max(0.2, spec.End - spec.Start)
+		_activeVoiceEndsAt = os.clock() + clipDur + 0.15
 		if paOnly then
 			AudioController.PlayBossPaSound(
 				assetId,
 				spec.Start,
 				spec.End,
-				VoiceAtlasConfig.VoiceVolume
+				VoiceAtlasConfig.VoiceVolume,
+				function()
+					finishClip(cutStaticAtEnd == true)
+				end
 			)
 			return clipDur
 		end
 		ensureVoiceAtlasSounds()
 		local atlasSound = _atlasSounds[spec.Atlas]
 		if atlasSound == nil then
-			return 0
+			task.delay(clipDur, function()
+				finishClip(cutStaticAtEnd == true)
+			end)
+			return clipDur
 		end
 
 		local function startAtOffset()
 			if _voiceSeq ~= seq or atlasSound.Parent == nil then
 				return
 			end
+			setLocalDuck(true)
 			atlasSound:Stop()
 			atlasSound.Volume = VoiceAtlasConfig.VoiceVolume
 			atlasSound.TimePosition = spec.Start
 			atlasSound:Play()
 
 			local startedAt = os.clock()
-			local maxWait = clipDur + 0.20
+			local maxWait = clipDur + 0.08
+			_activeVoiceEndsAt = startedAt + clipDur + 0.15
 			_voiceWatchConn = RunService.Heartbeat:Connect(function()
 				if _voiceSeq ~= seq then
 					if _voiceWatchConn ~= nil then
@@ -223,16 +357,13 @@ local function playVoiceClip(voiceRef: string?): number
 				end
 				if
 					not atlasSound.IsPlaying
-					or atlasSound.TimePosition >= spec.End
+					or atlasSound.TimePosition >= (spec.End - 0.02)
 					or (os.clock() - startedAt) >= maxWait
 				then
 					if atlasSound.IsPlaying then
 						atlasSound:Stop()
 					end
-					if _voiceWatchConn ~= nil then
-						_voiceWatchConn:Disconnect()
-						_voiceWatchConn = nil
-					end
+					finishClip(cutStaticAtEnd == true)
 				end
 			end)
 		end
@@ -245,12 +376,20 @@ local function playVoiceClip(voiceRef: string?): number
 				while
 					not atlasSound.IsLoaded
 					and _voiceSeq == seq
-					and (os.clock() - waitStart) < 2.0
+					and (os.clock() - waitStart) < 1.5
 				do
 					task.wait(0.05)
 				end
-				if _voiceSeq == seq and atlasSound.IsLoaded then
+				if _voiceSeq ~= seq then
+					return
+				end
+				if atlasSound.IsLoaded then
 					startAtOffset()
+				else
+					-- Bounded timeout: keep subtitle visible without stalling gameplay.
+					task.delay(clipDur, function()
+						finishClip(cutStaticAtEnd == true)
+					end)
 				end
 			end)
 		end
@@ -258,26 +397,130 @@ local function playVoiceClip(voiceRef: string?): number
 		return clipDur
 	end
 
-	if string.sub(voiceRef, 1, 13) == "rbxassetid://" then
-		if paOnly then
-			AudioController.PlayBossPaSound(voiceRef, 0, nil, VoiceAtlasConfig.VoiceVolume)
-			return 3.0
-		end
-		local snd = Instance.new("Sound")
-		snd.Name = "DialogueVoice"
-		snd.SoundId = voiceRef
-		snd.Volume = VoiceAtlasConfig.VoiceVolume
-		local voiceGroup = SoundService:FindFirstChild("Voice")
-		if voiceGroup ~= nil and voiceGroup:IsA("SoundGroup") then
-			snd.SoundGroup = voiceGroup
-		end
-		snd.Parent = _gui or SoundService
-		snd:Play()
-		_activeVoiceSound = snd
+	-- Raw rbxassetid:// fallback
+	if paOnly then
+		AudioController.PlayBossPaSound(voiceRef, 0, nil, VoiceAtlasConfig.VoiceVolume, function()
+			finishClip(cutStaticAtEnd == true)
+		end)
 		return 3.0
 	end
+	setLocalDuck(true)
+	local snd = Instance.new("Sound")
+	snd.Name = "DialogueVoice"
+	snd.SoundId = voiceRef
+	snd.Volume = VoiceAtlasConfig.VoiceVolume
+	local voiceGroup = SoundService:FindFirstChild("Voice")
+	if voiceGroup ~= nil and voiceGroup:IsA("SoundGroup") then
+		snd.SoundGroup = voiceGroup
+	end
+	snd.Parent = _gui or SoundService
+	snd:Play()
+	_activeVoiceSound = snd
+	_activeVoiceEndsAt = os.clock() + 3.0
+	task.delay(3.2, function()
+		if _voiceSeq == seq then
+			finishClip(cutStaticAtEnd == true)
+		end
+	end)
+	return 3.0
+end
 
-	return 0
+function DialogueController.PreloadAtlases(atlasIndices: { number }?)
+	ensureVoiceAtlasSounds()
+	local list: { Instance } = {}
+	if atlasIndices == nil then
+		for _, snd in pairs(_atlasSounds) do
+			table.insert(list, snd)
+		end
+	else
+		for _, idx in ipairs(atlasIndices) do
+			local snd = _atlasSounds[idx]
+			if snd ~= nil then
+				table.insert(list, snd)
+			end
+		end
+	end
+	if #list > 0 then
+		task.spawn(function()
+			pcall(function()
+				ContentProvider:PreloadAsync(list)
+			end)
+		end)
+	end
+end
+
+function DialogueController.PreviewVoiceLocal(voiceId: string)
+	_previewSeq += 1
+	local seq = _previewSeq
+	if _previewWatchConn ~= nil then
+		_previewWatchConn:Disconnect()
+		_previewWatchConn = nil
+	end
+	if _previewSound ~= nil then
+		_previewSound:Stop()
+		_previewSound:Destroy()
+		_previewSound = nil
+	end
+	local spec = VoiceAtlasConfig.GetClip(voiceId)
+	if spec == nil then
+		return
+	end
+	local assetId = VoiceAtlasConfig.GetAtlasSoundId(spec.Atlas)
+	if assetId == "" then
+		return
+	end
+	local voiceGroup = SoundService:FindFirstChild("Voice")
+	local snd = Instance.new("Sound")
+	snd.Name = "PultVoicePreview"
+	snd.SoundId = assetId
+	snd.Volume = 0.72
+	if voiceGroup ~= nil and voiceGroup:IsA("SoundGroup") then
+		snd.SoundGroup = voiceGroup
+	end
+	snd.Parent = SoundService
+	_previewSound = snd
+	local clipDur = math.max(0.2, spec.End - spec.Start)
+	task.spawn(function()
+		local t0 = os.clock()
+		while not snd.IsLoaded and _previewSeq == seq and os.clock() - t0 < 1.5 do
+			task.wait(0.05)
+		end
+		if _previewSeq ~= seq or snd.Parent == nil or not snd.IsLoaded then
+			if snd.Parent ~= nil then
+				snd:Destroy()
+			end
+			return
+		end
+		snd.TimePosition = spec.Start
+		snd:Play()
+		local playStart = os.clock()
+		_previewWatchConn = RunService.Heartbeat:Connect(function()
+			if _previewSeq ~= seq then
+				if _previewWatchConn ~= nil then
+					_previewWatchConn:Disconnect()
+					_previewWatchConn = nil
+				end
+				return
+			end
+			if
+				not snd.IsPlaying
+				or snd.TimePosition >= (spec.End - 0.02)
+				or (os.clock() - playStart) >= clipDur + 0.08
+			then
+				if _previewWatchConn ~= nil then
+					_previewWatchConn:Disconnect()
+					_previewWatchConn = nil
+				end
+				if snd.Parent ~= nil then
+					snd:Stop()
+					snd:Destroy()
+				end
+				if _previewSound == snd then
+					_previewSound = nil
+				end
+			end
+		end)
+	end)
 end
 
 local function clearChoices()
@@ -323,15 +566,23 @@ local function closeDialogue()
 	_isQuickQuip = false
 	_isPlayerEcho = false
 	_moodTransitionActive = false
+	local wasFinaleTree = _activeTree ~= nil and _activeTree.Id == "KioskFinale"
 	_activeTree = nil
 	_currentNode = nil
 	_activeAnchor = nil
 	_pendingChoices = nil
 	_pendingNextNodeId = nil
-	stopActiveVoice()
+	stopActiveVoice(false)
 	clearChoices()
 	if _boxWrapper ~= nil then
 		_boxWrapper.Visible = false
+	end
+	if wasFinaleTree and not _finaleDoneSent then
+		_finaleDoneSent = true
+		local finaleEvt = RemoteNames.GetEvent(RemoteNames.Events.FinaleEvent)
+		if finaleEvt ~= nil then
+			finaleEvt:FireServer({ Kind = "FinaleDialogueDone" })
+		end
 	end
 end
 
@@ -687,7 +938,9 @@ startTypewriter = function(
 		return
 	end
 
-	stopActiveVoice()
+	if voiceSoundId ~= nil and voiceSoundId ~= "" then
+		stopActiveVoice(false)
+	end
 	clearChoices()
 
 	local wasVisible = _boxWrapper.Visible
@@ -726,7 +979,7 @@ startTypewriter = function(
 		_continueHint.Visible = false
 	end
 
-	local voiceDur = playVoiceClip(voiceSoundId)
+	local voiceDur = playVoiceClip(voiceSoundId, false, nil)
 	local hasVoice = voiceDur > 0
 
 	local plainLen = utf8.len(stripRichTags(formatted)) or #formatted
@@ -839,10 +1092,22 @@ local function openTree(treeId: string, anchor: BasePart?)
 	if tree == nil then
 		return
 	end
+	if treeId == "KioskFinale" then
+		_finaleDoneSent = false
+	end
 	if isBossPaOnlyMode() then
 		local firstNode = tree.Nodes[tree.StartNodeId]
 		if firstNode ~= nil then
-			playVoiceClip(firstNode.VoiceId or firstNode.SoundId)
+			local vId = firstNode.VoiceId or firstNode.SoundId
+			local clipDur = VoiceAtlasConfig.GetDuration(vId)
+			showBossSubtitle(
+				firstNode.Text,
+				nil,
+				nil,
+				firstNode.Portrait,
+				math.max(clipDur + 0.65, 4.0)
+			)
+			playVoiceClip(vId, false, playQueuedNext)
 		end
 		return
 	end
@@ -863,7 +1128,9 @@ local function openPoke(
 	voiceId: string?
 )
 	if isBossPaOnlyMode() then
-		playVoiceClip(voiceId)
+		local clipDur = VoiceAtlasConfig.GetDuration(voiceId)
+		showBossSubtitle(text, nil, nil, portrait, math.max(clipDur + 0.65, 3.2))
+		playVoiceClip(voiceId, false, playQueuedNext)
 		return
 	end
 	_pendingAutoCloseSeq += 1
@@ -900,14 +1167,81 @@ local function openPoke(
 	)
 end
 
+local function showTextCue(text: string, durationSec: number?, color: Color3?, sfxId: string?)
+	if sfxId ~= nil and sfxId ~= "" then
+		AudioController.PlaySfx(sfxId, { VolumeScale = 0.72 })
+	end
+	if _textCueFrame == nil or _textCueLabel == nil then
+		return
+	end
+	_textCueSeq += 1
+	local seq = _textCueSeq
+	_textCueLabel.Text = StoryConfig.FormatText(text)
+	_textCueLabel.TextColor3 = color or COLORS.White
+	_textCueFrame.Visible = true
+	task.delay(durationSec or 2.8, function()
+		if _textCueSeq == seq and _textCueFrame ~= nil then
+			_textCueFrame.Visible = false
+		end
+	end)
+end
+
+showBossSubtitle = function(
+	text: string,
+	actor: string?,
+	speakerOverride: string?,
+	mood: GameTypes.DialoguePortrait?,
+	durationSec: number
+)
+	if _bossSubFrame == nil or _bossSubSpeaker == nil or _bossSubBody == nil then
+		return
+	end
+	_bossSubSeq += 1
+	local seq = _bossSubSeq
+	local speakerTxt, speakerCol, strokeCol = resolveSpeakerVisual(actor, speakerOverride, mood)
+	_bossSubSpeaker.Text = speakerTxt
+	_bossSubSpeaker.TextColor3 = speakerCol
+	if _bossSubStroke ~= nil then
+		_bossSubStroke.Color = strokeCol
+	end
+	_bossSubBody.Text = StoryConfig.FormatText(text)
+	_bossSubFrame.Visible = true
+	task.delay(math.max(durationSec, 2.2), function()
+		if _bossSubSeq == seq and _bossSubFrame ~= nil then
+			_bossSubFrame.Visible = false
+		end
+	end)
+end
+
 local function openQuickQuip(
 	text: string,
 	portrait: GameTypes.DialoguePortrait?,
 	durationSec: number?,
-	voiceId: string?
+	voiceId: string?,
+	actor: string?,
+	speakerOverride: string?,
+	priority: number?,
+	cutStaticAtEnd: boolean?,
+	keepAcrossTransition: boolean?
 )
+	local prio = priority or 2
+	local clipDur = VoiceAtlasConfig.GetDuration(voiceId)
+	local totalHold = math.max(durationSec or 0, if clipDur > 0 then (clipDur + 0.65) else 4.2, 2.5)
+
 	if isBossPaOnlyMode() then
-		playVoiceClip(voiceId)
+		_activePriority = prio
+		_activeVoiceKeep = keepAcrossTransition == true
+		showBossSubtitle(text, actor, speakerOverride, portrait, totalHold)
+		local startedDur = playVoiceClip(voiceId, cutStaticAtEnd, function()
+			if _activePriority == prio then
+				_activePriority = 0
+			end
+			playQueuedNext()
+		end)
+		if startedDur == 0 then
+			_activeVoiceEndsAt = os.clock() + totalHold
+			task.delay(totalHold, playQueuedNext)
+		end
 		return
 	end
 	if _cornerFrame == nil or _cornerBody == nil or _cornerSpeaker == nil then
@@ -922,16 +1256,11 @@ local function openQuickQuip(
 	local seq = _cornerSeq
 	local mood: GameTypes.DialoguePortrait = portrait or "Kiosk"
 	local moodStr = if mood == "Player" then "Kiosk" else mood
+	local spkText, spkColor = resolveSpeakerVisual(actor, speakerOverride, mood)
 
 	applyKioskSheetCellTo(_cornerPortrait, moodStr, 0, nil)
-	_cornerSpeaker.Text = "ДЕЖУРНЫЙ"
-	if moodStr == "KioskCreepy" or moodStr == "KioskAnnoyed" then
-		_cornerSpeaker.TextColor3 = COLORS.KioskCreepyName
-	elseif moodStr == "KioskHappy" then
-		_cornerSpeaker.TextColor3 = COLORS.KioskHappyName
-	else
-		_cornerSpeaker.TextColor3 = COLORS.KioskName
-	end
+	_cornerSpeaker.Text = spkText
+	_cornerSpeaker.TextColor3 = spkColor
 
 	local formatted = StoryConfig.FormatText(text)
 	_cornerBody.Text = formatted
@@ -980,15 +1309,21 @@ local function openQuickQuip(
 		{ Position = shown }
 	):Play()
 
-	local voiceDur = playVoiceClip(voiceId)
+	_activePriority = prio
+	_activeVoiceKeep = keepAcrossTransition == true
+	local voiceDur = playVoiceClip(voiceId, cutStaticAtEnd, function()
+		playQueuedNext()
+	end)
 	-- Мягкий одиночный щелчок без навязчивого спама бипами в бою
 	AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.14 })
 
 	local plainLen = utf8.len(stripRichTags(formatted)) or #formatted
 	local typeSeconds = plainLen / 56
-	local holdSeconds = durationSec or math.clamp(3.2 + plainLen * 0.032, 4.2, 6.2)
+	local holdSeconds = math.max(totalHold - typeSeconds, 1.2)
 	if voiceDur > 0 then
 		holdSeconds = math.max(holdSeconds, math.max(1.2, voiceDur - typeSeconds + 0.55))
+	else
+		_activeVoiceEndsAt = os.clock() + totalHold
 	end
 
 	task.spawn(function()
@@ -1042,7 +1377,37 @@ local function openQuickQuip(
 				_cornerFrame.Visible = false
 			end
 		end)
+		if voiceDur == 0 then
+			_activePriority = 0
+			playQueuedNext()
+		end
 	end)
+end
+
+playQueuedNext = function()
+	if #_voiceQueue == 0 then
+		return
+	end
+	local item = table.remove(_voiceQueue, 1) :: QueuedVoiceItem
+	if item.MaxDelaySec ~= nil and item.SentAt ~= nil then
+		if (Workspace:GetServerTimeNow() - item.SentAt) > item.MaxDelaySec then
+			-- Expired urgent cue: show text without queueing stale voice.
+			showTextCue(item.Text, 2.2, Color3.fromRGB(255, 224, 96), nil)
+			playQueuedNext()
+			return
+		end
+	end
+	openQuickQuip(
+		item.Text,
+		item.Portrait,
+		item.Duration,
+		item.VoiceId,
+		item.Actor,
+		item.Speaker,
+		item.Priority,
+		item.CutStaticAtEnd,
+		item.KeepAcrossTransition
+	)
 end
 
 local function playIntroCredits(playerGui: PlayerGui)
@@ -1525,6 +1890,121 @@ local function buildGui(playerGui: PlayerGui)
 	cBody.Parent = corner
 	addTextConstraint(cBody, 8, 12)
 	_cornerBody = cBody
+
+	-- Боевые субтитры (PA-режим босса: различение Дежурного №66 и Вируса США-99)
+	local bSub = Instance.new("Frame")
+	bSub.Name = "BossSubtitle"
+	bSub.Visible = false
+	bSub.Active = false
+	bSub.AnchorPoint = Vector2.new(0.5, 1)
+	bSub.Position = UDim2.fromScale(0.5, 0.81)
+	bSub.Size = UDim2.fromScale(0.58, 0.11)
+	bSub.BackgroundColor3 = Color3.fromRGB(10, 12, 16)
+	bSub.BackgroundTransparency = 0.16
+	bSub.BorderSizePixel = 0
+	bSub.ZIndex = 12
+	bSub.Parent = gui
+	_bossSubFrame = bSub
+
+	local bCorner = Instance.new("UICorner")
+	bCorner.CornerRadius = UDim.new(0, 8)
+	bCorner.Parent = bSub
+
+	local bStroke = Instance.new("UIStroke")
+	bStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	bStroke.Color = COLORS.KioskName
+	bStroke.Thickness = 2
+	bStroke.Parent = bSub
+	_bossSubStroke = bStroke
+
+	local bLimit = Instance.new("UISizeConstraint")
+	bLimit.MinSize = Vector2.new(260, 50)
+	bLimit.MaxSize = Vector2.new(590, 80)
+	bLimit.Parent = bSub
+
+	local bPad = Instance.new("UIPadding")
+	bPad.PaddingLeft = UDim.new(0, 12)
+	bPad.PaddingRight = UDim.new(0, 12)
+	bPad.PaddingTop = UDim.new(0, 6)
+	bPad.PaddingBottom = UDim.new(0, 6)
+	bPad.Parent = bSub
+
+	local bSpk = Instance.new("TextLabel")
+	bSpk.Name = "Speaker"
+	bSpk.Position = UDim2.fromScale(0, 0)
+	bSpk.Size = UDim2.fromScale(1, 0.28)
+	bSpk.BackgroundTransparency = 1
+	bSpk.FontFace = PIXEL_FONT
+	bSpk.TextXAlignment = Enum.TextXAlignment.Left
+	bSpk.TextScaled = true
+	bSpk.TextColor3 = COLORS.KioskName
+	bSpk.Text = "ДЕЖУРНЫЙ №66"
+	bSpk.ZIndex = 13
+	bSpk.Parent = bSub
+	addTextConstraint(bSpk, 8, 12)
+	_bossSubSpeaker = bSpk
+
+	local bBody = Instance.new("TextLabel")
+	bBody.Name = "Body"
+	bBody.Position = UDim2.fromScale(0, 0.30)
+	bBody.Size = UDim2.fromScale(1, 0.70)
+	bBody.BackgroundTransparency = 1
+	bBody.Font = Enum.Font.GothamBold
+	bBody.RichText = true
+	bBody.TextXAlignment = Enum.TextXAlignment.Left
+	bBody.TextYAlignment = Enum.TextYAlignment.Center
+	bBody.TextScaled = true
+	bBody.TextWrapped = true
+	bBody.TextColor3 = COLORS.White
+	bBody.Text = ""
+	bBody.ZIndex = 13
+	bBody.Parent = bSub
+	addTextConstraint(bBody, 11, 18)
+	_bossSubBody = bBody
+
+	-- Лёгкий текстовый тост без озвучки (F_QA01, F_QA06, F_QA12, Phase 1 F_BS03)
+	local tCue = Instance.new("Frame")
+	tCue.Name = "TextCueToast"
+	tCue.Visible = false
+	tCue.Active = false
+	tCue.AnchorPoint = Vector2.new(0.5, 0)
+	tCue.Position = UDim2.fromScale(0.5, 0.21)
+	tCue.Size = UDim2.fromScale(0.46, 0.065)
+	tCue.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
+	tCue.BackgroundTransparency = 0.14
+	tCue.BorderSizePixel = 0
+	tCue.ZIndex = 14
+	tCue.Parent = gui
+	_textCueFrame = tCue
+
+	local tCorner = Instance.new("UICorner")
+	tCorner.CornerRadius = UDim.new(0, 6)
+	tCorner.Parent = tCue
+
+	local tStroke = Instance.new("UIStroke")
+	tStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	tStroke.Color = Color3.fromRGB(245, 192, 68)
+	tStroke.Thickness = 1.6
+	tStroke.Parent = tCue
+
+	local tLimit = Instance.new("UISizeConstraint")
+	tLimit.MinSize = Vector2.new(210, 34)
+	tLimit.MaxSize = Vector2.new(460, 52)
+	tLimit.Parent = tCue
+
+	local tLbl = Instance.new("TextLabel")
+	tLbl.Name = "Text"
+	tLbl.Size = UDim2.fromScale(1, 1)
+	tLbl.BackgroundTransparency = 1
+	tLbl.Font = Enum.Font.GothamBold
+	tLbl.TextScaled = true
+	tLbl.TextWrapped = true
+	tLbl.TextColor3 = COLORS.White
+	tLbl.Text = ""
+	tLbl.ZIndex = 15
+	tLbl.Parent = tCue
+	addTextConstraint(tLbl, 10, 16)
+	_textCueLabel = tLbl
 end
 
 function DialogueController.Init()
@@ -1577,10 +2057,25 @@ function DialogueController.Start()
 			if _cornerFrame ~= nil then
 				_cornerFrame.Visible = false
 			end
+		else
+			_bossSubSeq += 1
+			if _bossSubFrame ~= nil then
+				_bossSubFrame.Visible = false
+			end
 		end
 	end
 	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66Active"), onBossModeChanged)
 	_trove:Connect(Workspace:GetAttributeChangedSignal("Boss66ArenaActive"), onBossModeChanged)
+
+	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), function()
+		if Workspace:GetAttribute("ActiveRound") == nil and not _activeVoiceKeep then
+			stopActiveVoice(true)
+			_cornerSeq += 1
+			if _cornerFrame ~= nil then
+				_cornerFrame.Visible = false
+			end
+		end
+	end)
 
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
 	if evt ~= nil then
@@ -1593,9 +2088,20 @@ function DialogueController.Start()
 				TreeId: string?,
 				RepeatTreeId: string?,
 				Text: string?,
+				Actor: string?,
+				Speaker: string?,
 				Portrait: GameTypes.DialoguePortrait?,
 				VoiceId: string?,
 				Duration: number?,
+				Priority: number?,
+				QueueIfBusy: boolean?,
+				MaxDelaySec: number?,
+				CutStaticAtEnd: boolean?,
+				KeepAcrossTransition: boolean?,
+				SentAt: number?,
+				ClearQueue: boolean?,
+				SfxId: string?,
+				Color: Color3?,
 				Anchor: BasePart?,
 				ToastOnly: boolean?,
 			}
@@ -1606,19 +2112,30 @@ function DialogueController.Start()
 				else nil
 
 			if data.Mode == "Mute" then
-				stopActiveVoice()
+				stopActiveVoice(data.ClearQueue == true)
 				_cornerSeq += 1
+				_bossSubSeq += 1
 				if _cornerFrame ~= nil then
 					_cornerFrame.Visible = false
+				end
+				if _bossSubFrame ~= nil then
+					_bossSubFrame.Visible = false
 				end
 				if _isQuickQuip then
 					closeDialogue()
 				end
+			elseif data.Mode == "TextCue" and typeof(data.Text) == "string" then
+				showTextCue(data.Text, data.Duration, data.Color, data.SfxId)
 			elseif data.Mode == "LargeVoice" and typeof(data.Text) == "string" then
+				local clipDur = VoiceAtlasConfig.GetDuration(data.VoiceId)
+				local showDur =
+					math.max(data.Duration or 0, if clipDur > 0 then (clipDur + 0.65) else 5.5)
 				if isBossPaOnlyMode() then
-					playVoiceClip(data.VoiceId)
+					showBossSubtitle(data.Text, data.Actor, data.Speaker, data.Portrait, showDur)
+					playVoiceClip(data.VoiceId, data.CutStaticAtEnd, playQueuedNext)
 					return
 				end
+				local spkName = resolveSpeakerVisual(data.Actor, data.Speaker, data.Portrait)
 				_activeTree = nil
 				_currentNode = nil
 				_activeAnchor = nil
@@ -1628,7 +2145,7 @@ function DialogueController.Start()
 				local closeSeq = _pendingAutoCloseSeq
 				AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.25 })
 				startTypewriter(
-					"Дежурный",
+					spkName,
 					data.Text,
 					data.Portrait or "Kiosk",
 					data.VoiceId,
@@ -1636,18 +2153,83 @@ function DialogueController.Start()
 					nil,
 					nil
 				)
-				task.delay(data.Duration or 5.5, function()
+				task.delay(showDur, function()
 					if _pendingAutoCloseSeq == closeSeq and _isQuickQuip then
 						closeDialogue()
 					end
 				end)
 			elseif
-				(data.Mode == "Quip" or data.Mode == "Corner") and typeof(data.Text) == "string"
+				(data.Mode == "Voice" or data.Mode == "Quip" or data.Mode == "Corner")
+				and typeof(data.Text) == "string"
 			then
-				openQuickQuip(data.Text, data.Portrait, data.Duration, data.VoiceId)
+				local prio = data.Priority or 2
+				local nowClock = os.clock()
+				-- Drop expired urgent audio rather than queueing it late (e.g., F_RX05).
+				if data.MaxDelaySec ~= nil and data.SentAt ~= nil then
+					if (Workspace:GetServerTimeNow() - data.SentAt) > data.MaxDelaySec then
+						showTextCue(data.Text, 2.2, Color3.fromRGB(255, 224, 96), nil)
+						return
+					end
+				end
+				local busy = nowClock < _activeVoiceEndsAt and _activePriority > 0
+				if busy then
+					if prio < _activePriority then
+						if data.QueueIfBusy == true and #_voiceQueue < 3 then
+							table.insert(_voiceQueue, {
+								Mode = data.Mode,
+								VoiceId = data.VoiceId,
+								Text = data.Text,
+								Actor = data.Actor,
+								Speaker = data.Speaker,
+								Portrait = data.Portrait,
+								Priority = prio,
+								Duration = data.Duration,
+								CutStaticAtEnd = data.CutStaticAtEnd,
+								KeepAcrossTransition = data.KeepAcrossTransition,
+								SentAt = data.SentAt,
+								MaxDelaySec = data.MaxDelaySec,
+							})
+						end
+						return
+					elseif
+						prio == _activePriority
+						and data.QueueIfBusy == true
+						and #_voiceQueue < 3
+					then
+						table.insert(_voiceQueue, {
+							Mode = data.Mode,
+							VoiceId = data.VoiceId,
+							Text = data.Text,
+							Actor = data.Actor,
+							Speaker = data.Speaker,
+							Portrait = data.Portrait,
+							Priority = prio,
+							Duration = data.Duration,
+							CutStaticAtEnd = data.CutStaticAtEnd,
+							KeepAcrossTransition = data.KeepAcrossTransition,
+							SentAt = data.SentAt,
+							MaxDelaySec = data.MaxDelaySec,
+						})
+						return
+					end
+				end
+				openQuickQuip(
+					data.Text,
+					data.Portrait,
+					data.Duration,
+					data.VoiceId,
+					data.Actor,
+					data.Speaker,
+					prio,
+					data.CutStaticAtEnd,
+					data.KeepAcrossTransition
+				)
 			elseif data.Mode == "Poke" and typeof(data.Text) == "string" then
 				openPoke(data.Text, data.Portrait, data.RepeatTreeId, anchor, data.VoiceId)
 			elseif typeof(data.TreeId) == "string" then
+				if data.TreeId == "KioskFinale" then
+					_finaleDoneSent = false
+				end
 				if data.ToastOnly == true then
 					local tree = DialogueConfig.Trees[data.TreeId]
 					local firstNode = if tree ~= nil then tree.Nodes[tree.StartNodeId] else nil
@@ -1656,7 +2238,12 @@ function DialogueController.Start()
 							firstNode.Text,
 							firstNode.Portrait,
 							5.5,
-							firstNode.VoiceId or firstNode.SoundId
+							firstNode.VoiceId or firstNode.SoundId,
+							nil,
+							nil,
+							4,
+							false,
+							false
 						)
 					end
 				else
@@ -1684,7 +2271,16 @@ end
 
 function DialogueController.Destroy()
 	_portraitAnimSeq += 1
-	stopActiveVoice()
+	stopActiveVoice(true)
+	if _previewSound ~= nil then
+		_previewSound:Stop()
+		_previewSound:Destroy()
+		_previewSound = nil
+	end
+	if _previewWatchConn ~= nil then
+		_previewWatchConn:Disconnect()
+		_previewWatchConn = nil
+	end
 	_trove:Clean()
 end
 

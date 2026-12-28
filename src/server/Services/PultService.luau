@@ -12,9 +12,12 @@ local Boss66Config = require(ReplicatedStorage.Shared.Config.Boss66Config)
 local PultConfig = require(ReplicatedStorage.Shared.Config.PultConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local VoiceAtlasConfig = require(ReplicatedStorage.Shared.Config.VoiceAtlasConfig)
 
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
+local DialogueService = require(script.Parent.DialogueService)
+local FinaleService = require(script.Parent.FinaleService)
 local InventoryService = require(script.Parent.InventoryService)
 local ItemService = require(script.Parent.ItemService)
 local ArchiveMinigameService = require(script.Parent.ArchiveMinigameService)
@@ -41,6 +44,8 @@ local _nervesByUser: { [number]: number } = {}
 local _trollBlockedUntil: { [number]: number } = {}
 local _lastActionUse: { [string]: number } = {}
 local _stageActionUses: { [string]: number } = {}
+local _lastVoiceIdUse: { [string]: number } = {}
+local _lastQuipVoiceAt = 0
 local _actionLog: { string } = {}
 local _balanceUndo: { { Name: string, Value: number } } = {}
 local _smoothTokens: { [string]: {} } = {}
@@ -974,6 +979,9 @@ local function handleCommand(player: Player, payload: unknown)
 		end
 	elseif actionId == "G_FINALE_NOW" then
 		startFinale(false)
+	elseif actionId == "G_FINALE_SALUTE" then
+		FinaleService.ForceFinishCards()
+		addLog("Салют и F_FN09 (финал)")
 	elseif actionId == "G_REHEARSE" then
 		startFinale(true)
 	elseif actionId == "BAL_PRESSURE" then
@@ -1010,6 +1018,68 @@ local function handleCommand(player: Player, payload: unknown)
 	elseif actionId == "V_TOGGLE_INVISIBLE" then
 		_invisibleHand = not _invisibleHand
 		Workspace:SetAttribute("InvisibleHand", _invisibleHand)
+	elseif actionId == "V_VOICE_ID" then
+		local voiceId = args.VoiceId
+		if typeof(voiceId) ~= "string" then
+			return
+		end
+		local entry = PultConfig.ManualVoiceById[voiceId]
+		local clipSpec = VoiceAtlasConfig.GetClip(voiceId)
+		if entry == nil or clipSpec == nil then
+			addLog("Неизвестный ID: " .. tostring(voiceId))
+			return
+		end
+		if entry.SceneOnly == "Cabin" and not CabinMinigameService.IsActive() then
+			addLog(voiceId .. ": только в Доме")
+			return
+		end
+		if
+			entry.SceneOnly == "FakeFinale"
+			and (
+				GameStateService.GetCurrentPhase() ~= "Finale"
+				or Workspace:GetAttribute("TrueFinaleActive") == true
+				or Workspace:GetAttribute("Boss66ArenaActive") == true
+			)
+		then
+			addLog(voiceId .. ": только в ложном финале")
+			return
+		end
+		if entry.Kind == "Quip" and DialogueService.IsStoryOrAlertBusy() then
+			addLog("Идёт сюжет/тревога — шутка отложена")
+			return
+		end
+		local nowClock = os.clock()
+		if (_lastVoiceIdUse[voiceId] or 0) + 2.5 > nowClock then
+			return
+		end
+		if entry.Kind == "Quip" and (_lastQuipVoiceAt + 45) > nowClock then
+			local left = math.ceil((_lastQuipVoiceAt + 45) - nowClock)
+			addLog("КД комментариев: " .. tostring(left) .. "с")
+			return
+		end
+		if entry.Kind ~= "Quip" and (_lastVoiceIdUse[voiceId] or 0) + 8 > nowClock then
+			return
+		end
+		local targets = resolveTargets(args.TargetUserId)
+		local prio = if entry.Kind == "Scene"
+			then DialogueService.Priority.Story
+			elseif entry.Kind == "Help" then DialogueService.Priority.Hint
+			else DialogueService.Priority.Reaction
+		local ok = DialogueService.PlayVoice(voiceId, {
+			Targets = targets,
+			Priority = prio,
+			Portrait = entry.Emotion,
+			Large = args.Large == true,
+			DurationOverride = math.max(clipSpec.Duration + 0.7, 3.0),
+			Force = entry.Kind ~= "Quip",
+		})
+		if ok then
+			_lastVoiceIdUse[voiceId] = nowClock
+			if entry.Kind == "Quip" then
+				_lastQuipVoiceAt = nowClock
+			end
+			addLog("Озвучка: " .. entry.Title)
+		end
 	elseif actionId == "V_PRESET" then
 		local rawText = args.Text
 		local emotion = (args.Emotion or "Kiosk") :: GameTypes.DialoguePortrait
@@ -1067,10 +1137,8 @@ local function handleCommand(player: Player, payload: unknown)
 			end
 		end)
 	elseif actionId == "V_MUTE" then
-		local evt = RemoteNames.GetEvent(RemoteNames.Events.DialogueTrigger)
-		if evt ~= nil then
-			evt:FireAllClients({ Mode = "Mute" })
-		end
+		DialogueService.CancelAll("AdminMute")
+		addLog("Речь отменена")
 	else
 		handleStageAction(player, actionId, args)
 	end
@@ -1120,6 +1188,8 @@ local function buildSnapshot(): { [string]: any }
 	end
 
 	local remMidnight = if _midnightAt > 0 then math.max(0, _midnightAt - os.time()) else -1
+	local activeVoice = DialogueService.GetActiveVoiceInfo()
+	local quipCdLeft = math.max(0, math.ceil((_lastQuipVoiceAt + 45) - now))
 
 	return {
 		Kind = "Snapshot",
@@ -1127,6 +1197,15 @@ local function buildSnapshot(): { [string]: any }
 		Paused = Workspace:GetAttribute("Paused") == true,
 		Stage = _activeStage,
 		Phase = GameStateService.GetCurrentPhase(),
+		TrueFinaleActive = Workspace:GetAttribute("TrueFinaleActive") == true,
+		ActiveVoice = if activeVoice ~= nil
+			then {
+				Id = activeVoice.Id,
+				Text = activeVoice.Text,
+				RemainingSec = math.max(0, math.ceil((activeVoice.EndsAt - now) * 10) / 10),
+			}
+			else nil,
+		QuipCooldownRemaining = quipCdLeft,
 		PressureLevel = _pressureLevel,
 		PressureMult = PultConfig.PressureLevels[_pressureLevel].Multiplier,
 		AutoDirector = _autoDirector,

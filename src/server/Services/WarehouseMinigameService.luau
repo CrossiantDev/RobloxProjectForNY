@@ -152,6 +152,45 @@ local _hookedChars: { [Model]: boolean } = {}
 local _pendingRespawnRestore: { [Player]: { Token: any, Cargo: boolean } } = {}
 local hookCharacter: (Player, Model?) -> ()
 
+local _codeIssuedSpoken = false
+local _lastCloseWarnAt = 0
+
+local function playSirenReactionIfMonsterNear()
+	-- Only trigger F_WH07 when the pursuer actually exists.
+	local mPos = MonsterService.GetPosition()
+	if mPos ~= nil then
+		DialogueService.PlayVoice("F_WH07", {
+			Targets = _participants,
+			Priority = DialogueService.Priority.Hint,
+			CooldownKey = "WH_F07",
+			CooldownSec = 35,
+			Portrait = "KioskSmug",
+		})
+	end
+end
+
+local function isMonsterNearGate(gateIndex: number): boolean
+	local mPos = MonsterService.GetPosition()
+	if mPos == nil then
+		return false
+	end
+	local map = Workspace:FindFirstChild("Map")
+	local wh = if map ~= nil then map:FindFirstChild("Warehouse") else nil
+	local gates = if wh ~= nil then wh:FindFirstChild("Gates") else nil
+	local gate = if gates ~= nil then gates:FindFirstChild("Gate_" .. tostring(gateIndex)) else nil
+	if gate == nil then
+		return false
+	end
+	local gPos = if gate:IsA("BasePart")
+		then gate.Position
+		elseif gate:IsA("Model") then gate:GetPivot().Position
+		else nil
+	if gPos == nil then
+		return false
+	end
+	return (Vector3.new(mPos.X, 0, mPos.Z) - Vector3.new(gPos.X, 0, gPos.Z)).Magnitude <= 26
+end
+
 local function getPlayersWithRole(role: WarehouseRole): { Player }
 	local list: { Player } = {}
 	for _, p in ipairs(_participants) do
@@ -1233,6 +1272,7 @@ local function triggerDecoyAlarm(player: Player, decoyIndex: number)
 	end)
 
 	NoiseService.AddNoise(100, target.Position)
+	playSirenReactionIfMonsterNear()
 	MonsterService.LureTo(target.Position)
 
 	broadcastState({
@@ -2174,8 +2214,23 @@ local function handleClientAction(player: Player, payload: unknown)
 				),
 			})
 			local runners = getPlayersWithRole("Runner")
-			if #runners > 0 then
-				DialogueService.TriggerHint("Warehouse_Code", runners, 60)
+			local coords = getPlayersWithRole("Coordinator")
+			if not _codeIssuedSpoken then
+				_codeIssuedSpoken = true
+				local targets: { Player } = {}
+				for _, p in ipairs(runners) do
+					table.insert(targets, p)
+				end
+				for _, p in ipairs(coords) do
+					table.insert(targets, p)
+				end
+				DialogueService.PlayVoice("F_WH03", {
+					Targets = if #targets > 0 then targets else _participants,
+					Priority = DialogueService.Priority.Reaction,
+					CooldownKey = "WH_F03",
+					CooldownSec = 90,
+					Portrait = "KioskSmug",
+				})
 			end
 		end
 
@@ -2350,10 +2405,25 @@ local function handleClientAction(player: Player, payload: unknown)
 			return
 		end
 		if now - (_lastGateToggle[player] or 0) < WH_CFG.GateToggleCooldownSeconds then
+			DialogueService.ShowTextCue("Шлюз ещё перезаряжается.", {
+				Targets = { player },
+				SfxId = "ShopError",
+				Duration = 2.2,
+			})
 			return
 		end
 		_lastGateToggle[player] = now
-		setGateOpen(g, not _gateStates[g])
+		local nextOpen = not _gateStates[g]
+		setGateOpen(g, nextOpen)
+		if not nextOpen and isMonsterNearGate(g) then
+			DialogueService.PlayVoice("F_WH08", {
+				Targets = _participants,
+				Priority = DialogueService.Priority.Hint,
+				CooldownKey = "WH_F08",
+				CooldownSec = 30,
+				Portrait = "KioskSmug",
+			})
+		end
 		broadcastState(nil)
 		return
 	end
@@ -2475,6 +2545,7 @@ local function handleDropoff(player: Player)
 				end
 				MonsterService.ResetToFarWaypoint()
 				_roleCycle += 1
+				local prevRunner = player
 				local nextRunner = assignRolesForCycle(_roleCycle)
 				local nextRunnerName = if nextRunner ~= nil then nextRunner.DisplayName else "?"
 				spawnNextCargoCrate(true)
@@ -2487,6 +2558,21 @@ local function handleDropoff(player: Player)
 						NextRunner = nextRunnerName,
 					},
 				})
+				-- If roles actually rotated, play F_WH02 (skip F_WH06). Otherwise play F_WH06.
+				if nextRunner ~= nil and nextRunner ~= prevRunner then
+					DialogueService.PlayVoice("F_WH02", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Story,
+						Portrait = "KioskSmug",
+						KeepAcrossTransition = true,
+					})
+				else
+					DialogueService.PlayVoice("F_WH06", {
+						Targets = _participants,
+						Priority = DialogueService.Priority.Reaction,
+						Portrait = "KioskSmug",
+					})
+				end
 				RoundClock.Wait(2.35)
 				if not _active or _transitionSeq ~= seq then
 					return
@@ -2740,7 +2826,14 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 	_participants = playersList
 	_rotationOrder = table.clone(playersList)
 	_roundStartedAt = RoundClock.Now()
+	_codeIssuedSpoken = false
+	_lastCloseWarnAt = 0
 	assignRolesForCycle(0, true)
+	DialogueService.PlayVoice("F_WH01", {
+		Targets = _participants,
+		Priority = DialogueService.Priority.Story,
+		Portrait = "Kiosk",
+	})
 
 	-- Изначально все ворота открыты (если нет Диспетчера — остаются открытыми)
 	for i = 1, 4 do
@@ -2883,8 +2976,49 @@ function WarehouseMinigameService.StartRound(initiator: Player?): boolean
 					broadcastState({
 						Notice = "Время кода истекло! Координатор должен расшифровать заново.",
 					})
+					local targets: { Player } = {}
+					for _, p in ipairs(getPlayersWithRole("Runner")) do
+						table.insert(targets, p)
+					end
+					for _, p in ipairs(getPlayersWithRole("Coordinator")) do
+						table.insert(targets, p)
+					end
+					DialogueService.PlayVoice("F_WH09", {
+						Targets = if #targets > 0 then targets else _participants,
+						Priority = DialogueService.Priority.Hint,
+						CooldownKey = "WH_F09",
+						CooldownSec = 25,
+						Portrait = "KioskAnnoyed",
+					})
 				else
 					broadcastState(nil)
+				end
+
+				-- Runner proximity warning (F_WH05)
+				if not isInputBlocked() and now - _lastCloseWarnAt >= 25 then
+					local runner = getRoleHolder("Runner")
+					local mPosNow = MonsterService.GetPosition()
+					if
+						runner ~= nil
+						and mPosNow ~= nil
+						and _hidingState[runner] == nil
+						and not ReviveService.IsDowned(runner)
+					then
+						local rRoot = runner.Character
+							and runner.Character:FindFirstChild("HumanoidRootPart")
+						if
+							rRoot ~= nil
+							and rRoot:IsA("BasePart")
+							and (rRoot.Position - mPosNow).Magnitude <= 22
+						then
+							_lastCloseWarnAt = now
+							DialogueService.PlayVoice("F_WH05", {
+								Targets = { runner },
+								Priority = DialogueService.Priority.Danger,
+								Portrait = "KioskCreepy",
+							})
+						end
+					end
 				end
 
 				local roundElapsed = now - _roundStartedAt
@@ -3020,10 +3154,28 @@ function WarehouseMinigameService.Start()
 					end
 					local now = RoundClock.Now()
 					if now - (_lastGateToggle[player] or 0) < WH_CFG.GateToggleCooldownSeconds then
+						DialogueService.ShowTextCue(
+							"Шлюз ещё перезаряжается.",
+							{
+								Targets = { player },
+								SfxId = "ShopError",
+								Duration = 2.2,
+							}
+						)
 						return
 					end
 					_lastGateToggle[player] = now
-					setGateOpen(i, not _gateStates[i])
+					local nextOpen = not _gateStates[i]
+					setGateOpen(i, nextOpen)
+					if not nextOpen and isMonsterNearGate(i) then
+						DialogueService.PlayVoice("F_WH08", {
+							Targets = _participants,
+							Priority = DialogueService.Priority.Hint,
+							CooldownKey = "WH_F08",
+							CooldownSec = 30,
+							Portrait = "KioskSmug",
+						})
+					end
 					broadcastState(nil)
 				end)
 			end

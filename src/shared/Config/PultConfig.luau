@@ -48,6 +48,16 @@ export type VoicePreset = {
 	Text: string,
 }
 
+export type ManualVoiceEntry = {
+	Id: string,
+	Group: string,
+	Title: string,
+	Emotion: GameTypes.DialoguePortrait,
+	Kind: "Scene" | "Help" | "Quip",
+	SceneOnly: ("Cabin" | "FakeFinale")?,
+	DefaultRole: ("Alisa" | "Liza" | "Max")?,
+}
+
 local PultConfig = {}
 
 -- Доступ к пульту: оба аккаунта владельца (в нижнем регистре) + CreatorId + Studio
@@ -482,6 +492,225 @@ PultConfig.StageActions = {
 		HoldSec = 1.0,
 	},
 } :: { PultActionMeta }
+
+PultConfig.ManualVoiceGroups = {
+	"Сцены",
+	"Помощь",
+	"Реакции",
+	"Алиса",
+	"Лиза",
+	"Макс",
+	"Все",
+}
+
+PultConfig.ManualVoiceLines = {
+	{
+		Id = "F_HO09",
+		Group = "Сцены",
+		Title = "Дом: Начальство видит",
+		Emotion = "KioskCreepy",
+		Kind = "Scene",
+		SceneOnly = "Cabin",
+	},
+	{
+		Id = "F_FK03",
+		Group = "Сцены",
+		Title = "Ложный финал: Не в окно",
+		Emotion = "KioskCreepy",
+		Kind = "Scene",
+		SceneOnly = "FakeFinale",
+	},
+	{
+		Id = "F_HELP01",
+		Group = "Помощь",
+		Title = "Склад: Диктуй код",
+		Emotion = "Kiosk",
+		Kind = "Help",
+	},
+	{
+		Id = "F_HELP02",
+		Group = "Помощь",
+		Title = "Дом: Рация и печь",
+		Emotion = "Kiosk",
+		Kind = "Help",
+	},
+	{
+		Id = "F_HELP03",
+		Group = "Помощь",
+		Title = "Архив: Нужно 4 цифры",
+		Emotion = "Kiosk",
+		Kind = "Help",
+	},
+	{
+		Id = "F_HELP04",
+		Group = "Помощь",
+		Title = "Реактор: Номер в Хабе",
+		Emotion = "Kiosk",
+		Kind = "Help",
+	},
+	{
+		Id = "F_AD01",
+		Group = "Реакции",
+		Title = "Смелый маршрут",
+		Emotion = "KioskSmug",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_AD02",
+		Group = "Реакции",
+		Title = "Само не сделается",
+		Emotion = "KioskAnnoyed",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_AD03",
+		Group = "Реакции",
+		Title = "Кто сказал легко?",
+		Emotion = "KioskCreepy",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_AD04",
+		Group = "Реакции",
+		Title = "Не ищите виноватого",
+		Emotion = "KioskSmug",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_AD05",
+		Group = "Реакции",
+		Title = "Вырвали инструкцию",
+		Emotion = "KioskGlitch",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_AD06",
+		Group = "Реакции",
+		Title = "План после «бежим»",
+		Emotion = "KioskSmug",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_AD07",
+		Group = "Реакции",
+		Title = "Совещание у Петровича",
+		Emotion = "KioskCreepy",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_AD08",
+		Group = "Реакции",
+		Title = "Начальство смотрит",
+		Emotion = "Kiosk",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_AL01",
+		Group = "Алиса",
+		Title = "Алиса: Сирена громкая",
+		Emotion = "KioskSmug",
+		Kind = "Quip",
+		DefaultRole = "Alisa",
+	},
+	{
+		Id = "F_AL02",
+		Group = "Алиса",
+		Title = "Алиса: Как разглядела?",
+		Emotion = "KioskHappy",
+		Kind = "Quip",
+		DefaultRole = "Alisa",
+	},
+	{
+		Id = "F_AL03",
+		Group = "Алиса",
+		Title = "Алиса: Красил электрик",
+		Emotion = "KioskSmug",
+		Kind = "Quip",
+		DefaultRole = "Alisa",
+	},
+	{
+		Id = "F_LZ01",
+		Group = "Лиза",
+		Title = "Лиза: Командует сменой",
+		Emotion = "KioskHappy",
+		Kind = "Quip",
+		DefaultRole = "Liza",
+	},
+	{
+		Id = "F_LZ03",
+		Group = "Лиза",
+		Title = "Лиза: Вытянула этап",
+		Emotion = "KioskHappy",
+		Kind = "Quip",
+		DefaultRole = "Liza",
+	},
+	{
+		Id = "F_LZ04",
+		Group = "Лиза",
+		Title = "Лиза: Кивни им",
+		Emotion = "KioskSmug",
+		Kind = "Quip",
+		DefaultRole = "Liza",
+	},
+	{
+		Id = "F_MX01",
+		Group = "Макс",
+		Title = "Макс: Вздрогнул",
+		Emotion = "KioskGlitch",
+		Kind = "Quip",
+		DefaultRole = "Max",
+	},
+	{
+		Id = "F_MX02",
+		Group = "Макс",
+		Title = "Макс: Не по физике",
+		Emotion = "KioskSmug",
+		Kind = "Quip",
+		DefaultRole = "Max",
+	},
+	{
+		Id = "F_MX03",
+		Group = "Макс",
+		Title = "Макс: Взять и сделать",
+		Emotion = "KioskHappy",
+		Kind = "Quip",
+		DefaultRole = "Max",
+	},
+	{
+		Id = "F_MX04",
+		Group = "Макс",
+		Title = "Макс: Быстро починил",
+		Emotion = "KioskSmug",
+		Kind = "Quip",
+		DefaultRole = "Max",
+	},
+	{
+		Id = "F_ALL01",
+		Group = "Все",
+		Title = "Все: В три голоса",
+		Emotion = "KioskHappy",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_ALL02",
+		Group = "Все",
+		Title = "Все: Слаженно",
+		Emotion = "KioskHappy",
+		Kind = "Quip",
+	},
+	{
+		Id = "F_ALL03",
+		Group = "Все",
+		Title = "Все: Застряли",
+		Emotion = "KioskAnnoyed",
+		Kind = "Quip",
+	},
+} :: { ManualVoiceEntry }
+
+PultConfig.ManualVoiceById = {} :: { [string]: ManualVoiceEntry }
+for _, entry in ipairs(PultConfig.ManualVoiceLines) do
+	PultConfig.ManualVoiceById[entry.Id] = entry
+end
 
 PultConfig.VoiceCategories = {
 	"Подкол",
