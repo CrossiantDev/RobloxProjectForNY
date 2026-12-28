@@ -4,6 +4,7 @@
 -- attack telegraphs (ScanSweep, TentacleSlam, SectorSurge), Phase 2 relay toggles,
 -- Phase 3 final antivirus button, and Reboot2027 festive lighting + hatch snow.
 
+local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -60,6 +61,15 @@ local _spriteTimer = 0
 local _lastPhase3Sec = -1
 local _snowAnchor: Part? = nil
 local _festivalApplied = false
+
+-- Fake Gift cutscene state
+local _cutsceneTrove: any = nil
+local _cutsceneSlots: { [number]: number } = {}
+local _cutsceneTracks: { [string]: AnimationTrack } = {}
+local _cutsceneAnimCache: { [string]: Animation } = {}
+local _cutsceneAnimPending: { [string]: boolean } = {}
+local _cutsceneCameraHijacked = false
+local _cutsceneOriginalFov: number? = nil
 
 -- UI handles
 local _bossBarFrame: Frame? = nil
@@ -1484,6 +1494,389 @@ local function applyPhaseArenaLighting(phaseIndex: number)
 	end
 end
 
+-- ---------------------------------------------------------------------------
+-- Fake New Year Room Gift-Trap Cutscene
+-- ---------------------------------------------------------------------------
+
+local function sampleCutsceneCamera(t: number): (CFrame, number)
+	local beats = Boss66Config.Cutscene.Beats
+	local beat = beats[1]
+	for _, def in ipairs(beats) do
+		if t >= def.Start then
+			beat = def
+		end
+	end
+	local keys = beat.CameraKeyframes
+	local count = #keys
+	if count == 0 then
+		return CFrame.new(), 70
+	end
+	local index = 1
+	for i, key in ipairs(keys) do
+		if t >= key.Time then
+			index = i
+		end
+	end
+	local cur = keys[index]
+	if index >= count then
+		return cur.CFrame, cur.Fov
+	end
+	local nextKey = keys[index + 1]
+	if nextKey.Cut then
+		return cur.CFrame, cur.Fov
+	end
+	local span = nextKey.Time - cur.Time
+	local alpha = if span > 0 then math.clamp((t - cur.Time) / span, 0, 1) else 1
+	return cur.CFrame:Lerp(nextKey.CFrame, alpha), cur.Fov + (nextKey.Fov - cur.Fov) * alpha
+end
+
+local function getCutsceneAnimation(clipName: string): Animation?
+	local cached = _cutsceneAnimCache[clipName]
+	if cached ~= nil then
+		return cached
+	end
+	if _cutsceneAnimPending[clipName] then
+		local deadline = os.clock() + 5
+		while _cutsceneAnimPending[clipName] and os.clock() < deadline do
+			task.wait(0.02)
+		end
+		return _cutsceneAnimCache[clipName]
+	end
+	local folder = ReplicatedStorage:FindFirstChild(Boss66Config.Cutscene.AnimationsFolder)
+	local kfs = if folder ~= nil then folder:FindFirstChild(clipName) else nil
+	if kfs == nil or not kfs:IsA("KeyframeSequence") then
+		return nil
+	end
+	_cutsceneAnimPending[clipName] = true
+	local okId, registeredId = pcall(function()
+		return KeyframeSequenceProvider:RegisterKeyframeSequenceAsync(kfs)
+	end)
+	_cutsceneAnimPending[clipName] = nil
+	if not okId or typeof(registeredId) ~= "string" or registeredId == "" then
+		return nil
+	end
+	local anim = Instance.new("Animation")
+	anim.Name = "Boss66Cutscene_" .. clipName
+	anim.AnimationId = registeredId
+	_cutsceneAnimCache[clipName] = anim
+	return anim
+end
+
+local function getCharacterAnimator(char: Model): Animator?
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum == nil then
+		return nil
+	end
+	local animator = hum:FindFirstChildOfClass("Animator")
+	if animator == nil then
+		animator = Instance.new("Animator")
+		animator.Parent = hum
+	end
+	return animator
+end
+
+local function stopCutsceneTrack(key: string)
+	local track = _cutsceneTracks[key]
+	if track == nil then
+		return
+	end
+	_cutsceneTracks[key] = nil
+	pcall(function()
+		if track.IsPlaying then
+			track:Stop(0)
+		end
+		track:Destroy()
+	end)
+end
+
+local function stopCutsceneTracks()
+	local keys: { string } = {}
+	for key in pairs(_cutsceneTracks) do
+		table.insert(keys, key)
+	end
+	for _, key in ipairs(keys) do
+		stopCutsceneTrack(key)
+	end
+	table.clear(_cutsceneTracks)
+end
+
+local function playCutsceneClip(
+	char: Model?,
+	clipName: string,
+	looped: boolean,
+	key: string
+): AnimationTrack?
+	if char == nil or char.Parent == nil then
+		return nil
+	end
+	local anim = getCutsceneAnimation(clipName)
+	if anim == nil or char.Parent == nil then
+		return nil
+	end
+	local animator = getCharacterAnimator(char)
+	if animator == nil then
+		return nil
+	end
+	stopCutsceneTrack(key)
+	local ok, track = pcall(function()
+		return animator:LoadAnimation(anim)
+	end)
+	if not ok or track == nil then
+		return nil
+	end
+	track.Priority = Enum.AnimationPriority.Action4
+	track.Looped = looped
+	_cutsceneTracks[key] = track
+	track:Play(0, 1, 1)
+	return track
+end
+
+local function restoreCutsceneCamera()
+	if not _cutsceneCameraHijacked then
+		return
+	end
+	_cutsceneCameraHijacked = false
+	local camera = Workspace.CurrentCamera
+	if camera ~= nil then
+		camera.CameraType = Enum.CameraType.Custom
+		if _cutsceneOriginalFov ~= nil then
+			camera.FieldOfView = _cutsceneOriginalFov
+		end
+	end
+	_cutsceneOriginalFov = nil
+end
+
+local function findFinaleRoom(): Instance?
+	local map = Workspace:FindFirstChild(Boss66Config.Scene.MapName)
+	local room = if map ~= nil then map:FindFirstChild(Boss66Config.Scene.FinaleRoomName) else nil
+	if room ~= nil then
+		return room
+	end
+	return Workspace:FindFirstChild(Boss66Config.Scene.FinaleRoomName, true)
+end
+
+local function flickerRoomLightsRed(trove: any)
+	local room = findFinaleRoom()
+	if room == nil then
+		return
+	end
+	local lights: { any } = {}
+	for _, desc in ipairs(room:GetDescendants()) do
+		if desc:IsA("PointLight") or desc:IsA("SpotLight") or desc:IsA("SurfaceLight") then
+			table.insert(lights, desc)
+		end
+	end
+	if #lights == 0 then
+		return
+	end
+	local saved: { [any]: { Color: Color3, Brightness: number, Enabled: boolean } } = {}
+	for _, light in ipairs(lights) do
+		saved[light] = {
+			Color = light.Color,
+			Brightness = light.Brightness,
+			Enabled = light.Enabled,
+		}
+	end
+	local function restoreLights()
+		for light, state in pairs(saved) do
+			if light.Parent ~= nil then
+				light.Color = state.Color
+				light.Brightness = state.Brightness
+				light.Enabled = state.Enabled
+			end
+		end
+	end
+	trove:Add(restoreLights)
+	trove:Add(task.spawn(function()
+		local red = PALETTE.AlertRed
+		local endAt = os.clock() + 1.5
+		local on = true
+		while os.clock() < endAt and _cutsceneTrove == trove do
+			for _, light in ipairs(lights) do
+				if light.Parent ~= nil then
+					local state = saved[light]
+					light.Enabled = true
+					light.Color = if on then red else state.Color
+					light.Brightness = if on
+						then math.max(state.Brightness, 2.2)
+						else state.Brightness
+				end
+			end
+			on = not on
+			task.wait(if on then 0.07 else 0.1)
+		end
+		restoreLights()
+	end))
+end
+
+local function startCutsceneFall()
+	local trove = _cutsceneTrove
+	if trove == nil then
+		return
+	end
+	local fallClip = Boss66Config.Cutscene.Drop.FallClip
+	for userId in pairs(_cutsceneSlots) do
+		local player = Players:GetPlayerByUserId(userId)
+		if player ~= nil and player:GetAttribute("IsSpectatorHost") ~= true then
+			local char = player.Character
+			if char ~= nil then
+				stopCutsceneTrack("slot:" .. tostring(userId))
+				local fallChar = char
+				local key = "fall:" .. tostring(userId)
+				task.spawn(function()
+					if _cutsceneTrove ~= trove then
+						return
+					end
+					playCutsceneClip(fallChar, fallClip, true, key)
+				end)
+			end
+		end
+	end
+end
+
+local function playCutsceneLand()
+	local landClip = Boss66Config.Cutscene.Drop.LandClip
+	for userId in pairs(_cutsceneSlots) do
+		local player = Players:GetPlayerByUserId(userId)
+		if player ~= nil and player:GetAttribute("IsSpectatorHost") ~= true then
+			local char = player.Character
+			if char ~= nil then
+				local landChar = char
+				local key = "land:" .. tostring(userId)
+				task.spawn(function()
+					playCutsceneClip(landChar, landClip, false, key)
+				end)
+			end
+		end
+	end
+end
+
+local function endTrapCutscene()
+	local trove = _cutsceneTrove
+	_cutsceneTrove = nil
+	restoreCutsceneCamera()
+	stopCutsceneTracks()
+	local player = Players.LocalPlayer
+	local activeAttribute = Boss66Config.Cutscene.ActiveAttribute
+	if player ~= nil and player:GetAttribute(activeAttribute) == true then
+		player:SetAttribute(activeAttribute, false)
+	end
+	if trove ~= nil then
+		trove:Clean()
+	end
+end
+
+local function startTrapCutscene(data: { [string]: any })
+	endTrapCutscene()
+	local localPlayer = Players.LocalPlayer
+	local cfg = Boss66Config.Cutscene
+	local markers = cfg.Markers
+	local slots = if typeof(data.Slots) == "table" then data.Slots :: { [any]: any } else {}
+	local startedAt = tonumber(data.StartedAt) or Workspace:GetServerTimeNow()
+	local trove = Trove.new()
+	_cutsceneTrove = trove
+	table.clear(_cutsceneSlots)
+
+	trove:Add(function()
+		restoreCutsceneCamera()
+		if _cutsceneTrove == trove then
+			_cutsceneTrove = nil
+		end
+	end)
+
+	type SlotEntry = { Target: Player, SlotIndex: number }
+	local entries: { SlotEntry } = {}
+	for key, value in pairs(slots) do
+		local userId = tonumber(key)
+		local slotIndex = tonumber(value)
+		if userId ~= nil and slotIndex ~= nil then
+			_cutsceneSlots[userId] = slotIndex
+			local target = Players:GetPlayerByUserId(userId)
+			if target ~= nil and target:GetAttribute("IsSpectatorHost") ~= true then
+				table.insert(entries, { Target = target, SlotIndex = slotIndex })
+			end
+		end
+	end
+
+	local isSpectator = localPlayer:GetAttribute("IsSpectatorHost") == true
+	local localSlot = _cutsceneSlots[localPlayer.UserId]
+	if not isSpectator and localSlot ~= nil then
+		localPlayer:SetAttribute(cfg.ActiveAttribute, true)
+		local camera = Workspace.CurrentCamera
+		if camera ~= nil then
+			_cutsceneCameraHijacked = true
+			_cutsceneOriginalFov = camera.FieldOfView
+			camera.CameraType = Enum.CameraType.Scriptable
+			local cf, fov = sampleCutsceneCamera(0)
+			camera.CFrame = cf
+			camera.FieldOfView = fov
+			trove:Connect(RunService.RenderStepped, function()
+				local cam = Workspace.CurrentCamera
+				if cam == nil then
+					return
+				end
+				if cam.CameraType ~= Enum.CameraType.Scriptable then
+					cam.CameraType = Enum.CameraType.Scriptable
+				end
+				local elapsed = math.max(0, Workspace:GetServerTimeNow() - startedAt)
+				local targetCF, targetFov = sampleCutsceneCamera(elapsed)
+				cam.CFrame = targetCF
+				cam.FieldOfView = targetFov
+			end)
+		end
+	end
+
+	for _, entry in ipairs(entries) do
+		local target = entry.Target
+		local slotIndex = entry.SlotIndex
+		local clipName = cfg.SlotClips[slotIndex]
+		local char = target.Character
+		if clipName ~= nil and char ~= nil then
+			local slotChar = char
+			local key = "slot:" .. tostring(target.UserId)
+			task.spawn(function()
+				if _cutsceneTrove ~= trove then
+					return
+				end
+				playCutsceneClip(slotChar, clipName, false, key)
+			end)
+		end
+	end
+
+	trove:Add(task.spawn(function()
+		for _, clipName in ipairs(cfg.SlotClips) do
+			if _cutsceneTrove ~= trove then
+				return
+			end
+			getCutsceneAnimation(clipName)
+		end
+		if _cutsceneTrove ~= trove then
+			return
+		end
+		getCutsceneAnimation(cfg.Drop.FallClip)
+		if _cutsceneTrove ~= trove then
+			return
+		end
+		getCutsceneAnimation(cfg.Drop.LandClip)
+	end))
+
+	local now = Workspace:GetServerTimeNow()
+	local redGlitchDelay = math.max(0, markers.RedGlitch - math.max(0, now - startedAt))
+	trove:Add(task.spawn(function()
+		task.wait(redGlitchDelay)
+		if _cutsceneTrove ~= trove then
+			return
+		end
+		flickerRoomLightsRed(trove)
+	end))
+
+	task.delay(cfg.TotalDuration + 0.5, function()
+		if _cutsceneTrove == trove then
+			endTrapCutscene()
+		end
+	end)
+end
+
 local function handleStateEvent(payload: unknown)
 	if typeof(payload) ~= "table" then
 		return
@@ -1497,15 +1890,32 @@ local function handleStateEvent(payload: unknown)
 		applyCrtMode(data.ScreenMode)
 	end
 
-	if ev == "TrapReveal" then
+	if ev == "TrapCutsceneStart" then
+		startTrapCutscene(data)
+	elseif ev == "TrapReveal" then
 		applyCrtMode(modes.Smug)
-		showBanner(tostring(data.Line or Boss66Config.Texts.TrapReveal), PALETTE.Amber, 4.5)
+		local markers = Boss66Config.Cutscene.Markers
+		showBanner(
+			tostring(data.Line or Boss66Config.Texts.TrapReveal),
+			PALETTE.Amber,
+			math.max(0.5, markers.RedGlitch - 0.2)
+		)
 		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.55 })
 	elseif ev == "VirusReveal" then
 		applyCrtMode(modes.Glitch)
+		local markers = Boss66Config.Cutscene.Markers
+		showBanner(
+			tostring(data.Line or Boss66Config.Texts.VirusReveal),
+			PALETTE.AlertRed,
+			math.max(0.5, markers.TrapOpen - markers.RedGlitch - 0.2)
+		)
 		AudioController.PlaySfx("BossTrapOpen", { VolumeScale = 0.95 })
 	elseif ev == "PlayersFalling" then
 		AudioController.PlaySfx("MonsterGrowl", { VolumeScale = 0.35 })
+		startCutsceneFall()
+	elseif ev == "PlayersLanded" then
+		endTrapCutscene()
+		playCutsceneLand()
 	elseif ev == "FightStart" or ev == "PhaseChanged" then
 		_clawSeq += 1
 		tryBindCrt()
@@ -1661,6 +2071,7 @@ local function handleStateEvent(payload: unknown)
 		applyFestiveAtmosphere()
 		AudioController.PlaySfx("LiftArriveChime", { VolumeScale = 0.7 })
 	elseif ev == "Aborted" then
+		endTrapCutscene()
 		clearVfx()
 		ensureBossRigIdle(true)
 		detachCrt()
@@ -1780,6 +2191,14 @@ function Boss66Controller.Start()
 end
 
 function Boss66Controller.Destroy()
+	endTrapCutscene()
+	stopCutsceneTracks()
+	table.clear(_cutsceneSlots)
+	for _, anim in pairs(_cutsceneAnimCache) do
+		anim:Destroy()
+	end
+	table.clear(_cutsceneAnimCache)
+	table.clear(_cutsceneAnimPending)
 	detachCrt()
 	clearVfx()
 	if _vfxTrove ~= nil then

@@ -1616,8 +1616,97 @@ local function getShaftSlots(count: number): { Vector3 }
 	return slots
 end
 
+local function getCutsceneTeam(initiator: Player): { Player }
+	local team = getTeamPlayers()
+	local ordered: { Player } = {}
+	if table.find(team, initiator) ~= nil then
+		table.insert(ordered, initiator)
+	end
+	for _, player in ipairs(team) do
+		if #ordered >= Boss66Config.TeamSize then
+			break
+		end
+		if player ~= initiator then
+			table.insert(ordered, player)
+		end
+	end
+	return ordered
+end
+
+local function getCutsceneSlotCFrame(slotIndex: number): CFrame?
+	local slot = Boss66Config.Cutscene.Slots[slotIndex]
+	if slot == nil then
+		return nil
+	end
+	return slot.CFrame * CFrame.new(0, Boss66Config.Cutscene.RootHeight, 0)
+end
+
+local function placeCutsceneParticipants(initiator: Player): ({ [number]: number }, { any })
+	local cfg = Boss66Config.Cutscene
+	local team = getCutsceneTeam(initiator)
+	_participants = team
+	local slots: { [number]: number } = {}
+	local holds: { any } = {}
+	for index, player in ipairs(team) do
+		if player:GetAttribute("IsSpectatorHost") == true then
+			continue
+		end
+		local slotIndex = math.min(index, #cfg.Slots)
+		slots[player.UserId] = slotIndex
+		local char = player.Character
+		local slotCF = getCutsceneSlotCFrame(slotIndex)
+		if char ~= nil and slotCF ~= nil then
+			local root = char:FindFirstChild("HumanoidRootPart")
+			if root ~= nil and root:IsA("BasePart") then
+				root.Anchored = false
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+			end
+			char:PivotTo(slotCF)
+			local hold = Carry.Begin(player)
+			if hold ~= nil then
+				hold.Root.CFrame = slotCF
+				table.insert(holds, hold)
+			elseif root ~= nil and root:IsA("BasePart") then
+				root.Anchored = true
+				root.CFrame = slotCF
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if hum ~= nil then
+					hum.AutoRotate = false
+					hum.PlatformStand = true
+				end
+			end
+		end
+	end
+	return slots, holds
+end
+
+local function releaseCutsceneHolds(holds: { any })
+	for _, hold in ipairs(holds) do
+		Carry.Release(hold, false)
+	end
+	table.clear(holds)
+end
+
 local function startTeamFall(): (any, number)
-	_participants = getTeamPlayers()
+	local team = getTeamPlayers()
+	local participants: { Player } = {}
+	for _, player in ipairs(_participants) do
+		if player:GetAttribute("IsSpectatorHost") ~= true and table.find(team, player) ~= nil then
+			table.insert(participants, player)
+		end
+	end
+	if #participants == 0 then
+		for _, player in ipairs(team) do
+			if #participants >= Boss66Config.TeamSize then
+				break
+			end
+			if player:GetAttribute("IsSpectatorHost") ~= true then
+				table.insert(participants, player)
+			end
+		end
+	end
+	_participants = participants
 	local positions = getArenaLandingPositions(#_participants)
 	local slots = getShaftSlots(#_participants)
 	local falls = {}
@@ -1691,14 +1780,16 @@ local function evacuateParticipantsToRoom(participants: { Player })
 	end
 	local center = Boss66Config.Coordinates.FinaleNewYearRoom
 	for index, player in ipairs(participants) do
-		local char = player.Character
-		if char ~= nil then
-			local root = char:FindFirstChild("HumanoidRootPart")
-			if root ~= nil and root:IsA("BasePart") then
-				root.Anchored = false
+		if player:GetAttribute("IsSpectatorHost") ~= true then
+			local char = player.Character
+			if char ~= nil then
+				local root = char:FindFirstChild("HumanoidRootPart")
+				if root ~= nil and root:IsA("BasePart") then
+					root.Anchored = false
+				end
+				local offsetX = ((index - 1) % 3 - 1) * 5
+				char:PivotTo(CFrame.new(center.X + offsetX, center.Y + 4, center.Z + 6))
 			end
-			local offsetX = ((index - 1) % 3 - 1) * 5
-			char:PivotTo(CFrame.new(center.X + offsetX, center.Y + 4, center.Z + 6))
 		end
 	end
 	Workspace:SetAttribute("Boss66ArenaActive", false)
@@ -1810,8 +1901,17 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 	end
 	_cycleTrove = Trove.new()
 	local trove = _cycleTrove
-	_participants = team
 	wireScenePrompts()
+	local cutscene = Boss66Config.Cutscene
+	local markers = cutscene.Markers
+	local cutsceneSimStart = RoundClock.Now()
+	local cutsceneSlots, cutsceneHolds = placeCutsceneParticipants(player)
+	sendState({
+		Event = "TrapCutsceneStart",
+		Slots = cutsceneSlots,
+		Duration = cutscene.Duration,
+		TrapOpenAt = markers.TrapOpen,
+	})
 	sendState({
 		Event = "TrapReveal",
 		Line = Boss66Config.Texts.TrapReveal,
@@ -1819,11 +1919,16 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 		ByName = player.DisplayName,
 	})
 	trove:Add(task.spawn(function()
-		RoundClock.Wait(Boss66Config.Trap.LineDelaySeconds)
+		RoundClock.Wait(math.max(0, cutsceneSimStart + markers.RedGlitch - RoundClock.Now()))
 		if trove ~= _cycleTrove or not _trapTriggered then
 			return
 		end
 		sendState({ Event = "VirusReveal", Line = Boss66Config.Texts.VirusReveal })
+		RoundClock.Wait(math.max(0, cutsceneSimStart + markers.TrapOpen - RoundClock.Now()))
+		if trove ~= _cycleTrove or not _trapTriggered then
+			return
+		end
+		releaseCutsceneHolds(cutsceneHolds)
 		openTrapdoors(trove)
 		local falls, fallStart = startTeamFall()
 		if not runTeamFall(trove, falls, fallStart) then
@@ -1872,6 +1977,20 @@ function Boss66Service.Abort()
 	restoreTrapdoors()
 	for _, player in ipairs(participants) do
 		if player.Parent == Players then
+			local char = player.Character
+			if char ~= nil then
+				local root = char:FindFirstChild("HumanoidRootPart")
+				if root ~= nil and root:IsA("BasePart") then
+					root.Anchored = false
+					root.AssemblyLinearVelocity = Vector3.zero
+					root.AssemblyAngularVelocity = Vector3.zero
+				end
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if hum ~= nil then
+					hum.PlatformStand = false
+					hum.AutoRotate = true
+				end
+			end
 			ReviveService.RevivePlayer(player)
 		end
 	end
