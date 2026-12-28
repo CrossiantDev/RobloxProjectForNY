@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterPlayer = game:GetService("StarterPlayer")
 local Workspace = game:GetService("Workspace")
 
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Signal = require(ReplicatedStorage.Packages.Signal)
@@ -32,6 +33,28 @@ local _immuneUntil: { [Player]: number } = {}
 local _rescueTroves: { [Player]: any } = {}
 local _pendingRun: number? = nil
 local _resetSeq = 0
+
+local function playSfxAt(part: BasePart, sfxId: string, volumeScale: number)
+	if part.Parent == nil then
+		return
+	end
+	local spec = AudioConfig.Sfx[sfxId]
+	if spec == nil then
+		return
+	end
+	local s = Instance.new("Sound")
+	s.SoundId = spec.SoundId
+	s.Volume = math.clamp(spec.Volume * volumeScale, 0, 2)
+	s.PlaybackSpeed = spec.PlaybackSpeed or 1
+	s.RollOffMaxDistance = 55
+	s.Parent = part
+	s:Play()
+	task.delay(2.5, function()
+		if s.Parent ~= nil then
+			s:Destroy()
+		end
+	end)
+end
 
 local function broadcastDowned(player: Player, isDowned: boolean)
 	local evt = RemoteNames.GetEvent(RemoteNames.Events.PlayerDownedChanged)
@@ -275,8 +298,11 @@ function ReviveService.DownPlayer(player: Player)
 			or not hum
 			or hum.Health <= 0
 			or (helperRoot.Position - root.Position).Magnitude > RESCUE_REACH
-			or not CombatGeometry.Clear(helperRoot.Position, root.Position, helper, char)
 		then
+			return
+		end
+		if not CombatGeometry.Clear(helperRoot.Position, root.Position, helper, char) then
+			playSfxAt(root, "ShopError", 0.45)
 			return
 		end
 		ReviveService.RevivePlayer(player)

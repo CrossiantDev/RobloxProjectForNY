@@ -3093,6 +3093,10 @@ local function handleClientAction(player: Player, payload: any)
 		end
 		_playerRepairing[player] = nil
 		if not isRepairInRange(player, rep) then
+			local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			if hrp ~= nil and hrp:IsA("BasePart") then
+				playSoundAt(hrp, AudioConfig.Sfx.ShopError.SoundId, 0.75, 1.15)
+			end
 			broadcastState()
 			return
 		end

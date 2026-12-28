@@ -1518,7 +1518,7 @@ local function handleStateEvent(payload: unknown)
 	elseif ev == "RelayToggled" then
 		AudioController.PlaySfx("BreakerSnap", { VolumeScale = 0.5 })
 	elseif ev == "ActionDenied" and typeof(data.Reason) == "string" then
-		AudioController.PlaySfx("ButtonClick", { VolumeScale = 0.45 })
+		AudioController.PlaySfx("ShopError", { VolumeScale = 0.75 })
 	elseif ev == "Telegraph" then
 		local attack = data.Attack
 		local dur = if typeof(data.Duration) == "number" then data.Duration else 1.4

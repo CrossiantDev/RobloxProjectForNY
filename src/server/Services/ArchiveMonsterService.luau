@@ -48,6 +48,7 @@ local ARCHIVIST_LISTEN_DURATION = 1.6
 local ARCHIVIST_LISTEN_CHECK_DELAY = 0.7
 local ARCHIVIST_LISTEN_RADIUS = 85
 local ARCHIVIST_LISTEN_MOVE_SPEED = 3.5
+local ARCHIVIST_HISS_COOLDOWN = 4.5
 
 local _serviceTrove = Trove.new()
 local _activeTrove: any = nil
@@ -70,6 +71,7 @@ local _heardPriorityUntil = 0
 local _heardSeq = 0
 local _stunUntil = 0
 local _lastAttackTime = 0
+local _lastHissAt = 0
 local _directMoveBlockedUntil = 0
 local _animHandle: MonsterAnimHelper.AnimHandle? = nil
 local _manualTurnSeq = 0
@@ -275,6 +277,34 @@ local function updateAcousticVisuals(alerted: boolean)
 	end
 end
 
+local function playArchivistHiss()
+	local mRoot = _monsterRoot
+	if not _active or mRoot == nil or mRoot.Parent == nil then
+		return
+	end
+	local now = RoundClock.Now()
+	if _lastHissAt > 0 and now - _lastHissAt < ARCHIVIST_HISS_COOLDOWN then
+		return
+	end
+	local spec = AudioConfig.Sfx.ArchivistHiss
+	if spec == nil then
+		return
+	end
+	_lastHissAt = now
+	local s = Instance.new("Sound")
+	s.SoundId = spec.SoundId
+	s.Volume = spec.Volume
+	s.PlaybackSpeed = spec.PlaybackSpeed or 1
+	s.RollOffMaxDistance = spec.RollOffMaxDistance or 110
+	s.Parent = mRoot
+	s:Play()
+	task.delay(5, function()
+		if s.Parent ~= nil then
+			s:Destroy()
+		end
+	end)
+end
+
 local function setState(nextState: ArchiveMonsterState)
 	if _state == nextState then
 		return
@@ -290,6 +320,9 @@ local function setState(nextState: ArchiveMonsterState)
 		_monsterModel:SetAttribute("State", nextState)
 	end
 	updateAcousticVisuals(nextState == "Investigate" or nextState == "Hunt")
+	if nextState == "Hunt" then
+		playArchivistHiss()
+	end
 end
 
 local function distXZ(a: Vector3, b: Vector3): number
@@ -1316,6 +1349,7 @@ function ArchiveMonsterService.Activate(
 	_heardSeq = 0
 	_stunUntil = 0
 	_lastAttackTime = 0
+	_lastHissAt = 0
 	_directMoveBlockedUntil = 0
 	_faceTargetPos = nil
 	_listenPoseActive = false

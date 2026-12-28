@@ -10,6 +10,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local WH_CFG = require(ReplicatedStorage.Shared.Config.MinigameConfig).Warehouse
 
 local Audio = require(script.Parent.Parent.Controllers.AudioController)
 local CameraFeed = require(script.Parent.WarehouseCameraFeed)
@@ -590,11 +591,18 @@ local function buildGatePanel(
 	scope: any
 ): (data: { [string]: any }) -> ()
 	local buttons: { TextButton } = {}
+	local lastGateToggleAt = 0
 	for i, spec in ipairs(GATES) do
 		local col = (i - 1) % 2
 		local row = math.floor((i - 1) / 2)
 		local btn = key(body, "Gate" .. i, col * 314, row * 152, 302, 140, spec.Short, 26)
 		scope:Connect(btn.Activated, function()
+			local now = os.clock()
+			if now - lastGateToggleAt < WH_CFG.GateToggleCooldownSeconds then
+				Audio.PlaySfx("ShopError", { VolumeScale = 0.55, PlaybackSpeed = 1.15 })
+				return
+			end
+			lastGateToggleAt = now
 			send({ Action = "ToggleGate", GateIndex = i })
 		end)
 		buttons[i] = btn
