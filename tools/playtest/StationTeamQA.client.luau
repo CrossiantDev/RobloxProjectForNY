@@ -48,6 +48,33 @@ local lastBeat = -1
 local beatClock: { [string]: any } = {}
 local radioAction = if names ~= nil then safeEvent(names.Events.RadioTowerAction) else nil
 local radioState = if names ~= nil then safeEvent(names.Events.RadioTowerStateChanged) else nil
+local archiveAction = if names ~= nil then safeEvent(names.Events.ArchiveAction) else nil
+local archiveState = if names ~= nil then safeEvent(names.Events.ArchiveStateChanged) else nil
+local cabinState = if names ~= nil then safeEvent(names.Events.CabinStateChanged) else nil
+local lastCabinSnap: { [string]: any } = {}
+local lastArchiveSnap: { [string]: any } = {}
+local lastRadioSnap: { [string]: any } = {}
+if cabinState ~= nil then
+	cabinState.OnClientEvent:Connect(function(d)
+		if typeof(d) == "table" then
+			lastCabinSnap = d
+		end
+	end)
+end
+if archiveState ~= nil then
+	archiveState.OnClientEvent:Connect(function(d)
+		if typeof(d) == "table" then
+			lastArchiveSnap = d
+		end
+	end)
+end
+if radioState ~= nil then
+	radioState.OnClientEvent:Connect(function(d)
+		if typeof(d) == "table" then
+			lastRadioSnap = d
+		end
+	end)
+end
 local bossAction = if names ~= nil then safeEvent(names.Events.Boss66Action) else nil
 local bossState = if names ~= nil then safeEvent(names.Events.Boss66StateChanged) else nil
 local bossAtks: { [string]: number } = {}
@@ -394,6 +421,186 @@ local function act(action: string, data: any): string
 			tostring(bossShutdown),
 			tostring(bossReboot)
 		)
+	elseif action == "OfficeCheck" then
+		local expected = tostring(data or "None")
+		local dispModel = workspace:FindFirstChild("WarehouseOffice_Dispatcher")
+		local coordModel = workspace:FindFirstChild("WarehouseOffice_Coordinator")
+		local monCount = 0
+		local adorned = 0
+		for _, ch in gui:GetChildren() do
+			if
+				ch:IsA("SurfaceGui")
+				and (
+					ch.Name == "WarehouseMonitor1"
+					or ch.Name == "WarehouseMonitor2"
+					or ch.Name == "WarehouseMonitor3"
+				)
+			then
+				monCount += 1
+				if ch.Adornee ~= nil and ch.Adornee:IsDescendantOf(workspace) then
+					adorned += 1
+				end
+			end
+		end
+		local cam = workspace.CurrentCamera
+		local camType = if cam then cam.CameraType.Name else "None"
+		local camY = if cam then cam.CFrame.Position.Y else -999
+		if expected == "None" then
+			local ok = dispModel == nil
+				and coordModel == nil
+				and monCount == 0
+				and camType == "Custom"
+			return string.format(
+				"%s disp=%s coord=%s mons=%d cam=%s y=%.1f",
+				if ok then "OK" else "BAD",
+				tostring(dispModel ~= nil),
+				tostring(coordModel ~= nil),
+				monCount,
+				camType,
+				camY
+			)
+		end
+		local targetModel = if expected == "Dispatcher" then dispModel else coordModel
+		local otherModel = if expected == "Dispatcher" then coordModel else dispModel
+		local hasDesk = targetModel ~= nil and targetModel:FindFirstChild("Desk") ~= nil
+		local screens = 0
+		if targetModel ~= nil then
+			for i = 1, 3 do
+				local r = targetModel:FindFirstChild("Receiver" .. i)
+				if r ~= nil and r:FindFirstChild("Screen" .. i) ~= nil then
+					screens += 1
+				end
+			end
+		end
+		local ok = targetModel ~= nil
+			and otherModel == nil
+			and hasDesk
+			and screens == 3
+			and monCount == 3
+			and adorned == 3
+			and camType == "Scriptable"
+			and camY > 45
+		return string.format(
+			"%s model=%s other=%s desk=%s scr=%d mons=%d/%d cam=%s y=%.1f",
+			if ok then "OK" else "BAD",
+			tostring(targetModel ~= nil),
+			tostring(otherModel ~= nil),
+			tostring(hasDesk),
+			screens,
+			adorned,
+			monCount,
+			camType,
+			camY
+		)
+	elseif action == "CamFeedCheck" then
+		local mon3 = gui:FindFirstChild("WarehouseMonitor3")
+		local feed = if mon3 then mon3:FindFirstChild("Feed", true) else nil
+		local world = if feed then feed:FindFirstChild("CameraWorld") else nil
+		local fcam = if feed then feed:FindFirstChild("FeedCamera") else nil
+		local parts = 0
+		if world ~= nil then
+			for _, d in world:GetDescendants() do
+				if d:IsA("BasePart") then
+					parts += 1
+				end
+			end
+		end
+		local proxy = if world then world:FindFirstChild("RunnerFeedProxy") ~= nil else false
+		local posStr = "none"
+		if fcam ~= nil and fcam:IsA("Camera") then
+			local p = fcam.CFrame.Position
+			posStr = string.format("%.1f,%.1f,%.1f", p.X, p.Y, p.Z)
+		end
+		return string.format(
+			"cam=%s parts=%d proxy=%s pos=%s",
+			tostring(current.ActiveCamera),
+			parts,
+			tostring(proxy),
+			posStr
+		)
+	elseif action == "ControlsCheck" then
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local cam = workspace.CurrentCamera
+		local ok = hum ~= nil
+			and hrp ~= nil
+			and hrp:IsA("BasePart")
+			and hum.WalkSpeed > 0
+			and not hrp.Anchored
+			and not hum.PlatformStand
+			and hum.AutoRotate
+			and cam ~= nil
+			and cam.CameraType == Enum.CameraType.Custom
+			and player:GetAttribute("IsDowned") ~= true
+		return string.format(
+			"%s ws=%.1f anch=%s cam=%s down=%s",
+			if ok then "OK" else "BAD",
+			if hum then hum.WalkSpeed else -1,
+			if hrp and hrp:IsA("BasePart") then tostring(hrp.Anchored) else "nil",
+			if cam then cam.CameraType.Name else "nil",
+			tostring(player:GetAttribute("IsDowned"))
+		)
+	elseif action == "ListenerCheck" then
+		local lv = workspace:FindFirstChild("ListenerVisual")
+		local sw = workspace:FindFirstChild("StationWatcher")
+		local active = sw ~= nil and sw:GetAttribute("ListenerVisualActive") == true
+		local body = sw ~= nil and sw:FindFirstChild("BodyMesh", true)
+		local hidden = body ~= nil
+			and body:IsA("BasePart")
+			and body.LocalTransparencyModifier >= 0.99
+		return string.format(
+			"lv=%s attr=%s hidden=%s",
+			tostring(lv ~= nil),
+			tostring(active),
+			tostring(hidden)
+		)
+	elseif action == "ArchiveAction" then
+		if archiveAction ~= nil then
+			archiveAction:FireServer(data)
+			task.wait(0.2)
+			return "sent"
+		end
+		return "missing"
+	elseif action == "RadioAction" then
+		if radioAction ~= nil then
+			radioAction:FireServer(data)
+			task.wait(0.2)
+			return "sent"
+		end
+		return "missing"
+	elseif action == "MonsterCheck" then
+		local m = workspace:FindFirstChild(tostring(data))
+		if m == nil then
+			return "missing"
+		end
+		local meshes = 0
+		local bones = 0
+		for _, d in m:GetDescendants() do
+			if d:IsA("MeshPart") then
+				meshes += 1
+			elseif d:IsA("Bone") then
+				bones += 1
+			end
+		end
+		return string.format(
+			"OK state=%s meshes=%d bones=%d",
+			tostring(m:GetAttribute("State")),
+			meshes,
+			bones
+		)
+	elseif action == "SnapField" then
+		local kind = data.Kind
+		local key = data.Key
+		local tbl = if kind == "Cabin"
+			then lastCabinSnap
+			elseif kind == "Archive" then lastArchiveSnap
+			else lastRadioSnap
+		local v = tbl[key]
+		if typeof(v) == "table" then
+			return "table:" .. tostring(#v)
+		end
+		return tostring(v)
 	elseif action == "Hold" then
 		if not data then
 			return "not streamed"
@@ -405,11 +612,16 @@ local function act(action: string, data: any): string
 		if obj == nil then
 			return "orphan"
 		end
+		local targetPos = if obj:IsA("Attachment")
+			then obj.WorldPosition
+			else (obj :: BasePart).Position
 		local camera = workspace.CurrentCamera :: Camera
-		local old = camera.CameraType
+		local role = player:GetAttribute("WarehouseRole")
+		local inOffice = role == "Dispatcher" or role == "Coordinator"
+		local old = if inOffice then camera.CameraType else Enum.CameraType.Custom
 		camera.CameraType = Enum.CameraType.Scriptable
 		local function aim()
-			camera.CFrame = CFrame.lookAt(obj.Position + Vector3.new(2, 5, -9), obj.Position)
+			camera.CFrame = CFrame.lookAt(targetPos + Vector3.new(2, 5, -9), targetPos)
 		end
 		aim()
 		local tracking = RunService.RenderStepped:Connect(aim)
