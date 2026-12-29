@@ -20,6 +20,10 @@ local function playClick()
 	s.SoundId = spec.SoundId
 	s.Volume = spec.Volume
 	s.PlaybackSpeed = 0.96 + math.random() * 0.08
+	local sfxGroup = SoundService:FindFirstChild("SFX")
+	if sfxGroup ~= nil and sfxGroup:IsA("SoundGroup") then
+		s.SoundGroup = sfxGroup
+	end
 	s.Parent = SoundService
 	s:Play()
 	task.delay(1.2, function()

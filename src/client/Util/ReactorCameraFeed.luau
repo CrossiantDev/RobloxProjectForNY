@@ -166,6 +166,10 @@ local function playBeep(pitch: number)
 	s.SoundId = spec.SoundId
 	s.Volume = spec.Volume * 0.9
 	s.PlaybackSpeed = pitch
+	local sfxGroup = SoundService:FindFirstChild("SFX")
+	if sfxGroup ~= nil and sfxGroup:IsA("SoundGroup") then
+		s.SoundGroup = sfxGroup
+	end
 	s.Parent = SoundService
 	s:Play()
 	task.delay(2.0, function()

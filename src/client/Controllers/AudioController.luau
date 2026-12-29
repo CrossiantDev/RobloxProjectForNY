@@ -19,12 +19,17 @@ export type PlaySfxOptions = {
 	PlaybackSpeed: number?,
 }
 
+export type HostAudioMode = "Normal" | "VoiceOnly" | "Silent"
+
 local AudioController = {}
 
 local _trove = Trove.new()
 local _initialized = false
 local _musicGroup: SoundGroup? = nil
 local _sfxGroup: SoundGroup? = nil
+local _voiceGroup: SoundGroup? = nil
+local _hostPreviewGroup: SoundGroup? = nil
+local _hostAudioMode: HostAudioMode = "Normal"
 local _voiceDuckTween: Tween? = nil
 local _voiceDuckCount = 0
 local _musicSounds: { [string]: Sound } = {}
@@ -74,10 +79,13 @@ end
 local function ensureAudioHierarchy()
 	local musicGroup = ensureSoundGroup("Music", AudioConfig.DEFAULT_MUSIC_VOLUME)
 	local sfxGroup = ensureSoundGroup("SFX", AudioConfig.DEFAULT_SFX_VOLUME)
-	ensureSoundGroup("Voice", 1)
+	local voiceGroup = ensureSoundGroup("Voice", 1)
+	local hostPreviewGroup = ensureSoundGroup("HostPreview", 1)
 
 	_musicGroup = musicGroup
 	_sfxGroup = sfxGroup
+	_voiceGroup = voiceGroup
+	_hostPreviewGroup = hostPreviewGroup
 
 	for trackId, spec in pairs(AudioConfig.Music) do
 		local existing = musicGroup:FindFirstChild(trackId)
@@ -374,6 +382,62 @@ function AudioController.PlaySfx(sfxId: string, opts: PlaySfxOptions?)
 	end
 end
 
+local function applyHostAudioVolumes()
+	if _voiceDuckTween ~= nil then
+		_voiceDuckTween:Cancel()
+		_voiceDuckTween = nil
+	end
+	if _hostPreviewGroup ~= nil then
+		_hostPreviewGroup.Volume = 1
+	end
+	if _hostAudioMode == "Silent" then
+		if _musicGroup ~= nil then
+			_musicGroup.Volume = 0
+		end
+		if _sfxGroup ~= nil then
+			_sfxGroup.Volume = 0
+		end
+		if _voiceGroup ~= nil then
+			_voiceGroup.Volume = 0
+		end
+	elseif _hostAudioMode == "VoiceOnly" then
+		if _musicGroup ~= nil then
+			_musicGroup.Volume = 0
+		end
+		if _sfxGroup ~= nil then
+			_sfxGroup.Volume = 0
+		end
+		if _voiceGroup ~= nil then
+			_voiceGroup.Volume = 1
+		end
+	else
+		local targetMusic = if _voiceDuckCount > 0
+			then AudioConfig.DEFAULT_MUSIC_VOLUME * 0.48
+			else AudioConfig.DEFAULT_MUSIC_VOLUME
+		if _musicGroup ~= nil then
+			_musicGroup.Volume = targetMusic
+		end
+		if _sfxGroup ~= nil then
+			_sfxGroup.Volume = AudioConfig.DEFAULT_SFX_VOLUME
+		end
+		if _voiceGroup ~= nil then
+			_voiceGroup.Volume = 1
+		end
+	end
+end
+
+function AudioController.SetHostAudioMode(mode: HostAudioMode)
+	if mode ~= "Normal" and mode ~= "VoiceOnly" and mode ~= "Silent" then
+		return
+	end
+	_hostAudioMode = mode
+	applyHostAudioVolumes()
+end
+
+function AudioController.GetHostAudioMode(): HostAudioMode
+	return _hostAudioMode
+end
+
 function AudioController.SetVoiceDucking(active: boolean)
 	if active then
 		_voiceDuckCount += 1
@@ -382,6 +446,14 @@ function AudioController.SetVoiceDucking(active: boolean)
 	end
 	local musicGroup = _musicGroup
 	if musicGroup == nil then
+		return
+	end
+	if _hostAudioMode ~= "Normal" then
+		if _voiceDuckTween ~= nil then
+			_voiceDuckTween:Cancel()
+			_voiceDuckTween = nil
+		end
+		musicGroup.Volume = 0
 		return
 	end
 	local shouldDuck = _voiceDuckCount > 0
@@ -660,13 +732,12 @@ end
 function AudioController.Destroy()
 	AudioController.StopBossPaSound()
 	_voiceDuckCount = 0
+	_hostAudioMode = "Normal"
 	if _voiceDuckTween ~= nil then
 		_voiceDuckTween:Cancel()
 		_voiceDuckTween = nil
 	end
-	if _musicGroup ~= nil then
-		_musicGroup.Volume = AudioConfig.DEFAULT_MUSIC_VOLUME
-	end
+	applyHostAudioVolumes()
 	_trove:Clean()
 end
 

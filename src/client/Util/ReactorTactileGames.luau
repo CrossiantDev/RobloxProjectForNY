@@ -55,6 +55,10 @@ local function playSfx(key: string, volMult: number?, pitchMin: number?, pitchMa
 	local pMin = pitchMin or 0.94
 	local pMax = pitchMax or 1.06
 	s.PlaybackSpeed = pMin + math.random() * (pMax - pMin)
+	local sfxGroup = SoundService:FindFirstChild("SFX")
+	if sfxGroup ~= nil and sfxGroup:IsA("SoundGroup") then
+		s.SoundGroup = sfxGroup
+	end
 	s.Parent = SoundService
 	s:Play()
 	task.delay(3.5, function()

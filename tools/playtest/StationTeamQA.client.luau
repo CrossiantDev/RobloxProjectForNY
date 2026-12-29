@@ -576,6 +576,17 @@ local function act(action: string, data: any): string
 			return "sent"
 		end
 		return "missing"
+	elseif action == "PultCheck" then
+		local pultGui = gui:FindFirstChild("Station66PultUI")
+		if data ~= nil and data.Fire ~= nil then
+			local rem = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+			local pultCmd = rem and rem:FindFirstChild("PultCommand")
+			if pultCmd and pultCmd:IsA("RemoteEvent") then
+				pultCmd:FireServer({ ActionId = data.Fire, Args = data.Args or {} })
+				task.wait(0.25)
+			end
+		end
+		return "pultGui=" .. tostring(pultGui ~= nil)
 	elseif action == "AnimCheck" then
 		local targetUid = tonumber(data)
 		local targetPlr = if targetUid ~= nil
@@ -594,10 +605,13 @@ local function act(action: string, data: any): string
 		local ang = 0
 		local ch = targetPlr.Character
 		if ch ~= nil then
-			RunService.RenderStepped:Wait()
+			RunService.Stepped:Wait()
 			RunService.RenderStepped:Wait()
 			for _, d in ipairs(ch:GetDescendants()) do
-				if d:IsA("Motor6D") and d.Name == "RightShoulder" then
+				if
+					(d:IsA("Motor6D") or d:IsA("AnimationConstraint"))
+					and d.Name == "RightShoulder"
+				then
 					local _, rad = d.Transform:ToAxisAngle()
 					ang = math.floor(rad * 100 + 0.5) / 100
 					break

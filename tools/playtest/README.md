@@ -102,3 +102,20 @@ foreach ($kind in 'server', 'client') {
     }
 }
 ```
+
+### Неблокирующая генеральная репетиция (3+1, без лимитов MCP)
+
+`FullRehearsalHelper.server.luau` работает только в Studio и ждёт явного включения:
+
+1. Временно скопируйте `tools/playtest/FullRehearsalHelper.server.luau` в `src/server/`.
+2. Запустите `Test -> Server & Clients` на 4 клиента (1 ведущий-наблюдатель + 3 игрока).
+3. В Command Bar **сервера** выполните:
+   `workspace:SetAttribute("RunContinuousRehearsal", true)`
+4. Следите за прогрессом в `workspace:GetAttribute("RehearsalProgress")` или Output по метке `[FullRehearsal]`. Все таймеры и переходы идут естественно.
+5. Для остановки выполните `workspace:SetAttribute("StopContinuousRehearsal", true)`.
+6. После проверки удалите временную копию из `src/server/`.
+
+Дополнительные режимы `StationTeamQA`:
+- `pult_live_audit` — права пульта, отсутствие телепорта ведущего при переключении камер/FreeCam, репликация `CarryHeavy -> Idle -> FlashlightHold`, озвучка, пауза, воскрешение, `S1_C2`, финал.
+- `rehearsal3plus1_cabin120` — честный раунд Дома на полные 120 секунд без сокращения времени и читов (`CompletedStage_2` сбрасывается перед стартом).
+- `rehearsal3plus1_cabin120_1dead` — тот же честный раунд Дома с гибелью одного игрока на 55-й секунде.

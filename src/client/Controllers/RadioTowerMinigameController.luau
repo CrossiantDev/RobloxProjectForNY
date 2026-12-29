@@ -113,6 +113,10 @@ local function playSfx(key: string, volMult: number?)
 	local s = Instance.new("Sound")
 	s.SoundId = spec.SoundId
 	s.Volume = spec.Volume * (volMult or 1)
+	local sfxGroup = SoundService:FindFirstChild("SFX")
+	if sfxGroup ~= nil and sfxGroup:IsA("SoundGroup") then
+		s.SoundGroup = sfxGroup
+	end
 	s.Parent = SoundService
 	s:Play()
 	task.delay(4.0, function()
@@ -602,6 +606,10 @@ function RadioTowerMinigameController.Start()
 			s.SoundId = spec.SoundId
 			s.Volume = spec.Volume
 			s.Looped = true
+			local sfxGroup = SoundService:FindFirstChild("SFX")
+			if sfxGroup ~= nil and sfxGroup:IsA("SoundGroup") then
+				s.SoundGroup = sfxGroup
+			end
 			s.Parent = SoundService
 			_trove:Add(s)
 			_zoneAmbSounds[key] = s
@@ -615,6 +623,10 @@ function RadioTowerMinigameController.Start()
 		ls.SoundId = liftSpec.SoundId
 		ls.Volume = 0.24
 		ls.Looped = true
+		local sfxGroup = SoundService:FindFirstChild("SFX")
+		if sfxGroup ~= nil and sfxGroup:IsA("SoundGroup") then
+			ls.SoundGroup = sfxGroup
+		end
 		ls.Parent = SoundService
 		_trove:Add(ls)
 		_liftLoopSound = ls

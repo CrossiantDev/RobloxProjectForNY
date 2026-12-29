@@ -2,6 +2,7 @@
 -- The warehouse observer is a local, non-colliding skin. The original watcher owns navigation and combat.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local Workspace = game:GetService("Workspace")
 local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
@@ -296,6 +297,10 @@ function Listener.Start(scope: any)
 								snd.SoundId = spec.SoundId
 								snd.Volume = spec.Volume
 								snd.RollOffMaxDistance = spec.RollOffMaxDistance or 85
+								local sfxGroup = SoundService:FindFirstChild("SFX")
+								if sfxGroup ~= nil and sfxGroup:IsA("SoundGroup") then
+									snd.SoundGroup = sfxGroup
+								end
 								snd.Parent = root
 								stepSound = snd
 							end

@@ -8,6 +8,7 @@
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Trove = require(ReplicatedStorage.Packages.Trove)
@@ -43,8 +44,6 @@ local REPAIR_KEYWORDS = {
 
 local FADE_SECONDS = 0.18
 local SWIM_SPEED_THRESHOLD = 3
-local RENDER_STEP_NAME = "Station66_PlayerAnimPose"
-local RENDER_PRIORITY = Enum.RenderPriority.Character.Value + 2
 
 type PlayerSlot = {
 	Player: Player,
@@ -514,7 +513,10 @@ function PlayerAnimController.Start()
 		end
 	end)
 
-	_trove:BindToRenderStep(RENDER_STEP_NAME, RENDER_PRIORITY, update)
+	-- Apply on Stepped (PreSimulation, after Roblox's Animator) so Motor6D.Transform sticks.
+	_trove:Connect(RunService.Stepped, function(_time: number, dt: number)
+		update(dt)
+	end)
 	task.spawn(loadClips)
 end
 

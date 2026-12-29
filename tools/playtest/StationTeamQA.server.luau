@@ -667,8 +667,12 @@ end
 local function elevatorTest(list: { Player })
 	assert(#list == 4, "lifts need a host and three passengers")
 	local host, caller = list[1], list[2]
+	local startStage = if args.mode == "rehearsal3plus1_cabin120"
+			or args.mode == "rehearsal3plus1_cabin120_1dead"
+		then 2
+		else 4
 	local function panel(id: string)
-		rpc(host, "Panel", { ActionId = id, Args = { StartStage = 4 } })
+		rpc(host, "Panel", { ActionId = id, Args = { StartStage = startStage } })
 	end
 	local function root(p: Player): BasePart
 		return (p.Character :: Model):FindFirstChild("HumanoidRootPart") :: BasePart
@@ -2310,7 +2314,6 @@ local function elevatorTest(list: { Player })
 		local finale = require(Server.Services.FinaleService)
 		local dialogue = require(Server.Services.DialogueService)
 		local revive = require(Server.Services.ReviveService)
-		local clock = require(Server.Util.RoundClock)
 		local alisa, liza, max = list[2], list[3], list[4]
 		local crew = { alisa, liza, max }
 
@@ -3072,19 +3075,230 @@ local function elevatorTest(list: { Player })
 		record(string.format("rehearsal3plus1_boss_finale total_elapsed=%.1fs", os.clock() - tRun0))
 		return
 	end
-	if args.mode == "rehearsal3plus1_cabin120" then
+	if args.mode == "pult_live_audit" then
 		local t0 = os.clock()
 		local state = require(Server.Services.GameStateService)
+		local warehouse = require(Server.Services.WarehouseMinigameService)
 		local cabin = require(Server.Services.CabinMinigameService)
+		local finale = require(Server.Services.FinaleService)
+		local dialogue = require(Server.Services.DialogueService)
 		local revive = require(Server.Services.ReviveService)
 		local alisa, liza, max = list[2], list[3], list[4]
 		local crew = { alisa, liza, max }
-		local function holdNear(p: Player, pr: ProximityPrompt, offset: Vector3?): string
+
+		rpc(
+			host,
+			"Panel",
+			{ ActionId = "SYS_ROLE", Args = { UserId = alisa.UserId, Role = "Alisa" } }
+		)
+		rpc(
+			host,
+			"Panel",
+			{ ActionId = "SYS_ROLE", Args = { UserId = liza.UserId, Role = "Liza" } }
+		)
+		rpc(host, "Panel", { ActionId = "SYS_ROLE", Args = { UserId = max.UserId, Role = "Max" } })
+		task.wait(0.3)
+
+		-- 1) Non-admin isolation check (live Roblox strictly checks PultConfig.IsAdminPlayer;
+		--    in Studio, PultService.isHost() intentionally permits any test client so we do NOT
+		--    fire G_FINALE_NOW from alisa here, avoiding premature Finale transition.)
+		local pultCfg = require(ReplicatedStorage.Shared.Config.PultConfig)
+		for _, p in crew do
+			check(
+				not pultCfg.IsAdminPlayer(p),
+				"pult_audit non-admin denied by PultConfig " .. p.Name
+			)
+		end
+
+		-- 2) Observation + FreeCam + Location camera + zero physical host teleport
+		local h0 = root(host).Position
+		for _, target in crew do
+			rpc(host, "Panel", { ActionId = "OBS_PLAYER", Args = { UserId = target.UserId } })
+			task.wait(0.15)
+			check(
+				host:GetAttribute("ObservingUserId") == target.UserId,
+				"pult_audit OBS_PLAYER " .. target.Name
+			)
+		end
+		rpc(
+			host,
+			"Panel",
+			{ ActionId = "OBS_FREECAM_FOCUS", Args = { Position = Vector3.new(20, 30, -40) } }
+		)
+		task.wait(0.15)
+		rpc(host, "Panel", { ActionId = "OBS_LOCATION", Args = { LocationId = "Archive" } })
+		task.wait(0.15)
+		rpc(host, "Panel", { ActionId = "OBS_CLEAR" })
+		task.wait(0.15)
+		local drift = (root(host).Position - h0).Magnitude
+		record(string.format("pult_audit host_drift=%.2f", drift))
+		check(drift < 1.0, "pult_audit host did not physically teleport")
+
+		-- 3) Remote FlashlightHold & CarryHeavy -> Idle -> FlashlightHold verification
+		alisa:SetAttribute("IsCarryingCargo", false)
+		alisa:SetAttribute("CarryingWood", true)
+		alisa:SetAttribute("FlashlightOn", false)
+		local rCarry = ""
+		eventually("pult_audit remote CarryHeavy", 3, function()
+			rCarry = rpc(liza, "AnimCheck", alisa.UserId)
+			return string.find(rCarry, "ov=CarryHeavy", 1, true) ~= nil
+		end)
+		record("pult_audit remote CarryHeavy " .. rCarry)
+		check(string.find(rCarry, "ov=CarryHeavy", 1, true) ~= nil, "pult_audit remote CarryHeavy")
+
+		alisa:SetAttribute("CarryingWood", false)
+		local rIdle = ""
+		eventually("pult_audit remote Idle reset", 3, function()
+			rIdle = rpc(liza, "AnimCheck", alisa.UserId)
+			return string.find(rIdle, "ov=nil", 1, true) ~= nil
+		end)
+		record("pult_audit remote Idle " .. rIdle)
+		check(string.find(rIdle, "ov=nil", 1, true) ~= nil, "pult_audit remote Idle reset")
+
+		alisa:SetAttribute("FlashlightOn", true)
+		local rFlash = ""
+		local flAng = 0
+		eventually("pult_audit remote FlashlightHold", 3, function()
+			rFlash = rpc(liza, "AnimCheck", alisa.UserId)
+			flAng = tonumber(string.match(rFlash, "ang=([%d%.]+)")) or 0
+			return string.find(rFlash, "ov=FlashlightHold", 1, true) ~= nil and flAng > 0.5
+		end)
+		record("pult_audit remote FlashlightHold " .. rFlash)
+		check(
+			string.find(rFlash, "ov=FlashlightHold", 1, true) ~= nil and flAng > 0.5,
+			string.format("pult_audit remote FlashlightHold real arm angle (ang=%.2f)", flAng)
+		)
+		alisa:SetAttribute("FlashlightOn", false)
+
+		-- 4) Single-player voice, team voice, stop own voice, pause/resume
+		rpc(host, "Panel", {
+			ActionId = "V_VOICE_ID",
+			Args = { VoiceId = "F_HELP01", TargetUserId = alisa.UserId },
+		})
+		task.wait(0.25)
+		local av1 = dialogue.GetActiveVoiceInfo()
+		check(av1 ~= nil and av1.Id == "F_HELP01", "pult_audit single-target voice started")
+		rpc(host, "Panel", { ActionId = "V_CANCEL_OWN" })
+		task.wait(0.25)
+		check(dialogue.GetActiveVoiceInfo() == nil, "pult_audit V_CANCEL_OWN stopped voice")
+		rpc(host, "Panel", {
+			ActionId = "V_VOICE_ID",
+			Args = { VoiceId = "F_HELP02", TargetUserId = 0 },
+		})
+		task.wait(0.3)
+		local av2 = dialogue.GetActiveVoiceInfo()
+		check(av2 ~= nil and av2.Id == "F_HELP02", "pult_audit team voice started")
+		panel("V_MUTE")
+		task.wait(0.2)
+
+		panel("G_PAUSE")
+		check(eventually("audit paused", 3, clock.IsPaused), "pult_audit G_PAUSE on")
+		panel("G_PAUSE")
+		check(
+			eventually("audit resumed", 3, function()
+				return not clock.IsPaused()
+			end),
+			"pult_audit G_PAUSE off"
+		)
+
+		-- 5) Stage controls: revive, unstuck, recover client, restart stage (S1_C2)
+		state.SetPhase("Act1")
+		assert(warehouse.StartRound(alisa), "audit wh start")
+		assert(eventually("audit wh brief", 15, function()
+			return World:GetAttribute("WarehouseBriefingUntil") == nil
+		end))
+		task.wait(0.2)
+		revive.DownPlayer(alisa)
+		task.wait(0.2)
+		rpc(host, "Panel", { ActionId = "G_REVIVE", Args = { UserId = alisa.UserId } })
+		task.wait(0.25)
+		check(not revive.IsDowned(alisa), "pult_audit G_REVIVE")
+		rpc(host, "Panel", { ActionId = "G_UNSTUCK", Args = { UserId = alisa.UserId } })
+		rpc(host, "Panel", { ActionId = "G_RECOVER_CLIENT", Args = { UserId = alisa.UserId } })
+		task.wait(0.2)
+		panel("S1_C2")
+		task.wait(0.9)
+		check(
+			eventually("audit S1_C2 restarted", 6, function()
+				return World:GetAttribute("ActiveRound") == "Elevator" or warehouse.IsActive()
+			end),
+			"pult_audit S1_C2 clean restart"
+		)
+		panel("G_RESET_SHIFT")
+		assert(eventually("audit reset clean", 6, function()
+			return not warehouse.IsActive() and World:GetAttribute("ActiveRound") == nil
+		end))
+
+		-- 6) Cabin dead revive check + Finale controls
+		World:SetAttribute("ShiftStarted", true)
+		task.wait(0.4)
+		state.SetPhase("Act2")
+		local cabErr: string? = nil
+		assert(
+			eventually("audit cabin start", 6, function()
+				local okCab, err = cabin.StartRound(nil)
+				cabErr = err
+				return okCab
+			end),
+			"audit cabin start: " .. tostring(cabErr)
+		)
+		assert(eventually("audit cabin active", 18, cabin.IsActive))
+		cabin.KillByCold(liza)
+		task.wait(0.3)
+		rpc(host, "Panel", { ActionId = "G_REVIVE", Args = { UserId = liza.UserId } })
+		task.wait(0.3)
+		check(liza:GetAttribute("CabinDead") ~= true, "pult_audit revive CabinDead")
+		cabin.Abort()
+		task.wait(0.4)
+
+		panel("REH_LAUNCH_TRUE_FINALE")
+		assert(eventually("audit true finale", 8, function()
+			return World:GetAttribute("TrueFinaleActive") == true
+		end))
+		rpc(host, "Panel", { ActionId = "FIN_HOLD_SALUTE", Args = { Held = true } })
+		task.wait(0.2)
+		check(finale.GetAdminState().SaluteHeld == true, "pult_audit FIN_HOLD_SALUTE")
+		rpc(host, "Panel", { ActionId = "FIN_UNLOCK_GIFTS" })
+		task.wait(0.25)
+		check(finale.GetAdminState().GiftsUnlocked == true, "pult_audit FIN_UNLOCK_GIFTS")
+		rpc(host, "Panel", { ActionId = "FIN_LAUNCH_SALUTE" })
+		task.wait(0.3)
+		check(finale.GetAdminState().SaluteTriggered == true, "pult_audit FIN_LAUNCH_SALUTE")
+		panel("G_RESET_SHIFT")
+		task.wait(0.4)
+		check(
+			host:GetAttribute("IsSpectatorHost") == true
+				and (root(host).Position - home).Magnitude < 4,
+			"pult_audit host stayed observer throughout"
+		)
+		record(string.format("pult_live_audit total_elapsed=%.1fs", os.clock() - t0))
+		return
+	end
+	if args.mode == "rehearsal3plus1_cabin120" or args.mode == "rehearsal3plus1_cabin120_1dead" then
+		local killMidRound = args.mode == "rehearsal3plus1_cabin120_1dead"
+		local t0 = os.clock()
+		local state = require(Server.Services.GameStateService)
+		local cabin = require(Server.Services.CabinMinigameService)
+		local cabinMonster = require(Server.Services.CabinMonsterService)
+		local revive = require(Server.Services.ReviveService)
+		local alisa, liza, max = list[2], list[3], list[4]
+		local crew = { alisa, liza, max }
+		-- SYS_START uses StartStage=2 for c120 modes so CompletedStage_2 starts genuinely false.
+		assert(
+			World:GetAttribute("CompletedStage_2") ~= true,
+			"c120 CompletedStage_2 must start false"
+		)
+		local function getPromptWorldPos(pr: ProximityPrompt): Vector3?
 			local hostObj = pr.Parent
-			local pos: Vector3? = if hostObj ~= nil and hostObj:IsA("Attachment")
-				then hostObj.WorldPosition
-				elseif hostObj ~= nil and hostObj:IsA("BasePart") then hostObj.Position
-				else nil
+			if hostObj ~= nil and hostObj:IsA("Attachment") then
+				return hostObj.WorldPosition
+			elseif hostObj ~= nil and hostObj:IsA("BasePart") then
+				return hostObj.Position
+			end
+			return nil
+		end
+		local function holdNear(p: Player, pr: ProximityPrompt, offset: Vector3?): string
+			local pos = getPromptWorldPos(pr)
 			if pos ~= nil then
 				position(p, CFrame.new(pos + (offset or Vector3.new(0, 1.5, 3))))
 				task.wait(0.3)
@@ -3101,6 +3315,125 @@ local function elevatorTest(list: { Player })
 			end
 			return nil
 		end
+		local function pickSafeWoodPrompt(
+			cIndoor: ProximityPrompt?,
+			cAttic: ProximityPrompt?,
+			cYards: { ProximityPrompt }
+		): ProximityPrompt?
+			if
+				cIndoor
+				and cIndoor.Enabled
+				and string.find(cIndoor.ActionText, "Запас пуст", 1, true) == nil
+			then
+				return cIndoor
+			end
+			if cAttic and cAttic.Enabled then
+				return cAttic
+			end
+			local mPos = cabinMonster.GetPosition()
+			local best: ProximityPrompt? = nil
+			local bestDist = -1
+			for _, yPr in ipairs(cYards) do
+				if not yPr.Enabled then
+					continue
+				end
+				local yPos = getPromptWorldPos(yPr)
+				if yPos == nil then
+					continue
+				end
+				local d = if mPos ~= nil then (yPos - mPos).Magnitude else 999
+				if d > bestDist then
+					bestDist = d
+					best = yPr
+				end
+			end
+			if best ~= nil and (mPos == nil or bestDist > 28) then
+				return best
+			end
+			return nil
+		end
+		local function grabWoodSafely(
+			worker: Player,
+			cIndoor: ProximityPrompt?,
+			cAttic: ProximityPrompt?,
+			cYards: { ProximityPrompt },
+			cFurn: ProximityPrompt?
+		): boolean
+			local wp = pickSafeWoodPrompt(cIndoor, cAttic, cYards)
+			if wp == nil then
+				return false
+			end
+			holdNear(worker, wp)
+			if wp ~= cIndoor and wp ~= cAttic then
+				-- Run straight back inside the cabin near the furnace after picking up a yard log.
+				local furnPos = if cFurn ~= nil then getPromptWorldPos(cFurn) else nil
+				local safeInside = if furnPos ~= nil
+					then furnPos + Vector3.new(0, 1.5, 3)
+					else Vector3.new(41, 10, 920)
+				position(worker, CFrame.new(safeInside))
+				root(worker).Anchored = false
+				task.wait(0.1)
+			end
+			return worker:GetAttribute("CarryingWood") == true
+		end
+		local function tryBoardBrokenWindow(
+			worker: Player,
+			cArena: Instance,
+			cIndoor: ProximityPrompt?,
+			cAttic: ProximityPrompt?,
+			cYards: { ProximityPrompt },
+			cFurn: ProximityPrompt?
+		): boolean
+			if worker:GetAttribute("CabinDead") == true or revive.IsDowned(worker) then
+				return false
+			end
+			-- Choose the enabled window repair prompt closest to the monster (like hearing
+			-- which window is being hammered from inside).
+			local mPos = cabinMonster.GetPosition()
+			local targetPr: ProximityPrompt? = nil
+			local targetInPt: BasePart? = nil
+			local bestDist = math.huge
+			for _, d in cArena:GetDescendants() do
+				if
+					d:IsA("ProximityPrompt")
+					and string.sub(d.Name, 1, 18) == "CabinRepairPrompt_"
+					and d.Enabled
+				then
+					local winModel = d.Parent and d.Parent.Parent
+					local inPt = if winModel ~= nil
+						then winModel:FindFirstChild("InsidePoint")
+						else nil
+					local dist = if inPt ~= nil
+							and inPt:IsA("BasePart")
+							and mPos ~= nil
+						then (inPt.Position - mPos).Magnitude
+						else 999
+					if dist < bestDist then
+						bestDist = dist
+						targetPr = d
+						targetInPt = if inPt ~= nil and inPt:IsA("BasePart") then inPt else nil
+					end
+				end
+			end
+			if targetPr == nil then
+				return false
+			end
+			if worker:GetAttribute("CarryingWood") ~= true then
+				grabWoodSafely(worker, cIndoor, cAttic, cYards, cFurn)
+			end
+			if worker:GetAttribute("CarryingWood") == true then
+				if targetInPt ~= nil then
+					position(worker, CFrame.new(targetInPt.Position + Vector3.new(0, 2.2, 0)))
+					task.wait(0.2)
+					rpc(worker, "Hold", targetPr)
+					root(worker).Anchored = false
+				else
+					holdNear(worker, targetPr)
+				end
+				return true
+			end
+			return false
+		end
 		state.SetPhase("Act2")
 		assert(cabin.StartRound(nil), "c120 start failed")
 		assert(eventually("c120 active", 18, cabin.IsActive))
@@ -3108,129 +3441,135 @@ local function elevatorTest(list: { Player })
 		local cArena = World.Map:WaitForChild("CabinArena")
 		local cIndoor = findPrPrefix(cArena, "CabinIndoorWoodPrompt")
 		local cFurn = findPrPrefix(cArena, "CabinFurnacePrompt")
-		local cYard = findPrPrefix(cArena, "CabinGatherWoodPrompt")
+		local cYards: { ProximityPrompt } = {}
+		for _, d in cArena:GetDescendants() do
+			if d:IsA("ProximityPrompt") and d.Name == "CabinGatherWoodPrompt" then
+				table.insert(cYards, d)
+			end
+		end
 		local radioFixes, catFeeds, winFixes = 0, 0, 0
+		local killedOne = false
 		local lastLogT = 0
 		local lastTimeLeft = 120
-		local dl = os.clock() + 148
+		local dl = os.clock() + 185
 		local cAttic = findPrPrefix(cArena, "CabinAtticWoodPrompt")
 		task.spawn(function()
 			while os.clock() < dl and cabin.IsActive() do
 				local rPr = findPrPrefix(cArena, "CabinRadioPrompt")
-				if rPr and rPr.Enabled and not revive.IsDowned(alisa) then
+				if
+					rPr
+					and rPr.Enabled
+					and alisa:GetAttribute("CabinDead") ~= true
+					and not revive.IsDowned(alisa)
+				then
 					holdNear(alisa, rPr)
 					radioFixes += 1
 				end
 				local cSt = cabin.GetAdminState()
-				if (cSt.Heat or 100) < 72 and cFurn and not revive.IsDowned(alisa) then
-					local wp = if cAttic and cAttic.Enabled
-						then cAttic
-						elseif cIndoor and cIndoor.Enabled then cIndoor
-						else cYard
-					if wp and wp.Enabled then
-						holdNear(alisa, wp)
-						if alisa:GetAttribute("CarryingWood") == true then
-							holdNear(alisa, cFurn)
-						end
+				if
+					(cSt.Heat or 100) < 62
+					and cFurn
+					and alisa:GetAttribute("CabinDead") ~= true
+					and not revive.IsDowned(alisa)
+				then
+					if grabWoodSafely(alisa, cIndoor, cAttic, cYards, cFurn) then
+						holdNear(alisa, cFurn)
 					end
 				end
-				task.wait(0.4)
+				task.wait(0.35)
 			end
 		end)
 		task.spawn(function()
 			while os.clock() < dl and cabin.IsActive() do
-				local cSt = cabin.GetAdminState()
-				local f1Pr = findPrPrefix(World.ActiveMinigameProps, "TakeCatFoodPrompt")
-				local f2Pr = findPrPrefix(World.ActiveMinigameProps, "FeedCatPrompt")
-				if
-					f1Pr
-					and f1Pr.Enabled
-					and f2Pr
-					and f2Pr.Enabled
-					and (cSt.CatHunger or 100) < 55
-					and not revive.IsDowned(liza)
-				then
-					holdNear(liza, f1Pr)
-					holdNear(liza, f2Pr)
-					catFeeds += 1
+				if liza:GetAttribute("CabinDead") == true or revive.IsDowned(liza) then
+					task.wait(0.4)
+					continue
 				end
+				local cSt = cabin.GetAdminState()
+				local rescued = false
 				for _, m in crew do
-					if m ~= liza and revive.IsDowned(m) and not revive.IsDowned(liza) then
+					if m ~= liza and revive.IsDowned(m) and m:GetAttribute("CabinDead") ~= true then
 						local rp = root(m):FindFirstChild("RevivePrompt") :: ProximityPrompt?
 						if rp then
 							holdNear(liza, rp, Vector3.new(0, 0, 2.5))
+							rescued = true
 						end
 					end
 				end
-				task.wait(0.45)
+				if not rescued then
+					local f1Pr = findPrPrefix(World.ActiveMinigameProps, "TakeCatFoodPrompt")
+					local f2Pr = findPrPrefix(World.ActiveMinigameProps, "FeedCatPrompt")
+					if
+						f1Pr
+						and f1Pr.Enabled
+						and f2Pr
+						and f2Pr.Enabled
+						and (cSt.CatHunger or 100) < 55
+					then
+						holdNear(liza, f1Pr)
+						holdNear(liza, f2Pr)
+						catFeeds += 1
+					elseif tryBoardBrokenWindow(liza, cArena, cIndoor, cAttic, cYards, cFurn) then
+						winFixes += 1
+					elseif (cSt.Heat or 100) < 48 and cFurn then
+						if grabWoodSafely(liza, cIndoor, cAttic, cYards, cFurn) then
+							holdNear(liza, cFurn)
+						end
+					end
+				end
+				task.wait(0.35)
 			end
 		end)
 		task.spawn(function()
 			while os.clock() < dl and cabin.IsActive() do
-				if not revive.IsDowned(max) then
-					for _, d in cArena:GetDescendants() do
-						if
-							d:IsA("ProximityPrompt")
-							and string.sub(d.Name, 1, 18) == "CabinRepairPrompt_"
-							and d.Enabled
-						then
-							if max:GetAttribute("CarryingWood") ~= true then
-								local wp = if cIndoor and cIndoor.Enabled
-									then cIndoor
-									elseif cAttic and cAttic.Enabled then cAttic
-									else cYard
-								if wp and wp.Enabled then
-									holdNear(max, wp)
-								end
-							end
-							if max:GetAttribute("CarryingWood") == true then
-								local winModel = d.Parent and d.Parent.Parent
-								local inPt = if winModel ~= nil
-									then winModel:FindFirstChild("InsidePoint")
-									else nil
-								if inPt ~= nil and inPt:IsA("BasePart") then
-									position(
-										max,
-										CFrame.new(inPt.Position + Vector3.new(0, 2.2, 0))
-									)
-									task.wait(0.2)
-									rpc(max, "Hold", d)
-									root(max).Anchored = false
-								else
-									holdNear(max, d)
-								end
-								winFixes += 1
-							end
-							break
-						end
-					end
+				if tryBoardBrokenWindow(max, cArena, cIndoor, cAttic, cYards, cFurn) then
+					winFixes += 1
 				end
-				task.wait(0.4)
+				task.wait(0.35)
 			end
 		end)
 		while os.clock() < dl and cabin.IsActive() do
+			local el = os.clock() - tActive
+			if killMidRound and not killedOne and el >= 55 then
+				killedOne = true
+				cabin.KillByCold(max)
+				record("c120_1dead killed max at el=" .. string.format("%.1fs", el))
+			end
 			local cSt = cabin.GetAdminState()
 			lastTimeLeft = cSt.TimeLeft or lastTimeLeft
 			if os.clock() - lastLogT >= 15 then
 				lastLogT = os.clock()
+				local alive, dead = 0, 0
+				for _, m in crew do
+					if m:GetAttribute("CabinDead") == true then
+						dead += 1
+					else
+						alive += 1
+					end
+				end
 				record(
 					string.format(
-						"c120_tick el=%.1f left=%s heat=%s cat=%s radio=%s broken=%s",
-						os.clock() - tActive,
+						"c120_tick el=%.1f left=%s heat=%s cat=%s radio=%s broken=%s alive=%d dead=%d",
+						el,
 						tostring(cSt.TimeLeft),
 						tostring(cSt.Heat),
 						tostring(cSt.CatHunger),
 						tostring(cSt.RadioOnline),
-						tostring(cSt.BrokenWindows)
+						tostring(cSt.BrokenWindows),
+						alive,
+						dead
 					)
 				)
 			end
 			task.wait(0.5)
 		end
 		local roundDur = os.clock() - tActive
+		local won = (not cabin.IsActive()) and World:GetAttribute("CompletedStage_2") == true
 		record(
 			string.format(
-				"c120 dur=%.1fs lastLeft=%d radioFixes=%d catFeeds=%d winFixes=%d active=%s",
+				"c120 mode=%s won=%s dur=%.1fs lastLeft=%d radioFixes=%d catFeeds=%d winFixes=%d active=%s",
+				args.mode,
+				tostring(won),
 				roundDur,
 				lastTimeLeft,
 				radioFixes,
@@ -3240,15 +3579,15 @@ local function elevatorTest(list: { Player })
 			)
 		)
 		check(
-			not cabin.IsActive() and lastTimeLeft <= 2 and roundDur >= 115,
-			"c120 OpenItem3 genuine full 120s Cabin victory"
+			won and lastTimeLeft <= 2 and roundDur >= 115,
+			args.mode .. " genuine full 120s Cabin victory (CompletedStage_2)"
 		)
 		check(
 			host:GetAttribute("IsSpectatorHost") == true
 				and (root(host).Position - home).Magnitude < 4,
-			"c120 host spectator untouched"
+			args.mode .. " host spectator untouched"
 		)
-		record(string.format("rehearsal3plus1_cabin120 total_elapsed=%.1fs", os.clock() - t0))
+		record(string.format("%s total_elapsed=%.1fs", args.mode, os.clock() - t0))
 		return
 	end
 	if args.mode == "rehearsal3plus1_deaths" then
@@ -3942,6 +4281,8 @@ local function main()
 		or args.mode == "rehearsal3plus1_part2"
 		or args.mode == "rehearsal3plus1_boss_finale"
 		or args.mode == "rehearsal3plus1_cabin120"
+		or args.mode == "rehearsal3plus1_cabin120_1dead"
+		or args.mode == "pult_live_audit"
 		or args.mode == "rehearsal3plus1_deaths"
 		or args.mode == "warehouse3plus1"
 		or args.mode == "cabin3plus1"

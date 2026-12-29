@@ -721,7 +721,10 @@ local function teleportTeamToFakeGift()
 	end
 end
 
+local _restartSeq = 0
+
 local function abortAllMinigames()
+	_restartSeq += 1
 	ElevatorService.Abort()
 	for _, service in ipairs({
 		WarehouseMinigameService,
@@ -786,11 +789,13 @@ local function tickFinale(now: number)
 	end
 end
 
-local function restartStage(host: Player, abort: () -> (), start: (Player) -> (any, any)): boolean
+local function restartStage(host: Player, abort: () -> (), start: (Player?) -> (any, any)): boolean
 	if Workspace:GetAttribute("Paused") then
 		setFeedback(host, false, "PAUSED", "Сначала снимите паузу")
 		return false
 	end
+	_restartSeq += 1
+	local restartSeq = _restartSeq
 	abort()
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player:GetAttribute("IsSpectatorHost") ~= true then
@@ -798,10 +803,25 @@ local function restartStage(host: Player, abort: () -> (), start: (Player) -> (a
 		end
 	end
 	task.delay(0.65, function()
-		if host.Parent == Players then
-			start(host)
-			broadcastSnapshotToHosts()
+		if restartSeq ~= _restartSeq or host.Parent ~= Players then
+			return
 		end
+		if Workspace:GetAttribute("ShiftStarted") ~= true then
+			return
+		end
+		local initiator: Player? = if host:GetAttribute("IsSpectatorHost") == true
+			then nil
+			else host
+		if initiator == nil then
+			for _, player in ipairs(Players:GetPlayers()) do
+				if player:GetAttribute("IsSpectatorHost") ~= true then
+					initiator = player
+					break
+				end
+			end
+		end
+		start(initiator)
+		broadcastSnapshotToHosts()
 	end)
 	return true
 end
@@ -1939,6 +1959,7 @@ local function handleCommand(player: Player, payload: unknown)
 				if okStart then "Запущен этап " .. tostring(stageNum) else errMsg
 			)
 		elseif actionId == "REH_LAUNCH_TRAP" then
+			abortAllMinigames()
 			local ok = Boss66Service.AdminReplayTrapCutscene(player)
 			setFeedback(
 				player,

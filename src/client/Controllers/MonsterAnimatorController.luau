@@ -3,6 +3,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local Workspace = game:GetService("Workspace")
 
 local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
@@ -699,6 +700,10 @@ local function updateRig(
 							s.SoundId = spec.SoundId
 							s.Volume = spec.Volume
 							s.RollOffMaxDistance = spec.RollOffMaxDistance or 95
+							local sfxGroup = SoundService:FindFirstChild("SFX")
+							if sfxGroup ~= nil and sfxGroup:IsA("SoundGroup") then
+								s.SoundGroup = sfxGroup
+							end
 							s.Parent = root
 							entry.StepSound = s
 							snd = s

@@ -469,13 +469,20 @@ function DialogueController.PreviewVoiceLocal(voiceId: string)
 	if assetId == "" then
 		return
 	end
-	local voiceGroup = SoundService:FindFirstChild("Voice")
+	local hostPreview = SoundService:FindFirstChild("HostPreview")
+	if hostPreview == nil or not hostPreview:IsA("SoundGroup") then
+		local created = Instance.new("SoundGroup")
+		created.Name = "HostPreview"
+		created.Volume = 1
+		created.Parent = SoundService
+		hostPreview = created
+	end
 	local snd = Instance.new("Sound")
 	snd.Name = "PultVoicePreview"
 	snd.SoundId = assetId
 	snd.Volume = 0.72
-	if voiceGroup ~= nil and voiceGroup:IsA("SoundGroup") then
-		snd.SoundGroup = voiceGroup
+	if hostPreview ~= nil and hostPreview:IsA("SoundGroup") then
+		snd.SoundGroup = hostPreview
 	end
 	snd.Parent = SoundService
 	_previewSound = snd
