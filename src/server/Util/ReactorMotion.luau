@@ -4,6 +4,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config.Reactor66Config)
 local CombatGeometry = require(script.Parent.CombatGeometry)
+local Drive = require(script.Parent.MonsterDrive)
 local RoundClock = require(script.Parent.RoundClock)
 
 local Motion = {}
@@ -194,6 +195,8 @@ function Motion.swim(
 	elseif retreat then
 		target = (root.CFrame.RightVector - Vector3.yAxis * 0.55 + look * 0.4).Unit
 		speed = data.PatrolSpeed
+	elseif distance < 0.05 and Drive.matches(root) then
+		speed = 0
 	elseif state.Pursuing and distance < eel.StrikeRange + 10 then
 		speed *= 0.38 + 0.62 * smooth(distance, eel.StrikeRange, eel.StrikeRange + 10)
 	end

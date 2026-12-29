@@ -14,6 +14,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 local VoiceAtlasConfig = require(ReplicatedStorage.Shared.Config.VoiceAtlasConfig)
 
+local Drive = require(script.Parent.Parent.Util.MonsterDrive)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 
@@ -1081,6 +1082,60 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 	end
 end
 
+local function liveMonster(): BasePart?
+	if Boss66Service.IsActive() then
+		return nil
+	end
+	if ArchiveMinigameService.IsActive() then
+		return ArchiveMonsterService.DriveRoot()
+	end
+	if CabinMinigameService.IsActive() then
+		return CabinMonsterService.DriveRoot()
+	end
+	if RadioTowerMinigameService.IsActive() then
+		return RadioTowerMinigameService.DriveRoot()
+	end
+	if WarehouseMinigameService.IsActive() then
+		return MonsterService.DriveRoot()
+	end
+	return nil
+end
+
+local function releaseDrive()
+	local host = Drive.owner()
+	if not host then
+		return
+	end
+	Drive.finish()
+	clearHostFocus(host)
+	_observeModeByHost[host.UserId] = "Off"
+end
+
+local function directorAllowed(host: Player): boolean
+	return host:GetAttribute("IsSpectatorHost") == true
+		and (
+			PultConfig.IsAdminPlayer(host) or (RunService:IsStudio() and observerId == host.UserId)
+		)
+end
+
+local function driveTick()
+	local host = Drive.owner()
+	if not host then
+		return
+	end
+	local part = liveMonster()
+	if
+		not part
+		or not part:IsDescendantOf(Workspace)
+		or not Drive.matches(part)
+		or not directorAllowed(host)
+		or Drive.expired()
+		or RoundClock.IsPaused()
+	then
+		releaseDrive()
+	end
+end
+
 local function handleCommand(player: Player, payload: unknown)
 	if typeof(payload) ~= "table" then
 		return
@@ -1099,6 +1154,71 @@ local function handleCommand(player: Player, payload: unknown)
 
 	if not isHost(player) then
 		return
+	end
+
+	if actionId == "DRIVE_INPUT" then
+		Drive.input(player, args.Id, args.Move, args.Strike)
+		return
+	elseif actionId == "DRIVE_STOP" then
+		if player == Drive.owner() and args.Id == Drive.token() then
+			releaseDrive()
+		end
+		return
+	elseif actionId == "DRIVE_START" then
+		local part = liveMonster()
+		if
+			not directorAllowed(player)
+			or not part
+			or not part.Parent
+			or args.Model ~= part.Parent.Name
+			or Drive.owner()
+			or RoundClock.IsPaused()
+		then
+			setFeedback(
+				player,
+				false,
+				actionId,
+				"Нужны активный монстр и режим наблюдателя"
+			)
+			return
+		end
+		destroyTempFocusPart(player.UserId)
+		_observeModeByHost[player.UserId] = "Off"
+		player:SetAttribute("ObservingUserId", nil)
+		setHostFocusPart(player, part)
+		Drive.begin(player, part)
+		broadcastSnapshotToHosts()
+		return
+	elseif actionId == "DIRECT_BOSS" then
+		if
+			directorAllowed(player)
+			and typeof(args.Name) == "string"
+			and typeof(args.Phase) == "number"
+		then
+			local ok = Boss66Service.QueueAttack(args.Name, args.Phase)
+			setFeedback(
+				player,
+				ok,
+				actionId,
+				if not ok
+					then "Сейчас атака недоступна"
+					elseif args.Name == "" then "Обычная очередь"
+					else "Следующая атака выбрана"
+			)
+		end
+		return
+	end
+	if
+		player == Drive.owner()
+		and (
+			actionId:sub(1, 4) == "OBS_"
+			or actionId:sub(1, 4) == "REH_"
+			or actionId == "SYS_NEXT_CAMERA"
+			or actionId == "G_RESET_SHIFT"
+			or actionId == "G_PAUSE"
+		)
+	then
+		releaseDrive()
 	end
 
 	-- Observation commands (never physically teleport host!)
@@ -2198,10 +2318,16 @@ local function buildSnapshotFor(host: Player): { [string]: any }
 	local quipCdLeft = math.max(0, math.ceil((_lastQuipVoiceAt + 12) - now))
 	local objTitle, objProg = buildObjectivesSummary(_activeStage)
 	local roundTime = if _stageStartedAt > 0 then math.floor(now - _stageStartedAt) else 0
+	local monster = if directorAllowed(host) then liveMonster() else nil
+	local driving = host == Drive.owner() and Drive.matches(monster)
 	local fb = _lastFeedback[host.UserId]
 
 	return {
 		Kind = "Snapshot",
+		MonsterName = if monster and monster.Parent then monster.Parent.Name else nil,
+		DriveId = if driving then Drive.token() else nil,
+		DriveRoot = if driving then monster else nil,
+		DrivePosition = if driving and monster then monster.Position else nil,
 		ShiftStarted = Workspace:GetAttribute("ShiftStarted") == true,
 		Paused = Workspace:GetAttribute("Paused") == true,
 		Stage = _activeStage,
@@ -2332,6 +2458,9 @@ function PultService.Start()
 	end
 
 	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		if player == Drive.owner() then
+			releaseDrive()
+		end
 		local pTrove = _playerTroves[player]
 		if pTrove ~= nil then
 			pTrove:Clean()
@@ -2366,6 +2495,7 @@ function PultService.Start()
 		_trove:Connect(cmdEvt.OnServerEvent, handleCommand)
 	end
 
+	_trove:Connect(RunService.Heartbeat, driveTick)
 	local lastNerveDecay = os.clock()
 	_trove:Add(task.spawn(function()
 		while true do
@@ -2415,6 +2545,7 @@ function PultService.Start()
 end
 
 function PultService.Destroy()
+	releaseDrive()
 	for _, pTrove in pairs(_playerTroves) do
 		pTrove:Clean()
 	end

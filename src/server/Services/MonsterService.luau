@@ -1,5 +1,6 @@
 --!strict
 
+local Drive = require(script.Parent.Parent.Util.MonsterDrive)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 
@@ -1120,6 +1121,9 @@ local function moveAlongPath(
 	end
 
 	local points = computePathWaypoints(mRoot.Position, destination)
+	if Drive.matches(mRoot) then
+		return false
+	end
 	if not isOnDuty() then
 		return false
 	end
@@ -1135,6 +1139,7 @@ local function moveAlongPath(
 			_state == "Stunned"
 			or not isOnDuty()
 			or _combatLock
+			or Drive.matches(mRoot)
 			or RoundClock.Now() - startTime > maxStepSeconds
 			or (expectedState ~= nil and _state ~= expectedState)
 		then
@@ -1153,6 +1158,7 @@ local function moveAlongPath(
 				_state == "Stunned"
 				or not isOnDuty()
 				or _combatLock
+				or Drive.matches(mRoot)
 				or RoundClock.Now() - startTime > maxStepSeconds
 				or (expectedState ~= nil and _state ~= expectedState)
 			then
@@ -1485,6 +1491,7 @@ function MonsterService.Start()
 					if
 						dist <= GameConfig.MONSTER_ATTACK_RANGE
 						and dy <= 7.0
+						and Drive.allowAttack(mRoot)
 						and RoundClock.Now() - _lastAttackTime >= GameConfig.MONSTER_ATTACK_COOLDOWN
 						and isPlayerTargetable(target)
 						and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mRoot.Parent, char)
@@ -1539,6 +1546,22 @@ function MonsterService.Start()
 				hum.WalkSpeed = 0
 				setLocomotionTrack(nil)
 				RoundClock.Wait(0.15)
+			elseif Drive.matches(mRoot) then
+				local scale = math.clamp(
+					(tonumber(Workspace:GetAttribute("Bal_Pressure")) or 1)
+						* (tonumber(Workspace:GetAttribute("Bal_S1_MonsterSpeed")) or 1),
+					0.45,
+					2
+				)
+				local clip = Drive.walk(
+					hum,
+					GameConfig.MONSTER_PATROL_SPEED,
+					GameConfig.MONSTER_CHASE_SPEED,
+					scale
+				)
+				setLocomotionTrack(clip, if clip == "Run" then 1.1 else 1)
+				chaseStuckSince = RoundClock.Now()
+				RoundClock.Wait(0.05)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
 				tryBreachClosedWarehouseGate()
 				local pAttr = Workspace:GetAttribute("Bal_Pressure")
@@ -1645,6 +1668,10 @@ function MonsterService.Destroy()
 	table.clear(_preRagdollWalkSpeed)
 	_action = nil
 	_trove:Clean()
+end
+
+function MonsterService.DriveRoot(): BasePart?
+	return if isOnDuty() and not isWarehouseBreachActive() then _monsterRoot else nil
 end
 
 return MonsterService

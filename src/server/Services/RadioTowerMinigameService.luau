@@ -23,6 +23,7 @@ local EconomyService = require(script.Parent.EconomyService)
 local GameStateService = require(script.Parent.GameStateService)
 local NoiseService = require(script.Parent.NoiseService)
 local ReviveService = require(script.Parent.ReviveService)
+local Drive = require(script.Parent.Parent.Util.MonsterDrive)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local RoundLifecycle = require(script.Parent.Parent.Util.RoundLifecycle)
 local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
@@ -1790,6 +1791,7 @@ local function stepMonster(_dt: number, now: number)
 
 	if
 		not m.IsUnderwater
+		and Drive.allowAttack(m.Root)
 		and targetPlayer
 		and targetPos
 		and bestDist <= cfg.KillRange
@@ -1906,6 +1908,7 @@ local function stepMonster(_dt: number, now: number)
 			if
 				targetPos
 				and targetPlayer
+				and Drive.allowAttack(m.Root)
 				and bestDist <= timing.StrikeRange
 				and math.abs(targetPos.Y - m.Root.Position.Y) <= timing.BiteRadius + 0.45
 				and now >= m.NextLungeAt
@@ -1961,12 +1964,34 @@ local function stepMonster(_dt: number, now: number)
 				m.TargetIndex = m.TargetIndex % #m.Waypoints + 1
 				goal = m.Waypoints[m.TargetIndex]
 			end
-			swim.Goal = goal
-			swim.Pursuing = targetPos ~= nil
+			local manual = Drive.matches(m.Root)
+			local steer = Drive.vector()
+			swim.Goal = if manual then m.Root.Position + steer * 14 else goal
+			swim.Pursuing = if manual then steer.Magnitude > 0.76 else targetPos ~= nil
 			m.Model:SetAttribute("EelAlert", swim.Pursuing and now >= swim.DiveUntil)
 			m.Model:SetAttribute("KfsLocoSpeed", math.clamp(0.54 + swim.Speed / 24, 0.54, 1.3))
 		end
 	elseif m.Humanoid ~= nil then
+		if Drive.matches(m.Root) then
+			table.clear(m.PathPoints)
+			m.LastPathAt = -math.huge
+			local clip = Drive.walk(
+				m.Humanoid,
+				cfg.PatrolSpeed,
+				cfg.ChaseSpeed,
+				math.clamp(tonumber(Workspace:GetAttribute("Bal_S4_MonsterSpeed")) or 1, 0.5, 1.8)
+			)
+			m.Model:SetAttribute("KfsLocoClip", clip or "")
+			local run = clip == "Run"
+			local timing = ReactorCfg.Motion.Beacon
+			local stride = if m.IsBeacon
+				then (if run then timing.RunStride else timing.WalkStride)
+				else (if run then 8.45 else 4.4)
+			local ref = if m.IsBeacon then (if run then 15 else 3.6) else (if run then 13 else 4)
+			m.Model:SetAttribute("KfsStride", stride)
+			m.Model:SetAttribute("KfsLocoSpeed", math.clamp(m.Humanoid.WalkSpeed / ref, 0.7, 1.8))
+			return
+		end
 		local flat =
 			Vector3.new(goal.X - m.Root.Position.X, 0, goal.Z - m.Root.Position.Z).Magnitude
 		if targetPos == nil and flat < 8 then
@@ -2015,7 +2040,12 @@ local function stepMonster(_dt: number, now: number)
 			local ok = pcall(function()
 				path:ComputeAsync(m.Root.Position, goal)
 			end)
-			if _monster ~= m or m.Grip or RoundClock.Now() < m.StunUntil then
+			if
+				Drive.matches(m.Root)
+				or _monster ~= m
+				or m.Grip
+				or RoundClock.Now() < m.StunUntil
+			then
 				return
 			end
 			if ok and path.Status == Enum.PathStatus.Success then
@@ -4147,6 +4177,11 @@ end
 function RadioTowerMinigameService.Destroy()
 	cleanupRound()
 	_serviceTrove:Clean()
+end
+
+function RadioTowerMinigameService.DriveRoot(): BasePart?
+	local m = _monster
+	return if _active and _phase == "InZone" and m then m.Root else nil
 end
 
 return RadioTowerMinigameService

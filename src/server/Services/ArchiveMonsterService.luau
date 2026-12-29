@@ -1,5 +1,6 @@
 --!strict
 
+local Drive = require(script.Parent.Parent.Util.MonsterDrive)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 local CabinArchiveGrab = require(script.Parent.Parent.Util.CabinArchiveGrab)
@@ -1145,6 +1146,9 @@ local function moveAlongPath(
 	end
 
 	local points = computePath(mRoot.Position, destination)
+	if Drive.matches(mRoot) then
+		return false
+	end
 	if #points == 0 then
 		if distXZ(mRoot.Position, destination) <= 3.5 then
 			return true
@@ -1162,6 +1166,7 @@ local function moveAlongPath(
 			or _state ~= expectedState
 			or _combatLock
 			or _listenPoseActive
+			or Drive.matches(mRoot)
 			or RoundClock.Now() - startTime > maxStepSeconds
 			or (expectedHeardSeq ~= nil and _heardSeq ~= expectedHeardSeq)
 		then
@@ -1179,6 +1184,7 @@ local function moveAlongPath(
 				or _state ~= expectedState
 				or _combatLock
 				or _listenPoseActive
+				or Drive.matches(mRoot)
 				or RoundClock.Now() - startTime > maxStepSeconds
 				or (expectedHeardSeq ~= nil and _heardSeq ~= expectedHeardSeq)
 			then
@@ -1422,7 +1428,7 @@ function ArchiveMonsterService.Activate(
 				end
 			end
 
-			if now - _lastAttackTime >= ATTACK_COOLDOWN then
+			if Drive.allowAttack(mRoot) and now - _lastAttackTime >= ATTACK_COOLDOWN then
 				local victim = findStrikeTargetInRange()
 				if victim ~= nil then
 					task.spawn(performInstakill, victim)
@@ -1452,6 +1458,26 @@ function ArchiveMonsterService.Activate(
 					setLocomotionTrack(nil)
 				end
 				RoundClock.Wait(0.15)
+			elseif Drive.matches(mRoot) then
+				local scale = math.clamp(
+					(tonumber(Workspace:GetAttribute("Bal_Pressure")) or 1)
+						* (tonumber(Workspace:GetAttribute("Bal_S3_MonsterSpeed")) or 1),
+					0.45,
+					2
+				)
+				local clip = Drive.walk(
+					humLoop,
+					ARCH_CFG.MonsterPatrolSpeed,
+					ARCH_CFG.MonsterHuntSpeed,
+					scale
+				)
+				setLocomotionTrack(
+					clip,
+					if clip == "Run"
+						then runAnimSpeed("Hunt", humLoop.WalkSpeed)
+						else walkAnimSpeed(humLoop.WalkSpeed)
+				)
+				RoundClock.Wait(0.05)
 			elseif (_state == "Hunt" or _state == "Investigate") and _heardPos ~= nil then
 				local goalSnap = _heardPos
 				local seqSnap = _heardSeq
@@ -1492,6 +1518,7 @@ function ArchiveMonsterService.Activate(
 					and not _combatLock
 					and _state == stateSnap
 					and _heardSeq == seqSnap
+					and not Drive.matches(mRoot)
 					and (arrived or RoundClock.Now() - _heardAt > 7.5)
 				then
 					-- Дошёл до места звука: прислушивается и возвращается в патруль, если тихо
@@ -1570,6 +1597,7 @@ function ArchiveMonsterService.Activate(
 				if
 					humLoop == nil
 					or mRoot == nil
+					or Drive.matches(mRoot)
 					or _state ~= "Patrol"
 					or _combatLock
 					or _listenPoseActive
@@ -1638,6 +1666,10 @@ end
 function ArchiveMonsterService.Destroy()
 	ArchiveMonsterService.Deactivate()
 	_serviceTrove:Clean()
+end
+
+function ArchiveMonsterService.DriveRoot(): BasePart?
+	return if _active then _monsterRoot else nil
 end
 
 return ArchiveMonsterService

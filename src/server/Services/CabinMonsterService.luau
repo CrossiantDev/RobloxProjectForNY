@@ -1,5 +1,6 @@
 --!strict
 
+local Drive = require(script.Parent.Parent.Util.MonsterDrive)
 local RoundClock = require(script.Parent.Parent.Util.RoundClock)
 local CombatGeometry = require(script.Parent.Parent.Util.CombatGeometry)
 local CabinArchiveGrab = require(script.Parent.Parent.Util.CabinArchiveGrab)
@@ -1110,6 +1111,9 @@ local function moveAlongPath(
 
 	local goalBeforePath = _moveGoal
 	local points = computeResilientWaypoints(mRoot.Position, destination)
+	if Drive.matches(mRoot) then
+		return false
+	end
 	if
 		_combatLock
 		or _monsterRoot ~= mRoot
@@ -1137,6 +1141,7 @@ local function moveAlongPath(
 			not _active
 			or _state == "Stunned"
 			or _combatLock
+			or Drive.matches(mRoot)
 			or RoundClock.Now() - startTime > maxStepSeconds
 			or (expectedGoal ~= nil and _moveGoal ~= expectedGoal)
 			or _moveGoal ~= goalBeforePath
@@ -1155,6 +1160,7 @@ local function moveAlongPath(
 				not _active
 				or _state == "Stunned"
 				or _combatLock
+				or Drive.matches(mRoot)
 				or RoundClock.Now() - startTime > maxStepSeconds
 				or (expectedGoal ~= nil and _moveGoal ~= expectedGoal)
 				or _moveGoal ~= goalBeforePath
@@ -1735,7 +1741,11 @@ function CabinMonsterService.Activate(
 					local canStrike = inReach
 						and isPlayerTargetable(target)
 						and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mRoot.Parent, char)
-					if canStrike and now - _lastAttackTime >= CABIN_ATTACK_COOLDOWN then
+					if
+						canStrike
+						and Drive.allowAttack(mRoot)
+						and now - _lastAttackTime >= CABIN_ATTACK_COOLDOWN
+					then
 						_chaseBlockedSince = 0
 						if
 							_isLinekeeper
@@ -1799,6 +1809,13 @@ function CabinMonsterService.Activate(
 				humLoop.WalkSpeed = 0
 				setLocomotionTrack("Idle", 1.0)
 				RoundClock.Wait(0.15)
+			elseif Drive.matches(mRoot) then
+				if RoundClock.Now() >= _holdMoveUntil then
+					local clip = Drive.walk(humLoop, CABIN_PATROL_SPEED, CABIN_CHASE_SPEED, 1)
+					setLocomotionTrack(clip or "Idle", 1)
+				end
+				chaseStuckSince = RoundClock.Now()
+				RoundClock.Wait(0.05)
 			elseif _state == "Chase" and _chaseTarget ~= nil then
 				humLoop.WalkSpeed = CABIN_CHASE_SPEED
 				setLocomotionTrack("Run", if _isLinekeeper then 1.0 else 1.15)
@@ -1921,6 +1938,10 @@ end
 function CabinMonsterService.Destroy()
 	CabinMonsterService.Deactivate()
 	_serviceTrove:Clean()
+end
+
+function CabinMonsterService.DriveRoot(): BasePart?
+	return if _active then _monsterRoot else nil
 end
 
 return CabinMonsterService

@@ -18,6 +18,7 @@ export type PlayerChip = {
 
 export type Callbacks = {
 	OnExit: () -> (),
+	OnStrike: () -> (),
 	OnSelectPlayer: (userId: number) -> (),
 	OnSelectLocation: (locId: string) -> (),
 	OnToggleMute: () -> (),
@@ -26,6 +27,7 @@ export type Callbacks = {
 
 export type Rig = {
 	SetVisible: (visible: boolean) -> (),
+	SetHunter: (active: boolean, swim: boolean) -> (),
 	IsVisible: () -> boolean,
 	UpdateState: (
 		players: { PlayerChip },
@@ -308,6 +310,13 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 	rightCluster.ZIndex = 48
 	rightCluster.Parent = root
 
+	local strike =
+		makePill(rightCluster, "АТАКА", UDim2.fromOffset(116, 58), C_RED_DARK, C_CREAM, 14)
+	strike.Position = UDim2.fromOffset(0, 116)
+	strike.ZIndex = 49
+	strike.Visible = false
+	trove:Connect(strike.Activated, callbacks.OnStrike)
+
 	local upBtn =
 		makePill(rightCluster, "▲\nВВЕРХ", UDim2.fromOffset(54, 54), C_PANEL, C_CREAM, 10)
 	upBtn.Position = UDim2.fromOffset(62, 0)
@@ -472,6 +481,20 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 	end)
 
 	local rig: Rig = {
+		SetHunter = function(active: boolean, swim: boolean)
+			playersHost.Visible = not active
+			locToggleBtn.Visible = not active
+			speedBtn.Visible = not active
+			fovLbl.Visible = not active
+			strike.Visible = active
+			upBtn.Visible = not active or swim
+			downBtn.Visible = not active or swim
+			if active then
+				_locOpen = false
+				locStrip.Visible = false
+				statusLbl.Visible = true
+			end
+		end,
 		SetVisible = function(visible: boolean)
 			_visible = visible
 			root.Visible = visible

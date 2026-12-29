@@ -56,6 +56,7 @@ local _relayDebounce: { [Player]: { [number]: number } } = {}
 local _trapCooldown: { [Player]: number } = {}
 local _attackDelayUntil = 0
 local _nextAttackAt = 0
+local _requestedAttack: string? = nil
 local _activeAttackName = ""
 
 local _promptNodes: { [number]: ProximityPrompt } = {}
@@ -671,6 +672,7 @@ local function advanceToPhase(nextPhase: number, firstAttackDelayOverride: numbe
 		finishVictory()
 		return
 	end
+	_requestedAttack = nil
 	_phase = nextPhase
 	_hp = phaseDef.HpStart
 	resetPhaseProgress()
@@ -1570,7 +1572,8 @@ startAttackLoop = function(phaseIndex: number, firstAttackDelayOverride: number?
 			end
 			local pattern = phaseDef.AttackPattern
 			step += 1
-			local attackName = pattern[((step - 1) % #pattern) + 1]
+			local attackName = _requestedAttack or pattern[((step - 1) % #pattern) + 1]
+			_requestedAttack = nil
 			_activeAttackName = attackName
 			_activeTelegraphCount += 1
 			task.delay(2.5, function()
@@ -1589,6 +1592,7 @@ local function resetTeamAfterWipe(wipePhase: number)
 		return
 	end
 	DialogueService.CancelAll("BossWipe")
+	_requestedAttack = nil
 	_wipeRecovering = true
 	local covers = getCoverBases()
 	local center = Boss66Config.Coordinates.BossArena
@@ -2196,6 +2200,7 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 	if _cycleTrove ~= nil then
 		_cycleTrove:Clean()
 	end
+	_requestedAttack = nil
 	_cycleTrove = Trove.new()
 	local trove = _cycleTrove
 	wireScenePrompts()
@@ -2304,11 +2309,33 @@ function Boss66Service.GetAdminState(): { [string]: any }
 		RelaysDone = countActiveRelays(),
 		RelaysNeeded = if phaseDef ~= nil and phaseDef.RequiresRelayReset then 3 else 0,
 		SyncRemaining = syncLeft,
+		QueuedAttack = _requestedAttack,
 		ActiveAttack = _activeAttackName,
 		NextAttackIn = if _active and _nextAttackAt > now
 			then math.ceil(_nextAttackAt - now)
 			else 0,
 	}
+end
+
+-- Override one scheduled slot; keep telegraph, interval and phase restrictions.
+function Boss66Service.QueueAttack(name: string, phase: number): boolean
+	local def = Boss66Config.Phases[_phase]
+	if
+		not _active
+		or not def
+		or _phase ~= phase
+		or _wipeRecovering
+		or _stunned
+		or _introLocked
+		or RoundClock.IsPaused()
+	then
+		return false
+	end
+	if name ~= "" and not table.find(def.AttackPattern, name) then
+		return false
+	end
+	_requestedAttack = if name == "" then nil else name
+	return true
 end
 
 function Boss66Service.DelayNextAttack(seconds: number): boolean
@@ -2371,6 +2398,7 @@ function Boss66Service.AdminStartFightDirect(initiator: Player): boolean
 	if _cycleTrove ~= nil then
 		_cycleTrove:Clean()
 	end
+	_requestedAttack = nil
 	_cycleTrove = Trove.new()
 	_trapTriggered = true
 	_completed = false
@@ -2497,6 +2525,8 @@ function Boss66Service.Abort()
 	_wipeRecovering = false
 	_trapTriggered = false
 	_completed = false
+	_requestedAttack = nil
+
 	_phase = 0
 	_hp = Boss66Config.Phases[1].HpStart
 	DialogueService.CancelAll("BossAborted")
