@@ -8,3 +8,5 @@ dist/
 Thumbs.db
 assets/audio/*.ogg
 assets/audio/dialogue_ru/*.ogg
+# Local postcard editor, sticker library and exported personal artwork
+/Station66-Cards/

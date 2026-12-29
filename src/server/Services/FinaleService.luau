@@ -19,6 +19,7 @@ local ReviveService = require(script.Parent.ReviveService)
 type FriendKey = GameTypes.FriendKey
 
 local FinaleService = {}
+local GiftLetters = require(script.Parent.Parent.Util.GiftLetters)
 
 local ROLE_KEYS: { FriendKey } = { "Host", "Friend1", "Friend2", "Friend3" }
 -- The panel assigns named story roles, but the four boxes keep their stable
@@ -546,6 +547,7 @@ local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey
 	refreshGiftLabels()
 
 	local profile = StoryConfig.Friends[roleKey]
+	local letter = GiftLetters.ByRole[ROLE_BY_PROFILE[roleKey]]
 	local title = if profile ~= nil and profile.GiftTitle ~= ""
 		then profile.GiftTitle
 		else ("Подарок для " .. recipient)
@@ -561,9 +563,10 @@ local function onGiftTriggered(player: Player, box: BasePart, roleKey: FriendKey
 		Kind = "OpenGift",
 		RoleKey = roleKey,
 		RecipientName = recipient,
-		GiftTitle = title,
-		GiftMessage = message,
-		GiftImageId = imageId,
+		GiftTitle = if letter then letter.Title else title,
+		GiftMessage = if letter then letter.Message else message,
+		GiftImageId = if letter then letter.ImageId else imageId,
+		Signature = if letter then GiftLetters.Signature else "",
 	})
 end
 

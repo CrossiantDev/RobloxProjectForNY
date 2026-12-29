@@ -29,11 +29,7 @@ local _initialized = false
 
 local _modal: Frame? = nil
 local _openRoleKey: string? = nil
-local _titleLabel: TextLabel? = nil
-local _cardImage: ImageLabel? = nil
-local _placeholderFrame: Frame? = nil
-local _placeholderText: TextLabel? = nil
-local _captionLabel: TextLabel? = nil
+local _showLetter: ((string, string, string, string) -> ())? = nil
 local _toastLabel: TextLabel? = nil
 local _toastSeq = 0
 local _transitionFade: Frame? = nil
@@ -147,7 +143,7 @@ local function buildGui(playerGui: PlayerGui)
 	gui.ResetOnSpawn = false
 	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.DisplayOrder = 25
+	gui.DisplayOrder = 85
 	gui.Parent = playerGui
 	_trove:Add(gui)
 
@@ -156,100 +152,125 @@ local function buildGui(playerGui: PlayerGui)
 	modal.Visible = false
 	modal.AnchorPoint = Vector2.new(0.5, 0.5)
 	modal.Position = UDim2.fromScale(0.5, 0.5)
-	modal.Size = UDim2.fromScale(0.78, 0.82)
-	modal.BackgroundColor3 = PALETTE.Paper
-	modal.BorderSizePixel = 0
+	modal.Size = UDim2.fromScale(0.96, 0.965)
+	modal.BackgroundTransparency = 1
 	modal.Parent = gui
-	addCorner(modal, 14)
-	addStroke(modal, PALETTE.Gold, 3)
 	_modal = modal
-
-	local title = Instance.new("TextLabel")
+	local bounds = Instance.new("UISizeConstraint")
+	bounds.MaxSize = Vector2.new(645, 900)
+	bounds.Parent = modal
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Name = "Letter"
+	scroll.Size = UDim2.new(1, 0, 1, -56)
+	scroll.ScrollBarThickness = 4
+	scroll.ScrollBarImageColor3 = PALETTE.SovietRed
+	scroll.BackgroundColor3 = PALETTE.Paper
+	scroll.BorderSizePixel = 0
+	scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	scroll.CanvasSize = UDim2.new()
+	scroll.AutomaticCanvasSize = Enum.AutomaticSize.None
+	scroll.Parent = modal
+	local paper = Instance.new("Frame")
+	paper.Name = "Paper"
+	paper.BackgroundColor3 = PALETTE.Paper
+	paper.BorderSizePixel = 0
+	paper.ZIndex = 2
+	paper.AutomaticSize = Enum.AutomaticSize.Y
+	paper.Size = UDim2.fromScale(1, 0)
+	paper.Parent = scroll
+	local flow = Instance.new("UIListLayout")
+	flow.SortOrder = Enum.SortOrder.LayoutOrder
+	flow.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	flow.Padding = UDim.new(0, 12)
+	flow.Parent = paper
+	local function line(i: number, font: Enum.Font, size: number, color: Color3)
+		local t = Instance.new("TextLabel")
+		t.LayoutOrder = i
+		t.BackgroundTransparency = 1
+		t.Size = UDim2.fromScale(0.86, 0)
+		t.AutomaticSize = Enum.AutomaticSize.Y
+		t.Font = font
+		t.TextSize = size
+		t.TextColor3 = color
+		t.TextWrapped = true
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		t.Parent = paper
+		return t
+	end
+	local header = line(1, Enum.Font.Code, 15, PALETTE.CreamText)
+	header.Size = UDim2.new(1, 0, 0, 40)
+	header.TextXAlignment = Enum.TextXAlignment.Center
+	header.BackgroundColor3 = Color3.fromRGB(24, 67, 62)
+	header.BackgroundTransparency = 0
+	header.Text = "СТАНЦИЯ №66     ✦     29.XII.2026"
+	local title = line(2, Enum.Font.Antique, 40, PALETTE.SovietRed)
 	title.Name = "GiftTitle"
-	title.Position = UDim2.fromScale(0.03, 0.03)
-	title.Size = UDim2.fromScale(0.94, 0.11)
-	title.BackgroundColor3 = PALETTE.SovietRed
-	title.Font = Enum.Font.Code
-	title.TextScaled = true
-	title.TextColor3 = PALETTE.CreamText
-	title.Text = "НОВОГОДНИЙ ПОДАРОК"
-	title.Parent = modal
-	addCorner(title, 8)
-	addTextConstraint(title, 12, 22)
-	_titleLabel = title
-
-	-- Область для картинки-открытки (ImageLabel)
-	local cardImg = Instance.new("ImageLabel")
-	cardImg.Name = "GiftCardImage"
-	cardImg.Visible = false
-	cardImg.Position = UDim2.fromScale(0.03, 0.16)
-	cardImg.Size = UDim2.fromScale(0.94, 0.58)
-	cardImg.BackgroundColor3 = PALETTE.DarkWood
-	cardImg.ScaleType = Enum.ScaleType.Fit
-	cardImg.Image = ""
-	cardImg.Parent = modal
-	addCorner(cardImg, 10)
-	addStroke(cardImg, PALETTE.DarkWood, 2)
-	_cardImage = cardImg
-
-	-- Заглушка, пока GiftImageId в StoryConfig.luau пустой
-	local ph = Instance.new("Frame")
-	ph.Name = "GiftPlaceholder"
-	ph.Visible = true
-	ph.Position = UDim2.fromScale(0.03, 0.16)
-	ph.Size = UDim2.fromScale(0.94, 0.58)
-	ph.BackgroundColor3 = Color3.fromRGB(54, 40, 32)
-	ph.BorderSizePixel = 0
-	ph.Parent = modal
-	addCorner(ph, 10)
-	addStroke(ph, PALETTE.Gold, 2)
-	_placeholderFrame = ph
-
-	local phText = Instance.new("TextLabel")
-	phText.Name = "PlaceholderText"
-	phText.Position = UDim2.fromScale(0.06, 0.12)
-	phText.Size = UDim2.fromScale(0.88, 0.62)
-	phText.BackgroundTransparency = 1
-	phText.Font = Enum.Font.GothamBold
-	phText.TextScaled = true
-	phText.TextWrapped = true
-	phText.TextColor3 = PALETTE.CreamText
-	phText.Text = ""
-	phText.Parent = ph
-	addTextConstraint(phText, 12, 22)
-	_placeholderText = phText
-
-	local phHint = Instance.new("TextLabel")
-	phHint.Name = "PlaceholderHint"
-	phHint.Position = UDim2.fromScale(0.06, 0.78)
-	phHint.Size = UDim2.fromScale(0.88, 0.16)
-	phHint.BackgroundTransparency = 1
-	phHint.Font = Enum.Font.Code
-	phHint.TextScaled = true
-	phHint.TextColor3 = PALETTE.Gold
-	phHint.Text = "СМЕНА №66 • 31 ДЕКАБРЯ 2026 → 2027"
-	phHint.Parent = ph
-	addTextConstraint(phHint, 9, 14)
-
-	local caption = Instance.new("TextLabel")
-	caption.Name = "GiftCaption"
-	caption.Position = UDim2.fromScale(0.03, 0.755)
-	caption.Size = UDim2.fromScale(0.94, 0.085)
-	caption.BackgroundTransparency = 1
-	caption.Font = Enum.Font.GothamBold
-	caption.TextScaled = true
-	caption.TextWrapped = true
-	caption.TextColor3 = PALETTE.Ink
-	caption.Text = ""
-	caption.Parent = modal
-	addTextConstraint(caption, 10, 17)
-	_captionLabel = caption
+	local body = line(3, Enum.Font.SourceSans, 21, PALETTE.Ink)
+	body.LineHeight = 1.08
+	body.Name = "GiftMessage"
+	local signature = line(4, Enum.Font.SourceSansItalic, 20, PALETTE.SovietRed)
+	signature.Name = "Signature"
+	local footer = line(5, Enum.Font.Code, 14, Color3.fromRGB(24, 67, 62))
+	footer.Size = UDim2.new(0.86, 0, 0, 44)
+	footer.Text = "✦   С НОВЫМ 2027 ГОДОМ   ✦"
+	footer.TextXAlignment = Enum.TextXAlignment.Center
+	local photo = Instance.new("ImageLabel")
+	photo.Name = "GiftCardImage"
+	photo.BackgroundTransparency = 1
+	photo.Visible = false
+	photo.Size = UDim2.fromScale(1, 0)
+	photo.ScaleType = Enum.ScaleType.Fit
+	photo.Parent = scroll
+	local ratio = Instance.new("UIAspectRatioConstraint")
+	ratio.AspectRatio = 4 / 5
+	ratio.DominantAxis = Enum.DominantAxis.Width
+	ratio.AspectType = Enum.AspectType.ScaleWithParentSize
+	ratio.Parent = photo
+	local function measure()
+		local active = if paper.Visible then paper else photo
+		scroll.CanvasSize = UDim2.fromOffset(0, math.ceil(active.AbsoluteSize.Y))
+	end
+	_trove:Connect(paper:GetPropertyChangedSignal("AbsoluteSize"), measure)
+	_trove:Connect(photo:GetPropertyChangedSignal("AbsoluteSize"), measure)
+	local seq = 0
+	_showLetter = function(name, text, image, tail)
+		seq += 1
+		local ticket = seq
+		title.Text = name
+		body.Text = text
+		signature.Text = tail
+		paper.Visible = true
+		photo.Image = image
+		photo.Visible = image ~= ""
+		scroll.CanvasPosition = Vector2.zero
+		measure()
+		if image == "" then
+			return
+		end
+		-- Invisible ImageLabels may not load, and IsLoaded doesn't reliably signal.
+		task.defer(function()
+			for _ = 1, 100 do
+				if ticket ~= seq or not modal.Parent or not modal.Visible then
+					return
+				end
+				if photo.IsLoaded then
+					paper.Visible = false
+					measure()
+					return
+				end
+				task.wait(0.1)
+			end
+			if ticket == seq and photo.Parent then
+				photo.Visible = false
+			end
+		end)
+	end
 
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "CloseGiftButton"
 	closeBtn.AnchorPoint = Vector2.new(0.5, 1)
-	closeBtn.Position = UDim2.fromScale(0.5, 0.97)
-	closeBtn.Size = UDim2.fromScale(0.56, 0.115)
+	closeBtn.Position = UDim2.fromScale(0.5, 1)
+	closeBtn.Size = UDim2.new(0.76, 0, 0, 48)
 	closeBtn.BackgroundColor3 = PALETTE.PineGreen
 	closeBtn.Font = Enum.Font.GothamBlack
 	closeBtn.TextScaled = true
@@ -456,34 +477,13 @@ local function handleFinaleEvent(payload: unknown)
 		local msg = if typeof(data.GiftMessage) == "string" then data.GiftMessage else ""
 		local imgId = if typeof(data.GiftImageId) == "string" then data.GiftImageId else ""
 
-		if _titleLabel ~= nil then
-			_titleLabel.Text = string.upper(title)
-		end
-		if imgId ~= "" then
-			if _cardImage ~= nil then
-				_cardImage.Image = imgId
-				_cardImage.Visible = true
-			end
-			if _placeholderFrame ~= nil then
-				_placeholderFrame.Visible = false
-			end
-			if _captionLabel ~= nil then
-				_captionLabel.Text = msg
-			end
-		else
-			if _cardImage ~= nil then
-				_cardImage.Visible = false
-			end
-			if _placeholderFrame ~= nil then
-				_placeholderFrame.Visible = true
-			end
-			if _placeholderText ~= nil then
-				_placeholderText.Text = msg
-			end
-			if _captionLabel ~= nil then
-				_captionLabel.Text =
-					"Открой остальные подарки под ёлкой!"
-			end
+		if _showLetter then
+			_showLetter(
+				title,
+				msg,
+				imgId,
+				if typeof(data.Signature) == "string" then data.Signature else ""
+			)
 		end
 		if _modal ~= nil then
 			_modal.Visible = true
@@ -514,6 +514,7 @@ function FinaleController.Start()
 end
 
 function FinaleController.Destroy()
+	_showLetter = nil
 	clearSnowVfx()
 	cancelTransitionFade()
 	_trove:Clean()
