@@ -1101,6 +1101,20 @@ local function liveMonster(): BasePart?
 	return nil
 end
 
+-- Only include combat feedback in the controlling observer's existing snapshot.
+local function driveStatus(stage: number): (string, number)
+	if stage == 1 then
+		return MonsterService.DriveStatus()
+	elseif stage == 2 then
+		return CabinMonsterService.DriveStatus()
+	elseif stage == 3 then
+		return ArchiveMonsterService.DriveStatus()
+	elseif stage == 4 then
+		return RadioTowerMinigameService.DriveStatus()
+	end
+	return "Busy", 0
+end
+
 local function releaseDrive()
 	local host = Drive.owner()
 	if not host then
@@ -1205,6 +1219,7 @@ local function handleCommand(player: Player, payload: unknown)
 					elseif args.Name == "" then "Обычная очередь"
 					else "Следующая атака выбрана"
 			)
+			broadcastSnapshotToHosts()
 		end
 		return
 	end
@@ -2320,6 +2335,10 @@ local function buildSnapshotFor(host: Player): { [string]: any }
 	local roundTime = if _stageStartedAt > 0 then math.floor(now - _stageStartedAt) else 0
 	local monster = if directorAllowed(host) then liveMonster() else nil
 	local driving = host == Drive.owner() and Drive.matches(monster)
+	local driveState, driveDelay = "Move", 0
+	if driving then
+		driveState, driveDelay = driveStatus(_activeStage)
+	end
 	local fb = _lastFeedback[host.UserId]
 
 	return {
@@ -2327,7 +2346,8 @@ local function buildSnapshotFor(host: Player): { [string]: any }
 		MonsterName = if monster and monster.Parent then monster.Parent.Name else nil,
 		DriveId = if driving then Drive.token() else nil,
 		DriveRoot = if driving then monster else nil,
-		DrivePosition = if driving and monster then monster.Position else nil,
+		DriveState = if driving then driveState else nil,
+		DriveDelay = if driving then driveDelay else nil,
 		ShiftStarted = Workspace:GetAttribute("ShiftStarted") == true,
 		Paused = Workspace:GetAttribute("Paused") == true,
 		Stage = _activeStage,

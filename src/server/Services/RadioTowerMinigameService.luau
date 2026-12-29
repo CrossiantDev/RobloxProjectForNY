@@ -4179,6 +4179,21 @@ function RadioTowerMinigameService.Destroy()
 	_serviceTrove:Clean()
 end
 
+function RadioTowerMinigameService.DriveStatus(): (string, number)
+	local m = _monster
+	if not m then
+		return "Busy", 0
+	end
+	local now = RoundClock.Now()
+	if now < m.StunUntil then
+		return "Stun", m.StunUntil - now
+	end
+	if m.Grip or now < m.KillUntil then
+		return "Busy", math.max(0, m.KillUntil - now)
+	end
+	return "Move", if m.IsUnderwater then math.max(0, m.NextLungeAt - now) else 0
+end
+
 function RadioTowerMinigameService.DriveRoot(): BasePart?
 	local m = _monster
 	return if _active and _phase == "InZone" and m then m.Root else nil

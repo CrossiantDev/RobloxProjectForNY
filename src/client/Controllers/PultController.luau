@@ -202,6 +202,11 @@ local _customText = ""
 
 -- Camera / observation state
 local hunt = {
+	boss = require(script.Parent.Parent.Util.BossControls).new(),
+	zoom = 1,
+	pulse = 0,
+	untilReady = 0,
+
 	id = 0,
 	retired = 0,
 	lastSent = 0,
@@ -678,6 +683,9 @@ end
 
 local function syncHunter(data: { [string]: any })
 	local id = tonumber(data.DriveId) or 0
+	if id ~= 0 then
+		hunt.untilReady = os.clock() + (tonumber(data.DriveDelay) or 0)
+	end
 	if id == hunt.id or (id ~= 0 and id == hunt.retired) then
 		return
 	end
@@ -693,6 +701,9 @@ local function syncHunter(data: { [string]: any })
 		_savedCamFov = cam.FieldOfView
 	end
 	hunt.id = id
+	hunt.zoom = 1
+	hunt.pulse = 0
+	hunt.lastStatus = ""
 	RunService:BindToRenderStep(
 		"Station66HuntControls",
 		Enum.RenderPriority.Input.Value + 1,
@@ -724,6 +735,43 @@ local function syncHunter(data: { [string]: any })
 	setExpanded(false)
 end
 
+function hunt.press()
+	local now = os.clock()
+	if
+		hunt.id ~= 0
+		and hunt.ready
+		and _snapshot
+		and _snapshot.DriveState == "Move"
+		and now >= hunt.pulse
+		and now >= hunt.untilReady
+	then
+		hunt.strike = true
+		hunt.pulse = now + 0.45
+	end
+end
+
+function hunt.updateStrike(data: { [string]: any }, now: number, swim: boolean)
+	local cd = hunt.untilReady - now
+	local busy = if data.DriveState == "Stun"
+		then "Оглушение"
+		elseif data.DriveState == "Busy" then "Атака"
+		elseif cd > 0.05 then string.format("%.1f с", cd)
+		elseif now < hunt.pulse then "Команда"
+		else nil
+	local caption = busy or (if swim then "РЫВОК" else "УДАР")
+	if _touchRig and _touchRig.IsVisible() then
+		_touchRig.SetAttack(caption, busy == nil)
+	elseif _obsBadgeLbl then
+		local text = hunt.title
+			.. "   /   R  "
+			.. caption
+			.. "   ·   Shift  шаг   ·   P  выход"
+		if _obsBadgeLbl.Text ~= text then
+			_obsBadgeLbl.Text = text
+		end
+	end
+end
+
 local function driveCamera(cam: Camera, move: Vector3, rot: CFrame)
 	local data = _snapshot
 	if not data then
@@ -744,14 +792,17 @@ local function driveCamera(cam: Camera, move: Vector3, rot: CFrame)
 		rot = CFrame.Angles(0, _freeCamYaw, 0) * CFrame.Angles(_freeCamPitch, 0, 0)
 		hunt.ray.FilterDescendantsInstances = { part.Parent }
 	end
-	local focus = part.Position + Vector3.yAxis * (if swim then 0.7 else 2.1)
-	local back = -rot.LookVector * (if swim then 12 else 9)
+	local portrait = cam.ViewportSize.X < cam.ViewportSize.Y
+	local zoom = if _touchRig and _touchRig.IsVisible() then _touchRig.GetHuntZoom() else hunt.zoom
+	local focus = part.Position + Vector3.yAxis * (if swim then 1 else 3.15)
+	local back = -rot.LookVector * (if swim then 13 elseif portrait then 12 else 10) * zoom
 	local hit = Workspace:Raycast(focus, back, hunt.ray)
 	local eye = focus
 		+ back.Unit * (if hit then math.max(0.25, hit.Distance - 0.35) else back.Magnitude)
 	cam.CFrame = CFrame.lookAt(eye, focus)
 	cam.Focus = CFrame.new(focus)
 	local now = os.clock()
+	hunt.updateStrike(data, now, swim)
 	if now - hunt.lastSent >= 0.066 then
 		local direction = CFrame.Angles(0, _freeCamYaw, 0):VectorToWorldSpace(move)
 		if not swim then
@@ -770,6 +821,7 @@ local function driveCamera(cam: Camera, move: Vector3, rot: CFrame)
 end
 
 syncTouchOverlay = function()
+	hunt.boss.refresh(_snapshot, _expanded, _layoutMode == "MobilePortrait", _camMode == "FreeCam")
 	local useTouchRig = isMobileLayout() and _camMode == "FreeCam" and not _expanded
 	if _touchRig ~= nil then
 		_touchRig.SetVisible(useTouchRig)
@@ -958,6 +1010,9 @@ local function buildDirtySignature(snap: { [string]: any }): string
 		tostring(snap.Phase),
 		tostring(snap.Paused),
 		tostring(snap.ShiftStarted),
+		tostring(snap.IsSpectatorHost),
+		tostring(snap.MonsterName),
+		tostring(hunt.boss.state(snap) ~= nil),
 		AudioController.GetHostAudioMode(),
 		_camMode,
 		tostring(_camTargetUserId or 0),
@@ -1186,6 +1241,74 @@ local function renderAudioCard(parent: Frame)
 			DialogueController.PreviewVoiceLocal("F_HELP01")
 		end
 	)
+end
+
+function hunt.shortcuts(parent: Frame, snap: { [string]: any })
+	if not snap.IsSpectatorHost then
+		return
+	end
+	local mob = isMobileLayout()
+	if snap.MonsterName then
+		local name = MONSTER_LABELS[snap.MonsterName] or "Монстр"
+		local card = makeCard(parent, "ОХОТА   /   " .. name, C_RED)
+		local btn = makeButton(
+			card,
+			if snap.Paused then "Смена на паузе" else "Взять управление",
+			UDim2.new(1, 0, 0, 48),
+			C_RED_DARK,
+			C_CREAM,
+			15,
+			function()
+				sendCmd("DRIVE_START", { Model = snap.MonsterName })
+			end
+		)
+		btn.Name = "TakeMonster"
+		btn.Interactable = not snap.Paused
+		makeAutoLabel(
+			card,
+			if mob
+				then "ШАГ ограничивает бег. ВИД меняет дистанцию. Удар работает вблизи."
+				else "WASD — движение, Shift — шаг, ПКМ — обзор, колесо — дистанция, R — удар, P — вернуть ИИ.",
+			12,
+			C_MUTED
+		)
+	elseif hunt.boss.state(snap) then
+		local card = makeCard(parent, "БОСС №66   /   РУЧНОЙ ВЫБОР", C_AMBER)
+		makeAutoLabel(
+			card,
+			"Один выбор заменяет следующую атаку. Авто возвращает обычный порядок.",
+			13,
+			C_MUTED
+		)
+		local btn = makeButton(
+			card,
+			"Атаки поверх камеры",
+			UDim2.new(1, 0, 0, 48),
+			C_AMBER,
+			C_BG,
+			14,
+			function()
+				if not _snapshot or not hunt.boss.state(_snapshot) then
+					return
+				end
+				if _camMode == "Off" or _camMode == "FreeCam" then
+					for _, p in _snapshot.Players or {} do
+						if p.Alive and not p.IsSpectator then
+							setCameraObservePlayer(p.UserId, "Follow")
+							break
+						end
+					end
+					if _camMode == "FreeCam" then
+						clearObservation()
+					end
+				end
+				hunt.boss.pin()
+				setExpanded(false)
+				updateHeaders(_snapshot)
+			end
+		)
+		btn.Name = "PinBoss"
+	end
 end
 
 local function renderOverview(parent: Frame, snap: { [string]: any })
@@ -1429,48 +1552,24 @@ end
 
 local function renderObserve(parent: Frame, snap: { [string]: any })
 	local mob = isMobileLayout()
-	local modeCard = makeCard(
-		parent,
-		"НАБЛЮДЕНИЕ (БЕЗ ТЕЛЕПОРТА ВЕДУЩЕГО)",
-		C_AMBER
-	)
+	local modeCard = makeCard(parent, "КАМЕРЫ", C_AMBER)
 	makeAutoLabel(
 		modeCard,
-		"Режим: "
-			.. _camMode
-			.. (if _camLocationId ~= nil then " · " .. _camLocationId else ""),
+		({
+			Off = "Обзор",
+			Follow = "За игроком",
+			POV = "Глазами игрока",
+			FreeCam = "Свободная камера",
+			Location = "Камера станции",
+		})[_camMode] .. (if _camLocationId ~= nil then " · " .. _camLocationId else ""),
 		if mob then 13 else 12,
 		C_CREAM,
 		FONT_HEAD
 	)
 	local mHost = if mob then makeResponsiveGrid(modeCard, 1, 48) else makeFlowRow(modeCard)
-	if snap.MonsterName then
-		local label = MONSTER_LABELS[snap.MonsterName] or "Монстр"
-		makeButton(
-			mHost,
-			"Взять управление  ·  " .. label,
-			if mob then UDim2.fromScale(1, 1) else UDim2.fromOffset(248, 40),
-			C_RED_DARK,
-			C_CREAM,
-			13,
-			function()
-				sendCmd("DRIVE_START", { Model = snap.MonsterName })
-			end
-		)
-		makeAutoLabel(
-			modeCard,
-			if mob
-				then "Джойстик — шаг и бег. Удар вблизи. Выход возвращает управление ИИ."
-				else "WASD — движение, Shift — шаг, ПКМ — обзор, R — удар, P — вернуть ИИ.",
-			13,
-			C_MUTED
-		)
-	end
 	makeButton(
 		mHost,
-		if mob
-			then "СВОБОДНАЯ КАМЕРА (ТАЧ-ДЖОЙСТИК)"
-			else "СВОБОДНАЯ КАМЕРА (FreeCam)",
+		if mob then "СВОБОДНАЯ КАМЕРА" else "СВОБОДНАЯ КАМЕРА",
 		if mob then UDim2.fromScale(1, 1) else UDim2.fromOffset(220, 34),
 		if _camMode == "FreeCam" then C_AMBER_DIM else C_GREEN_DARK,
 		C_CREAM,
@@ -1701,13 +1800,9 @@ local function renderStage(parent: Frame, snap: { [string]: any })
 		local phase = Boss66Config.Phases[detail.Phase]
 		if phase then
 			local card = makeCard(parent, "СЛЕДУЮЩАЯ АТАКА", C_RED)
+			makeAutoLabel(card, hunt.boss.summary(snap), 14, C_CREAM, FONT_HEAD)
 			local opts = makeResponsiveGrid(card, if mob then 2 else 4, 46)
-			local names: { [string]: string } = {
-				ScanSweep = "Сканирование",
-				TentacleSlam = "Удар механизма",
-				SectorSurge = "Разряд сектора",
-				[""] = "Автоматически",
-			}
+			local names = hunt.boss.names
 			local available = { "" }
 			for _, name in ipairs(phase.AttackPattern) do
 				if not table.find(available, name) then
@@ -1715,7 +1810,7 @@ local function renderStage(parent: Frame, snap: { [string]: any })
 				end
 			end
 			for _, name in ipairs(available) do
-				makeButton(
+				local button = makeButton(
 					opts,
 					names[name] or name,
 					UDim2.fromScale(1, 1),
@@ -1726,6 +1821,7 @@ local function renderStage(parent: Frame, snap: { [string]: any })
 						sendCmd("DIRECT_BOSS", { Name = name, Phase = detail.Phase })
 					end
 				)
+				button.Interactable = hunt.boss.lock(snap) == nil
 			end
 		end
 	end
@@ -1792,7 +1888,9 @@ local function renderStage(parent: Frame, snap: { [string]: any })
 				tostring(detail.RelaysDone or 0),
 				tostring(detail.RelaysNeeded or 0),
 				tostring(detail.SyncRemaining or 0),
-				tostring(detail.ActiveAttack or "—")
+				if detail.ActiveAttack == ""
+					then "—"
+					else (hunt.boss.names[detail.ActiveAttack] or "—")
 			)
 		end
 		makeAutoLabel(tCard, summary, 12, C_CREAM, FONT_MONO)
@@ -3089,6 +3187,13 @@ rebuildContent = function()
 	ll.Padding = UDim.new(0, 8)
 	ll.Parent = host
 
+	if
+		sec == "Overview"
+		or sec == "Observe"
+		or (sec == "Stage" and (_selectedStageTab == 0 or _selectedStageTab == snap.Stage))
+	then
+		hunt.shortcuts(host, snap)
+	end
 	if sec == "Overview" then
 		renderOverview(host, snap)
 	elseif sec == "Observe" then
@@ -3276,15 +3381,22 @@ updateHeaders = function(snap: { [string]: any })
 			PultConfig.LocationCameras,
 			_camLocationId,
 			if hunt.id ~= 0
-				then "ОХОТА  /  " .. hunt.title
+				then hunt.title
 				else string.format("FreeCam · %s %s", stageText, timeStr),
 			AudioController.GetHostAudioMode()
 		)
 	end
 
 	-- Bottom observation overlay when watching someone (not FreeCam on mobile, TouchCameraRig shows its own)
+	local bossVisible =
+		hunt.boss.refresh(snap, _expanded, _layoutMode == "MobilePortrait", _camMode == "FreeCam")
 	if _obsBadge ~= nil and _obsBadgeLbl ~= nil then
-		if _camMode == "Off" or _expanded or (isMobileLayout() and _camMode == "FreeCam") then
+		if
+			bossVisible
+			or _camMode == "Off"
+			or _expanded
+			or (isMobileLayout() and _camMode == "FreeCam")
+		then
 			_obsBadge.Visible = false
 		else
 			local label = if hunt.id ~= 0
@@ -3535,13 +3647,12 @@ local function buildConsoleUi()
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = playerGui
 	_gui = gui
+	hunt.boss.mount(gui, sendCmd)
 
 	-- Touch FreeCam overlay (mobile FreeCam only)
 	_touchRig = TouchCameraRig.new(gui, {
 		OnStrike = function()
-			if hunt.id ~= 0 then
-				hunt.strike = true
-			end
+			hunt.press()
 		end,
 		OnExit = function()
 			clearObservation()
@@ -4367,7 +4478,7 @@ function PultController.Start()
 			return
 		end
 		if hunt.id ~= 0 and input.KeyCode == Enum.KeyCode.R then
-			hunt.strike = true
+			hunt.press()
 			return
 		end
 		if input.KeyCode == Enum.KeyCode.P then
@@ -4395,7 +4506,11 @@ function PultController.Start()
 			_freeCamYaw -= input.Delta.X * 0.0045
 			_freeCamPitch = math.clamp(_freeCamPitch - input.Delta.Y * 0.0045, -1.45, 1.45)
 		elseif input.UserInputType == Enum.UserInputType.MouseWheel then
-			_freeCamSpeed = math.clamp(_freeCamSpeed + input.Position.Z * 6, 10, 140)
+			if hunt.id ~= 0 then
+				hunt.zoom = math.clamp(hunt.zoom - input.Position.Z * 0.1, 0.55, 1.4)
+			else
+				_freeCamSpeed = math.clamp(_freeCamSpeed + input.Position.Z * 6, 10, 140)
+			end
 		end
 	end)
 

@@ -1670,6 +1670,15 @@ function MonsterService.Destroy()
 	_trove:Clean()
 end
 
+function MonsterService.DriveStatus(): (string, number)
+	local now = RoundClock.Now()
+	if _state == "Stunned" then
+		return "Stun", math.max(0, _stunUntil - now)
+	end
+	return if _combatLock then "Busy" else "Move",
+		math.max(0, _lastAttackTime + GameConfig.MONSTER_ATTACK_COOLDOWN - now)
+end
+
 function MonsterService.DriveRoot(): BasePart?
 	return if isOnDuty() and not isWarehouseBreachActive() then _monsterRoot else nil
 end

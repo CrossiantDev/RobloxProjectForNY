@@ -28,6 +28,8 @@ export type Callbacks = {
 export type Rig = {
 	SetVisible: (visible: boolean) -> (),
 	SetHunter: (active: boolean, swim: boolean) -> (),
+	SetAttack: (text: string, ready: boolean) -> (),
+	GetHuntZoom: () -> number,
 	IsVisible: () -> boolean,
 	UpdateState: (
 		players: { PlayerChip },
@@ -115,6 +117,9 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 	trove:Add(locTrove)
 
 	local _visible = false
+	local hunting = false
+	local walkOnly = false
+	local closeView = false
 	local _locOpen = false
 	local _speedIdx = 2
 	local _fov = DEFAULT_FOV
@@ -251,6 +256,23 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 	statusLbl.Font = FONT_MONO
 	statusLbl.ZIndex = 47
 	statusLbl.Parent = root
+	local identity = Instance.new("TextLabel")
+	identity.Name = "Hunter"
+	identity.BackgroundTransparency = 1
+	identity.TextColor3 = Color3.fromHex("FFC061")
+	identity.TextSize = 13
+	identity.Font = FONT_HEAD
+	identity.TextWrapped = true
+	identity.Text = ""
+	identity.Visible = false
+	identity.LayoutOrder = 1
+	identity.ZIndex = 49
+	identity.Parent = topScroll
+	local function fitTitle()
+		identity.Size = UDim2.fromOffset(math.clamp(root.AbsoluteSize.X - 246, 76, 208), 44)
+	end
+	trove:Connect(root:GetPropertyChangedSignal("AbsoluteSize"), fitTitle)
+	fitTitle()
 	addCorner(statusLbl, 6)
 	addStroke(statusLbl, C_AMBER_DIM, 1)
 
@@ -315,6 +337,39 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 	strike.Position = UDim2.fromOffset(0, 116)
 	strike.ZIndex = 49
 	strike.Visible = false
+	strike.Name = "Strike"
+	strike.Size = UDim2.fromOffset(116, 60)
+	strike.Position = UDim2.fromOffset(0, 114)
+	strike.TextSize = 15
+	local accent = Instance.new("Frame")
+	accent.Position = UDim2.new(0.5, 0, 1, -8)
+	accent.AnchorPoint = Vector2.new(0.5, 0.5)
+	accent.Size = UDim2.fromOffset(48, 3)
+	accent.BorderSizePixel = 0
+	accent.BackgroundColor3 = C_AMBER
+	accent.ZIndex = 50
+	accent.Parent = strike
+	addCorner(accent, 2)
+	local walk = makePill(rightCluster, "ШАГ", UDim2.fromOffset(54, 48), C_PANEL, C_CREAM, 11)
+	walk.Name = "WalkOnly"
+	walk.Position = UDim2.fromOffset(0, 58)
+	walk.ZIndex = 49
+	walk.Visible = false
+	local view = makePill(rightCluster, "ВИД", UDim2.fromOffset(54, 48), C_PANEL, C_CREAM, 11)
+	view.Name = "Perspective"
+	view.Position = UDim2.fromOffset(62, 58)
+	view.ZIndex = 49
+	view.Visible = false
+	trove:Connect(walk.Activated, function()
+		walkOnly = not walkOnly
+		walk.BackgroundColor3 = if walkOnly then C_AMBER else C_PANEL
+		walk.TextColor3 = if walkOnly then C_BG else C_CREAM
+	end)
+	trove:Connect(view.Activated, function()
+		closeView = not closeView
+		view.BackgroundColor3 = if closeView then C_AMBER else C_PANEL
+		view.TextColor3 = if closeView then C_BG else C_CREAM
+	end)
 	trove:Connect(strike.Activated, callbacks.OnStrike)
 
 	local upBtn =
@@ -481,7 +536,48 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 	end)
 
 	local rig: Rig = {
+		SetAttack = function(text: string, ready: boolean)
+			if strike.Text == text and accent.Visible == ready then
+				return
+			end
+			strike.Text = text
+			strike.BackgroundColor3 = if ready
+				then Color3.fromHex("912F29")
+				else Color3.fromHex("24343F")
+			strike.TextColor3 = if ready then C_CREAM else Color3.fromHex("FFD08A")
+			accent.Visible = ready
+		end,
+		GetHuntZoom = function()
+			return if closeView then 0.70 else 1
+		end,
 		SetHunter = function(active: boolean, swim: boolean)
+			hunting = active
+			walkOnly = false
+			closeView = false
+			resetInputs()
+			walk.Visible = active
+			view.Visible = active
+			walk.TextColor3 = C_CREAM
+			view.TextColor3 = C_CREAM
+			walk.BackgroundColor3 = C_PANEL
+			view.BackgroundColor3 = C_PANEL
+			upBtn.Position = if active then UDim2.fromOffset(0, 0) else UDim2.fromOffset(62, 0)
+			downBtn.Position = if active then UDim2.fromOffset(62, 0) else UDim2.fromOffset(62, 60)
+			zoomInBtn.Visible = not active
+			zoomOutBtn.Visible = not active
+			identity.Visible = active
+			statusLbl.Visible = not active
+			topScroll.CanvasPosition = Vector2.zero
+			exitBtn.Text = if active then "Вернуть ИИ" else "X Выход"
+			pultBtn.Text = if active then "В пульт" else "ПУЛЬТ"
+			topScroll.BackgroundColor3 = if active then Color3.fromHex("0C141B") else C_BG
+			if active then
+				_fov = DEFAULT_FOV
+				identity.Text = "ОХОТА"
+				topScroll.Size = UDim2.new(1, -16, 0, 52)
+			else
+				topScroll.Size = UDim2.new(1, -16, 0, 50)
+			end
 			playersHost.Visible = not active
 			locToggleBtn.Visible = not active
 			speedBtn.Visible = not active
@@ -492,7 +588,7 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 			if active then
 				_locOpen = false
 				locStrip.Visible = false
-				statusLbl.Visible = true
+				statusLbl.Visible = false
 			end
 		end,
 		SetVisible = function(visible: boolean)
@@ -501,7 +597,7 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 			if not visible then
 				_locOpen = false
 				locStrip.Visible = false
-				statusLbl.Visible = true
+				statusLbl.Visible = not hunting
 				locToggleBtn.BackgroundColor3 = C_CARD
 				_fov = DEFAULT_FOV
 				fovLbl.Text = "FOV\n70"
@@ -522,6 +618,9 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 			audioMode: string
 		)
 			statusLbl.Text = statusText
+			if hunting then
+				identity.Text = statusText
+			end
 			if audioMode == "Silent" then
 				muteBtn.Text = "🔇"
 				muteBtn.BackgroundColor3 = C_RED_DARK
@@ -604,7 +703,8 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 
 		GetMoveVector = function(): Vector3
 			local y = (if _upHeld then 1 else 0) - (if _downHeld then 1 else 0)
-			return Vector3.new(_joyVec.X, y, _joyVec.Y)
+			local move = Vector3.new(_joyVec.X, y, _joyVec.Y)
+			return if hunting and walkOnly then move / math.max(1, move.Magnitude) * 0.55 else move
 		end,
 
 		ConsumeLookDelta = function(): Vector2

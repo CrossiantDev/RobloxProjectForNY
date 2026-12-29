@@ -1940,6 +1940,15 @@ function CabinMonsterService.Destroy()
 	_serviceTrove:Clean()
 end
 
+function CabinMonsterService.DriveStatus(): (string, number)
+	local now = RoundClock.Now()
+	if _state == "Stunned" then
+		return "Stun", math.max(0, _stunUntil - now)
+	end
+	return if _combatLock then "Busy" else "Move",
+		math.max(0, _lastAttackTime + CABIN_ATTACK_COOLDOWN - now)
+end
+
 function CabinMonsterService.DriveRoot(): BasePart?
 	return if _active then _monsterRoot else nil
 end

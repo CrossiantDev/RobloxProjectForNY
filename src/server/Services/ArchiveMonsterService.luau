@@ -1668,6 +1668,15 @@ function ArchiveMonsterService.Destroy()
 	_serviceTrove:Clean()
 end
 
+function ArchiveMonsterService.DriveStatus(): (string, number)
+	local now = RoundClock.Now()
+	if _state == "Stunned" then
+		return "Stun", math.max(0, _stunUntil - now)
+	end
+	return if _combatLock then "Busy" else "Move",
+		math.max(0, _lastAttackTime + ATTACK_COOLDOWN - now)
+end
+
 function ArchiveMonsterService.DriveRoot(): BasePart?
 	return if _active then _monsterRoot else nil
 end
