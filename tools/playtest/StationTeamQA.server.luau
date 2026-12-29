@@ -1235,19 +1235,14 @@ local function elevatorTest(list: { Player })
 			)
 		end
 
-		-- Downed + partner revive check (open spot beside alisa for clear LOS)
+		-- Verify frostbite/revive is disabled in Archive (instant death replaces DownPlayer).
 		position(max, root(alisa).CFrame * CFrame.new(3, 0, 0))
 		root(max).Anchored = false
 		task.wait(0.25)
 		revive.DownPlayer(max)
 		task.wait(0.35)
-		check(revive.IsDowned(max), "a31 max downed")
-		local rp = root(max):FindFirstChild("RevivePrompt") :: ProximityPrompt?
-		if rp then
-			holdNear(liza, rp, Vector3.new(0, 0, 2.5))
-			task.wait(0.45)
-		end
-		check(not revive.IsDowned(max), "a31 max revived by partner")
+		check(not revive.IsDowned(max), "a31 frostbite disabled in archive")
+		check(root(max):FindFirstChild("RevivePrompt") == nil, "a31 no revive prompt in archive")
 
 		-- Collect all 4 clues across the 3 players
 		for i = 1, 4 do
@@ -2106,8 +2101,13 @@ local function elevatorTest(list: { Player })
 			if pr == nil or pr.Parent == nil or not pr.Parent:IsA("BasePart") then
 				return false
 			end
-			if not pr.Enabled and string.sub(prName, 1, 15) == "PowerNodePrompt" then
-				return true
+			if not pr.Enabled then
+				if string.sub(prName, 1, 15) == "PowerNodePrompt" then
+					local idx = string.sub(prName, 17)
+					local node = bArena:FindFirstChild("PowerNode_" .. idx, true)
+					return node ~= nil and node:GetAttribute("Activated") == true
+				end
+				return false
 			end
 			if rpc(p, "WalkTo", pr.Parent.Position + Vector3.new(0, 0, 3.0)) ~= "arrived" then
 				return false
@@ -2129,6 +2129,11 @@ local function elevatorTest(list: { Player })
 		assert(eventually("full boss phase 1", 12, function()
 			return World:GetAttribute("Boss66Phase") == 1
 		end))
+		-- Phase 1: wait for intro lock to release before bots walk
+		eventually("full boss prompts ready", 14, function()
+			local pr = findBPr("PowerNodePrompt_1")
+			return pr ~= nil and pr.Enabled
+		end)
 		local lastPh = 0
 		local bDl = os.clock() + 120
 		while World:GetAttribute("Boss66Defeated") ~= true and os.clock() < bDl do
@@ -2204,7 +2209,8 @@ local function elevatorTest(list: { Player })
 				if not bWalkHold(max, "OverloadLeverPrompt") then
 					bWalkHold(alisa, "OverloadLeverPrompt")
 				end
-				local wp = os.clock() + 5.5
+				-- Phase 2->3 voice struggle runs for 12.10s before phase flips to 3.
+				local wp = os.clock() + 15.5
 				while os.clock() < wp and World:GetAttribute("Boss66Phase") == 2 do
 					bRescue(max)
 					task.wait(0.2)
@@ -2249,6 +2255,8 @@ local function elevatorTest(list: { Player })
 			"full Boss66 defeated & TrueFinale reached"
 		)
 		task.wait(1.0)
+		rpc(alisa, "FinaleEvent", { Kind = "FinaleDialogueDone" })
+		task.wait(0.6)
 		check(World:FindFirstChild("GiftBox_Dynamic_Host") == nil, "full no 4th host gift")
 		for _, gp in
 			{
@@ -2266,6 +2274,7 @@ local function elevatorTest(list: { Player })
 				task.wait(0.4)
 				check(rpc(gp.Owner, "Hold", pr) == "held", "full open gift " .. gp.Key)
 				root(gp.Owner).Anchored = false
+				rpc(gp.Owner, "FinaleEvent", { Kind = "GiftClosed", RoleKey = gp.Key })
 			end
 		end
 		task.wait(0.5)
@@ -2345,8 +2354,13 @@ local function elevatorTest(list: { Player })
 			if pr == nil or pr.Parent == nil or not pr.Parent:IsA("BasePart") then
 				return false
 			end
-			if not pr.Enabled and string.sub(promptName, 1, 15) == "PowerNodePrompt" then
-				return true
+			if not pr.Enabled then
+				if string.sub(promptName, 1, 15) == "PowerNodePrompt" then
+					local idx = string.sub(promptName, 17)
+					local node = arena:FindFirstChild("PowerNode_" .. idx, true)
+					return node ~= nil and node:GetAttribute("Activated") == true
+				end
+				return false
 			end
 			local wRes = rpc(p, "WalkTo", pr.Parent.Position + Vector3.new(0, 0, 3.0))
 			if wRes == "downed" then
@@ -2389,9 +2403,13 @@ local function elevatorTest(list: { Player })
 			check(root(p).Position.Y < -35, "boss3plus1 crew in arena " .. p.Name)
 		end
 
-		-- Phase 1: Alisa -> Node 1, Liza -> Node 2 in parallel; Max rescues or pulls Lever
+		-- Phase 1: wait for intro lock (9.85s) to release prompts, never stand idle past first attack.
+		eventually("boss3plus1 prompts ready", 14, function()
+			local pr = findPrompt("PowerNodePrompt_1")
+			return pr ~= nil and pr.Enabled
+		end)
 		local p1t = os.clock()
-		local p1Deadline = os.clock() + 55
+		local p1Deadline = os.clock() + 45
 		while World:GetAttribute("Boss66Phase") == 1 and os.clock() < p1Deadline do
 			local done1, done2 = false, false
 			task.spawn(function()
@@ -2421,11 +2439,27 @@ local function elevatorTest(list: { Player })
 				rescueIfDowned(max)
 				task.wait(0.25)
 			end
+			local st1 = require(Server.Services.Boss66Service).GetState()
+			record(
+				string.format(
+					"p1_iter d1=%s d2=%s nodes=%s stunned=%s hp=%s down=%d/%d/%d",
+					tostring(done1),
+					tostring(done2),
+					tostring(st1.NodesActive),
+					tostring(st1.Stunned),
+					tostring(st1.Hp),
+					if revive.IsDowned(alisa) then 1 else 0,
+					if revive.IsDowned(liza) then 1 else 0,
+					if revive.IsDowned(max) then 1 else 0
+				)
+			)
 			rescueIfDowned(alisa)
 			rescueIfDowned(liza)
-			if not walkHold(max, "OverloadLeverPrompt") then
-				walkHold(alisa, "OverloadLeverPrompt")
+			local levOk = walkHold(max, "OverloadLeverPrompt")
+			if not levOk then
+				levOk = walkHold(alisa, "OverloadLeverPrompt")
 			end
+			record("p1_lever=" .. tostring(levOk))
 			local wP = os.clock() + 5.0
 			while os.clock() < wP and World:GetAttribute("Boss66Phase") == 1 do
 				rescueIfDowned(max)
@@ -2437,6 +2471,13 @@ local function elevatorTest(list: { Player })
 
 		-- Phase 2: 3 relays (one per player) + 3 nodes in parallel + Lever
 		local p2t = os.clock()
+		local relayModelCount = 0
+		for ri = 1, 3 do
+			if arena:FindFirstChild("RelayToggle_" .. ri, true) ~= nil then
+				relayModelCount += 1
+			end
+		end
+		record("boss3plus1 relays_found=" .. tostring(relayModelCount))
 		for _ = 1, 5 do
 			if World:GetAttribute("Boss66Phase") ~= 2 then
 				break
@@ -2464,7 +2505,7 @@ local function elevatorTest(list: { Player })
 			if not walkHold(max, "OverloadLeverPrompt") then
 				walkHold(alisa, "OverloadLeverPrompt")
 			end
-			local wP = os.clock() + 5.5
+			local wP = os.clock() + 15.5
 			while os.clock() < wP and World:GetAttribute("Boss66Phase") == 2 do
 				rescueIfDowned(max)
 				task.wait(0.2)
@@ -2526,7 +2567,7 @@ local function elevatorTest(list: { Player })
 
 		record(
 			string.format(
-				"boss3plus1 timing intro=%.1fs p1=%.1fs p2=%.1fs p3=%.1fs outro=%.1fs fightOnly=%.1fs fromFakeGift=%.1fs downs=%d revives=%d",
+				"boss3plus1 timing intro=%.1fs p1=%.1fs p2=%.1fs p3=%.1fs outro=%.1fs fightOnly=%.1fs fromFakeGift=%.1fs downs=%d revives=%d hp=%d",
 				tIntro,
 				p1Dur,
 				p2Dur,
@@ -2535,7 +2576,8 @@ local function elevatorTest(list: { Player })
 				fightOnlyDur,
 				fromFakeGiftDur,
 				downs,
-				revives
+				revives,
+				tonumber(require(Server.Services.Boss66Service).GetState().Hp) or -1
 			)
 		)
 		record("boss3plus1 stats " .. rpc(alisa, "BossStats"))
@@ -2553,6 +2595,9 @@ local function elevatorTest(list: { Player })
 		check(string.find(hostUi, "panel=true", 1, true) ~= nil, "boss3plus1 host panel kept")
 
 		task.wait(1.0)
+		-- Unlock personal gifts by finishing KioskFinale cleanly (mirrors player closing dialog).
+		rpc(alisa, "FinaleEvent", { Kind = "FinaleDialogueDone" })
+		task.wait(0.6)
 		check(World:FindFirstChild("GiftBox_Dynamic_Host") == nil, "boss3plus1 no 4th host gift")
 		local giftPairs = {
 			{ Key = "Friend1", Owner = alisa },
@@ -2568,8 +2613,10 @@ local function elevatorTest(list: { Player })
 				position(gp.Owner, box.CFrame * CFrame.new(0, 2, 2.5))
 				task.wait(0.4)
 				check(rpc(gp.Owner, "Hold", pr) == "held", "boss3plus1 open " .. gp.Key)
+				rpc(gp.Owner, "FinaleEvent", { Kind = "GiftClosed", RoleKey = gp.Key })
 			end
 		end
+		task.wait(0.4)
 		local tf = World.Map:FindFirstChild("TrueFinaleRoom")
 		local board = if tf ~= nil then tf:FindFirstChild("TrueSummaryBoard", true) else nil
 		local sg = if board ~= nil then board:FindFirstChildOfClass("SurfaceGui") else nil

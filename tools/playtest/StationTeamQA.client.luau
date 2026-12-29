@@ -76,6 +76,7 @@ if radioState ~= nil then
 	end)
 end
 local bossAction = if names ~= nil then safeEvent(names.Events.Boss66Action) else nil
+local finaleEvent = if names ~= nil then safeEvent(names.Events.FinaleEvent) else nil
 local bossState = if names ~= nil then safeEvent(names.Events.Boss66StateChanged) else nil
 local bossAtks: { [string]: number } = {}
 local bossClawDur = -1
@@ -386,6 +387,12 @@ local function act(action: string, data: any): string
 	elseif action == "BossAction" then
 		if bossAction ~= nil then
 			bossAction:FireServer(data)
+			return "sent"
+		end
+		return "missing"
+	elseif action == "FinaleEvent" then
+		if finaleEvent ~= nil then
+			finaleEvent:FireServer(data)
 			return "sent"
 		end
 		return "missing"
