@@ -221,17 +221,23 @@ local function buildGui(playerGui: PlayerGui)
 	photo.Size = UDim2.fromScale(1, 0)
 	photo.ScaleType = Enum.ScaleType.Fit
 	photo.Parent = scroll
-	local ratio = Instance.new("UIAspectRatioConstraint")
-	ratio.AspectRatio = 4 / 5
-	ratio.DominantAxis = Enum.DominantAxis.Width
-	ratio.AspectType = Enum.AspectType.ScaleWithParentSize
-	ratio.Parent = photo
+	local closeBtn = Instance.new("TextButton")
 	local function measure()
-		local active = if paper.Visible then paper else photo
-		scroll.CanvasSize = UDim2.fromOffset(0, math.ceil(active.AbsoluteSize.Y))
+		-- Fit centers the PNG. On short landscape screens allow scrolling instead of shrinking the text.
+		local available = modal.AbsoluteSize.Y - 56
+		local imageHeight =
+			math.floor(math.min(modal.AbsoluteSize.X * 1.25, math.max(460, available)))
+		photo.Size = UDim2.new(1, 0, 0, imageHeight)
+		scroll.BackgroundTransparency = if paper.Visible then 0 else 1
+		local height = if paper.Visible then math.ceil(paper.AbsoluteSize.Y) else imageHeight
+		local inset = if paper.Visible then 0 else math.max(0, math.floor((available - height) / 2))
+		scroll.Position = UDim2.fromOffset(0, inset)
+		scroll.Size = UDim2.new(1, 0, 1, -56 - inset * 2)
+		closeBtn.Position = UDim2.new(0.5, 0, 1, -inset)
+		scroll.CanvasSize = UDim2.fromOffset(0, height)
 	end
+	_trove:Connect(modal:GetPropertyChangedSignal("AbsoluteSize"), measure)
 	_trove:Connect(paper:GetPropertyChangedSignal("AbsoluteSize"), measure)
-	_trove:Connect(photo:GetPropertyChangedSignal("AbsoluteSize"), measure)
 	local seq = 0
 	_showLetter = function(name, text, image, tail)
 		seq += 1
@@ -266,7 +272,6 @@ local function buildGui(playerGui: PlayerGui)
 		end)
 	end
 
-	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "CloseGiftButton"
 	closeBtn.AnchorPoint = Vector2.new(0.5, 1)
 	closeBtn.Position = UDim2.fromScale(0.5, 1)
