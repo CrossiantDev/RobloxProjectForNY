@@ -2298,6 +2298,1076 @@ local function elevatorTest(list: { Player })
 		record(string.format("fullrun3plus1 total_elapsed=%.1fs", os.clock() - tRun0))
 		return
 	end
+	if args.mode == "rehearsal3plus1" or args.mode == "rehearsal3plus1_part2" then
+		local tRun0 = os.clock()
+		local state = require(Server.Services.GameStateService)
+		local warehouse = require(Server.Services.WarehouseMinigameService)
+		local monster = require(Server.Services.MonsterService)
+		local cabin = require(Server.Services.CabinMinigameService)
+		local archive = require(Server.Services.ArchiveMinigameService)
+		local radio = require(Server.Services.RadioTowerMinigameService)
+		local boss = require(Server.Services.Boss66Service)
+		local finale = require(Server.Services.FinaleService)
+		local dialogue = require(Server.Services.DialogueService)
+		local revive = require(Server.Services.ReviveService)
+		local clock = require(Server.Util.RoundClock)
+		local alisa, liza, max = list[2], list[3], list[4]
+		local crew = { alisa, liza, max }
+
+		local function holdNear(p: Player, pr: ProximityPrompt, offset: Vector3?): string
+			local hostObj = pr.Parent
+			local pos: Vector3? = nil
+			if hostObj ~= nil and hostObj:IsA("Attachment") then
+				pos = hostObj.WorldPosition
+			elseif hostObj ~= nil and hostObj:IsA("BasePart") then
+				pos = hostObj.Position
+			end
+			if pos ~= nil then
+				position(p, CFrame.new(pos + (offset or Vector3.new(0, 1.5, 3))))
+				task.wait(0.3)
+			end
+			local res = rpc(p, "Hold", pr)
+			root(p).Anchored = false
+			return res
+		end
+		local function checkHostUntouched(tag: string)
+			check(
+				host:GetAttribute("IsSpectatorHost") == true
+					and (root(host).Position - home).Magnitude < 4
+					and not revive.IsDowned(host),
+				"reh " .. tag .. " host spectator untouched"
+			)
+		end
+
+		rpc(
+			host,
+			"Panel",
+			{ ActionId = "SYS_ROLE", Args = { UserId = alisa.UserId, Role = "Alisa" } }
+		)
+		rpc(
+			host,
+			"Panel",
+			{ ActionId = "SYS_ROLE", Args = { UserId = liza.UserId, Role = "Liza" } }
+		)
+		rpc(host, "Panel", { ActionId = "SYS_ROLE", Args = { UserId = max.UserId, Role = "Max" } })
+		task.wait(0.3)
+
+		-- OPEN ITEM #2: Verify FlashlightHold replicates cleanly on REMOTE client
+		alisa:SetAttribute("IsCarryingCargo", false)
+		alisa:SetAttribute("CarryingWood", false)
+		alisa:SetAttribute("CarryingFuse", false)
+		alisa:SetAttribute("FlashlightOn", true)
+		task.wait(0.55)
+		local flRemote = rpc(liza, "AnimCheck", alisa.UserId)
+		record("reh remote FlashlightHold " .. flRemote)
+		check(
+			string.find(flRemote, "ov=FlashlightHold", 1, true) ~= nil,
+			"reh OpenItem2 FlashlightHold remote replication"
+		)
+		alisa:SetAttribute("FlashlightOn", false)
+
+		if args.mode ~= "rehearsal3plus1_part2" then
+			-- === STAGE 1: WAREHOUSE + Pult life/voice interventions ===
+			state.SetPhase("Act1")
+			assert(warehouse.StartRound(alisa), "reh wh start failed")
+			assert(eventually("reh wh briefing", 15, function()
+				return World:GetAttribute("WarehouseBriefingUntil") == nil
+			end))
+			task.wait(0.3)
+			panel("S1_LIFE_MINUS")
+			task.wait(0.2)
+			check(warehouse.GetAdminState().Lives == 2, "reh pult S1_LIFE_MINUS -> 2 lives")
+			panel("S1_LIFE_PLUS")
+			task.wait(0.2)
+			check(warehouse.GetAdminState().Lives == 3, "reh pult S1_LIFE_PLUS -> 3 lives")
+			rpc(host, "Panel", { ActionId = "V_VOICE_ID", Args = { VoiceId = "F_HELP01" } })
+			task.wait(0.25)
+			local av = dialogue.GetActiveVoiceInfo()
+			check(av ~= nil and av.Id == "F_HELP01", "reh pult manual voice F_HELP01 active")
+
+			local function findWhRole(name: string): Player
+				for _, p in crew do
+					if p:GetAttribute("WarehouseRole") == name then
+						return p
+					end
+				end
+				error("reh missing wh role " .. name)
+			end
+			for _ = 1, 3 do
+				local r = findWhRole("Runner")
+				local c = findWhRole("Coordinator")
+				for _ = 1, 4 do
+					if r:GetAttribute("IsCarryingCargo") == true then
+						break
+					end
+					rpc(c, "Warehouse", { Action = "OpenDecrypt" })
+					assert(rpc(c, "Decode") == "decoded", "reh wh decode")
+					local code = rpc(c, "Field", "CrateCode")
+					monster.Stun(45)
+					local box =
+						assert(World.ActiveMinigameProps:FindFirstChild("CrateBody", true)) :: BasePart
+					local bpr = assert(box:FindFirstChildOfClass("ProximityPrompt"))
+					holdNear(r, bpr, Vector3.new(0, 1.1, 5))
+					task.wait(0.15)
+					rpc(r, "Warehouse", { Action = "SubmitCode", Code = code })
+					task.wait(0.15)
+					rpc(r, "ClampOne")
+					task.wait(0.25)
+				end
+				local drop = World.Map.Warehouse.WarehouseInteractables.CargoDropoff
+				local dpr = assert(drop:FindFirstChildOfClass("ProximityPrompt"))
+				holdNear(r, dpr, Vector3.new(0, 3, -3))
+				task.wait(3.1)
+			end
+			check(
+				eventually("reh wh done", 8, function()
+					return not warehouse.IsActive()
+						and World:GetAttribute("CompletedStage_1") == true
+				end),
+				"reh Stage 1 Warehouse PASS"
+			)
+			checkHostUntouched("after_wh")
+
+			-- === STAGE 2: CABIN (pause/resume + Pult controls; full 120s in rehearsal3plus1_cabin120) ===
+			state.SetPhase("Act2")
+			assert(cabin.StartRound(nil), "reh cabin start failed")
+			assert(eventually("reh cabin active", 18, cabin.IsActive))
+			task.wait(0.6)
+			panel("G_PAUSE")
+			assert(eventually("reh paused", 3, clock.IsPaused))
+			local tPause0 = cabin.GetAdminState().TimeLeft
+			task.wait(1.4)
+			local tPause1 = cabin.GetAdminState().TimeLeft
+			check(math.abs(tPause1 - tPause0) <= 1, "reh pult pause freezes cabin timer")
+			panel("G_PAUSE")
+			assert(eventually("reh unpaused", 3, function()
+				return not clock.IsPaused()
+			end))
+			panel("S2_CALM_CAT")
+			panel("S2_FIX_WINDOWS")
+			panel("S2_DELAY_EVENT")
+			record("reh_chain_cabin_adjust_time_used (full 120s in rehearsal3plus1_cabin120)")
+			cabin.AdjustTime(-110)
+			check(
+				eventually("reh cabin done", 16, function()
+					return not cabin.IsActive() and World:GetAttribute("CompletedStage_2") == true
+				end),
+				"reh Stage 2 Cabin PASS"
+			)
+			checkHostUntouched("after_cabin")
+
+			-- === STAGE 3: ARCHIVE ===
+			state.SetPhase("Act3")
+			assert(archive.StartRound(nil), "reh archive start failed")
+			assert(eventually("reh archive active", 18, archive.IsActive))
+			task.wait(0.5)
+			panel("S3_DISTRACT")
+			local aArena = World.Map:WaitForChild("ArchiveArena")
+			for i = 1, 4 do
+				local pr: ProximityPrompt? = nil
+				for _, d in World.ActiveMinigameProps:GetDescendants() do
+					if d:IsA("ProximityPrompt") and d.Name == "ArchiveCluePrompt_" .. i then
+						pr = d
+						break
+					end
+				end
+				if pr then
+					holdNear(crew[((i - 1) % 3) + 1], pr)
+					task.wait(0.15)
+				end
+			end
+			local exitPr: ProximityPrompt? = nil
+			for _, d in aArena.Interactables:GetDescendants() do
+				if d:IsA("ProximityPrompt") and d.Name == "ArchiveExitDoorPrompt" then
+					exitPr = d
+					break
+				end
+			end
+			if exitPr then
+				holdNear(alisa, exitPr)
+			end
+			check(
+				eventually("reh archive done", 8, function()
+					return not archive.IsActive() and World:GetAttribute("ArchiveCompleted") == true
+				end),
+				"reh Stage 3 Archive PASS"
+			)
+			local rtCode = tostring(World:GetAttribute("RadioTowerCode") or "")
+			local rtStart = World.Interactables:FindFirstChild("Start_RadioTower") :: BasePart?
+			if rtStart and #rtCode == 4 then
+				position(alisa, rtStart.CFrame * CFrame.new(0, 0, 4))
+				root(alisa).Anchored = false
+				task.wait(0.25)
+				rpc(alisa, "ArchiveAction", { Kind = "SubmitRadioCode", Code = rtCode })
+				task.wait(0.35)
+			end
+			check(World:GetAttribute("RadioTowerUnlocked") == true, "reh RadioTower unlocked")
+			checkHostUntouched("after_archive")
+		else
+			state.MarkStageCompleted(1)
+			state.MarkStageCompleted(2)
+			state.SetRadioTowerCode("6699")
+			World:SetAttribute("RadioTowerUnlocked", true)
+			state.SetPhase("Act3")
+			record("rehearsal3plus1_part2: jumped to unlocked Stage 4 Reactor")
+		end
+
+		-- === STAGE 4: REACTOR + OPEN ITEM #1 (Beacon66 remote visibility) ===
+		World:SetAttribute("ReactorLiftDuration", 0.7)
+		assert(radio.StartRound(nil), "reh reactor start failed")
+		assert(eventually("reh reactor active", 10, radio.IsActive))
+		task.wait(0.5)
+		local rArena = World.Map:WaitForChild("RadioTowerArena")
+		rpc(alisa, "RadioAction", { Kind = "SitConsole", Post = 1 })
+		task.wait(0.2)
+		local function rehBoard(zId: string)
+			local pr =
+				rArena.RuntimeLiftPortals["LiftBarrier_" .. zId]["BoardLift_" .. zId] :: ProximityPrompt
+			holdNear(liza, pr)
+			holdNear(max, pr)
+			assert(eventually("reh in " .. zId, 12, function()
+				return liza:GetAttribute("ReactorSubZone") == zId
+					and max:GetAttribute("ReactorSubZone") == zId
+			end))
+			task.wait(0.5)
+		end
+		rehBoard("Zone2_Boiler")
+		for _ = 1, 2 do
+			if liza:GetAttribute("ReactorSubZone") ~= "Zone2_Boiler" then
+				break
+			end
+			for i = 1, 4 do
+				local w = if i % 2 == 1 then liza else max
+				for _, d in rArena.Zone2_Boiler.BoilerValves:GetDescendants() do
+					if d:IsA("ProximityPrompt") and d.Name == "BoilerTask_" .. i and d.Enabled then
+						radio.StunActiveMonster(15)
+						holdNear(w, d)
+						rpc(w, "RadioAction", { Kind = "CompleteRepair" })
+						task.wait(0.25)
+						break
+					end
+				end
+			end
+		end
+		assert(eventually("reh boiler evac", 12, function()
+			return liza:GetAttribute("ReactorSubZone") == "Zone0_Hub"
+		end))
+		rehBoard("Zone1_Cooling")
+		for _ = 1, 2 do
+			if liza:GetAttribute("ReactorSubZone") ~= "Zone1_Cooling" then
+				break
+			end
+			for i = 1, 4 do
+				local w = if i % 2 == 1 then liza else max
+				local f = World:FindFirstChild("CoolingFuse_" .. i)
+				local b = World:FindFirstChild("CoolingBox_" .. i)
+				local tp = if f
+					then f:FindFirstChild("TakeCoolingFuse_" .. i, true) :: ProximityPrompt?
+					else nil
+				local ip = if b
+					then b:FindFirstChild("InsertCoolingFuse_" .. i, true) :: ProximityPrompt?
+					else nil
+				if tp and tp.Enabled and ip then
+					radio.StunActiveMonster(15)
+					holdNear(w, tp)
+					holdNear(w, ip)
+					rpc(w, "RadioAction", { Kind = "CompleteRepair" })
+					task.wait(0.25)
+				end
+			end
+		end
+		assert(eventually("reh cooling evac", 12, function()
+			return liza:GetAttribute("ReactorSubZone") == "Zone0_Hub"
+		end))
+		rehBoard("Zone3_Switchgear")
+		local beaconRes = "missing"
+		for _ = 1, 8 do
+			beaconRes = rpc(liza, "MonsterCheck", "ReactorMonster_Zone3_Switchgear")
+			if string.sub(beaconRes, 1, 2) == "OK" then
+				break
+			end
+			task.wait(0.25)
+		end
+		record("reh OpenItem1 Beacon66 " .. beaconRes)
+		check(
+			string.sub(beaconRes, 1, 2) == "OK"
+				and string.find(beaconRes, "meshes=4", 1, true) ~= nil,
+			"reh OpenItem1 Beacon66 visible on remote client"
+		)
+		liza:SetAttribute("FlashlightBattery", 20)
+		panel("S4_A1")
+		task.wait(0.25)
+		check(
+			(tonumber(liza:GetAttribute("FlashlightBattery")) or 0) >= 99,
+			"reh pult S4_A1 restored battery"
+		)
+		local tPanel = radio.GetDebugState().SwitchgearPanel
+		for _pass = 1, 2 do
+			if
+				not radio.IsActive()
+				or liza:GetAttribute("ReactorSubZone") ~= "Zone3_Switchgear"
+			then
+				break
+			end
+			local stNow = radio.GetDebugState()
+			if not stNow.SwitchgearDone.Fuse then
+				local fObj = World:FindFirstChild("ActiveReactorFuse")
+				local tfPr = if fObj
+					then fObj:FindFirstChild("TakeSwitchgearFuse", true) :: ProximityPrompt?
+					else nil
+				if tfPr and tfPr.Enabled then
+					if revive.IsDowned(liza) then
+						revive.RevivePlayer(liza)
+					end
+					radio.StunActiveMonster(12)
+					holdNear(liza, tfPr)
+				end
+				for _, d in rArena.Zone3_Switchgear.FusePanels:GetDescendants() do
+					if
+						d:IsA("ProximityPrompt")
+						and d.Name == "SwitchgearPanel_" .. tostring(tPanel)
+					then
+						if revive.IsDowned(liza) then
+							revive.RevivePlayer(liza)
+						end
+						radio.StunActiveMonster(12)
+						holdNear(liza, d)
+						rpc(liza, "RadioAction", { Kind = "CompleteRepair" })
+						task.wait(0.35)
+						break
+					end
+				end
+			end
+			for _, d in rArena.Zone3_Switchgear.FusePanels:GetDescendants() do
+				if
+					not radio.IsActive()
+					or liza:GetAttribute("ReactorSubZone") ~= "Zone3_Switchgear"
+				then
+					break
+				end
+				if
+					d:IsA("ProximityPrompt")
+					and string.sub(d.Name, 1, 16) == "SwitchgearPanel_"
+					and d.Enabled
+					and string.find(d.ActionText, "ПН%-2") == nil
+				then
+					if revive.IsDowned(max) then
+						revive.RevivePlayer(max)
+					end
+					radio.StunActiveMonster(12)
+					holdNear(max, d)
+					rpc(max, "RadioAction", { Kind = "CompleteRepair" })
+					task.wait(0.35)
+				end
+			end
+			task.wait(0.3)
+		end
+		record(
+			"reh switchDone="
+				.. game:GetService("HttpService"):JSONEncode(radio.GetDebugState().SwitchgearDone)
+		)
+		check(
+			eventually("reh reactor done", 12, function()
+				return not radio.IsActive() and World:GetAttribute("CompletedStage_3") == true
+			end),
+			"reh Stage 4 Reactor PASS"
+		)
+		World:SetAttribute("ReactorLiftDuration", nil)
+		checkHostUntouched("after_reactor")
+		if args.mode == "rehearsal3plus1_part2" then
+			record(string.format("rehearsal3plus1_part2 total_elapsed=%.1fs", os.clock() - tRun0))
+			return
+		end
+
+		-- === FALSE FINALE -> TRAP -> BOSS P1/P2/P3 -> TRUE FINALE -> STAGGERED CARDS ===
+		panel("G_FINALE_NOW")
+		assert(eventually("reh finale room", 6, function()
+			return World:GetAttribute("FinaleActive") == true
+		end))
+		task.wait(0.4)
+		local bArena = World:WaitForChild("Map"):WaitForChild("BossArena66")
+		local function findBPr(name: string): ProximityPrompt?
+			for _, d in ipairs(bArena:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Name == name then
+					return d
+				end
+			end
+			return nil
+		end
+		local function bWalkHold(p: Player, prName: string): boolean
+			if revive.IsDowned(p) then
+				return false
+			end
+			local pr = findBPr(prName)
+			if pr == nil or pr.Parent == nil or not pr.Parent:IsA("BasePart") or not pr.Enabled then
+				return false
+			end
+			if rpc(p, "WalkTo", pr.Parent.Position + Vector3.new(0, 0, 3.0)) ~= "arrived" then
+				return false
+			end
+			return rpc(p, "Hold", pr) == "held"
+		end
+		rpc(alisa, "BossAction", { Kind = "FireFakeGift" })
+		assert(eventually("reh boss phase 1", 12, function()
+			return World:GetAttribute("Boss66Phase") == 1
+		end))
+		eventually("reh boss prompts ready", 14, function()
+			local pr = findBPr("PowerNodePrompt_1")
+			return pr ~= nil and pr.Enabled
+		end)
+		panel("S5_DELAY_ATTACK")
+		local bDl = os.clock() + 85
+		while World:GetAttribute("Boss66Defeated") ~= true and os.clock() < bDl do
+			local ph = World:GetAttribute("Boss66Phase")
+			if ph == 1 then
+				local d1, d2 = false, false
+				task.spawn(function()
+					d1 = bWalkHold(alisa, "PowerNodePrompt_1")
+				end)
+				task.spawn(function()
+					d2 = bWalkHold(liza, "PowerNodePrompt_2")
+				end)
+				local w = os.clock() + 10
+				while
+					os.clock() < w
+					and (not d1 or not d2)
+					and World:GetAttribute("Boss66Phase") == 1
+				do
+					task.wait(0.2)
+				end
+				if not bWalkHold(max, "OverloadLeverPrompt") then
+					bWalkHold(alisa, "OverloadLeverPrompt")
+				end
+				task.wait(3.8)
+			elseif ph == 2 then
+				rpc(alisa, "BossAction", { Kind = "ToggleRelay", Index = 1 })
+				rpc(liza, "BossAction", { Kind = "ToggleRelay", Index = 2 })
+				rpc(max, "BossAction", { Kind = "ToggleRelay", Index = 3 })
+				task.wait(0.3)
+				local d1, d2, d3 = false, false, false
+				task.spawn(function()
+					d1 = bWalkHold(alisa, "PowerNodePrompt_1")
+				end)
+				task.spawn(function()
+					d2 = bWalkHold(liza, "PowerNodePrompt_2")
+				end)
+				task.spawn(function()
+					d3 = bWalkHold(max, "PowerNodePrompt_3")
+				end)
+				local w = os.clock() + 10
+				while
+					os.clock() < w
+					and (not d1 or not d2 or not d3)
+					and World:GetAttribute("Boss66Phase") == 2
+				do
+					task.wait(0.2)
+				end
+				if not bWalkHold(max, "OverloadLeverPrompt") then
+					bWalkHold(alisa, "OverloadLeverPrompt")
+				end
+				local wp = os.clock() + 15.0
+				while os.clock() < wp and World:GetAttribute("Boss66Phase") == 2 do
+					task.wait(0.25)
+				end
+			elseif ph == 3 then
+				local d1, d2, d3 = false, false, false
+				task.spawn(function()
+					d1 = bWalkHold(alisa, "PowerNodePrompt_1")
+				end)
+				task.spawn(function()
+					d2 = bWalkHold(liza, "PowerNodePrompt_2")
+				end)
+				task.spawn(function()
+					d3 = bWalkHold(max, "PowerNodePrompt_3")
+				end)
+				local w = os.clock() + 10
+				while
+					os.clock() < w
+					and (not d1 or not d2 or not d3)
+					and World:GetAttribute("Boss66Phase") == 3
+				do
+					task.wait(0.2)
+				end
+				if not bWalkHold(max, "OverloadLeverPrompt") then
+					bWalkHold(alisa, "OverloadLeverPrompt")
+				end
+				local wp = os.clock() + 6.0
+				while os.clock() < wp and World:GetAttribute("Boss66Defeated") ~= true do
+					task.wait(0.2)
+				end
+			end
+			task.wait(0.25)
+		end
+		check(
+			eventually("reh true finale", 20, function()
+				return World:GetAttribute("Boss66Defeated") == true
+					and World:GetAttribute("TrueFinaleActive") == true
+			end),
+			"reh Boss66 defeated & TrueFinale reached"
+		)
+		task.wait(0.8)
+		rpc(alisa, "FinaleEvent", { Kind = "FinaleDialogueDone" })
+		task.wait(0.4)
+		check(World:FindFirstChild("GiftBox_Dynamic_Host") == nil, "reh no 4th host gift")
+		local giftPairs = {
+			{ Key = "Friend1", Owner = alisa },
+			{ Key = "Friend2", Owner = liza },
+			{ Key = "Friend3", Owner = max },
+		}
+		for idx, gp in ipairs(giftPairs) do
+			local m = World:FindFirstChild("GiftBox_Dynamic_" .. gp.Key)
+			local box = if m then m:FindFirstChild("Box") else nil
+			local pr = if box then box:FindFirstChildOfClass("ProximityPrompt") else nil
+			if box and box:IsA("BasePart") and pr then
+				position(gp.Owner, box.CFrame * CFrame.new(0, 2, 2.5))
+				task.wait(0.3)
+				rpc(gp.Owner, "Hold", pr)
+				root(gp.Owner).Anchored = false
+				rpc(gp.Owner, "FinaleEvent", { Kind = "GiftClosed", RoleKey = gp.Key })
+				task.wait(0.3)
+				local fSt = finale.GetAdminState()
+				if idx < 3 then
+					check(
+						fSt.SaluteTriggered == false,
+						"reh staggered card " .. idx .. "/3 waits for remaining readers"
+					)
+				else
+					check(
+						fSt.SaluteTriggered == true,
+						"reh staggered card 3/3 triggers F_FN09 + salute"
+					)
+				end
+			end
+		end
+		check(boss.IsCompleted(), "reh Boss66 completed flag true")
+		checkHostUntouched("final")
+		record(string.format("rehearsal3plus1 total_elapsed=%.1fs", os.clock() - tRun0))
+		return
+	end
+	if args.mode == "rehearsal3plus1_boss_finale" then
+		local tRun0 = os.clock()
+		local boss = require(Server.Services.Boss66Service)
+		local finale = require(Server.Services.FinaleService)
+		local revive = require(Server.Services.ReviveService)
+		local alisa, liza, max = list[2], list[3], list[4]
+		local crew = { alisa, liza, max }
+		rpc(
+			host,
+			"Panel",
+			{ ActionId = "SYS_ROLE", Args = { UserId = alisa.UserId, Role = "Alisa" } }
+		)
+		rpc(
+			host,
+			"Panel",
+			{ ActionId = "SYS_ROLE", Args = { UserId = liza.UserId, Role = "Liza" } }
+		)
+		rpc(host, "Panel", { ActionId = "SYS_ROLE", Args = { UserId = max.UserId, Role = "Max" } })
+		task.wait(0.3)
+		panel("G_FINALE_NOW")
+		assert(eventually("bf finale room", 6, function()
+			return World:GetAttribute("FinaleActive") == true
+		end))
+		task.wait(0.4)
+		local bArena = World:WaitForChild("Map"):WaitForChild("BossArena66")
+		local function findBPr(name: string): ProximityPrompt?
+			for _, d in ipairs(bArena:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Name == name then
+					return d
+				end
+			end
+			return nil
+		end
+		local function bWalkHold(p: Player, prName: string): boolean
+			if revive.IsDowned(p) then
+				return false
+			end
+			local pr = findBPr(prName)
+			if pr == nil or pr.Parent == nil or not pr.Parent:IsA("BasePart") or not pr.Enabled then
+				return false
+			end
+			if rpc(p, "WalkTo", pr.Parent.Position + Vector3.new(0, 0, 3.0)) ~= "arrived" then
+				return false
+			end
+			return rpc(p, "Hold", pr) == "held"
+		end
+		local function bRescue(rescuer: Player)
+			for _, mate in crew do
+				if mate ~= rescuer and revive.IsDowned(mate) then
+					local rp = root(mate):FindFirstChild("RevivePrompt") :: ProximityPrompt?
+					if rp then
+						rpc(rescuer, "WalkTo", root(mate).Position + Vector3.new(0, 0, 2.5))
+						rpc(rescuer, "Hold", rp)
+					end
+				end
+			end
+		end
+		rpc(alisa, "BossAction", { Kind = "FireFakeGift" })
+		assert(eventually("bf boss phase 1", 12, function()
+			return World:GetAttribute("Boss66Phase") == 1
+		end))
+		eventually("bf boss prompts ready", 14, function()
+			local pr = findBPr("PowerNodePrompt_1")
+			return pr ~= nil and pr.Enabled
+		end)
+		panel("S5_DELAY_ATTACK")
+		local lastPh = 0
+		local bDl = os.clock() + 125
+		local p3LogAt = 0
+		while World:GetAttribute("Boss66Defeated") ~= true and os.clock() < bDl do
+			local ph = World:GetAttribute("Boss66Phase")
+			if ph ~= lastPh then
+				lastPh = ph
+				record("bf boss phase=" .. tostring(ph))
+			end
+			if ph == 3 and os.clock() - p3LogAt >= 6 then
+				p3LogAt = os.clock()
+				local bs = boss.GetAdminState()
+				record(
+					string.format(
+						"bf p3_st hp=%s nodes=%s/%s sync=%s",
+						tostring(bs.Hp),
+						tostring(bs.NodesDone),
+						tostring(bs.NodesNeeded),
+						tostring(bs.SyncRemaining)
+					)
+				)
+			end
+			if ph == 1 then
+				local d1, d2 = false, false
+				task.spawn(function()
+					d1 = bWalkHold(alisa, "PowerNodePrompt_1")
+				end)
+				task.spawn(function()
+					d2 = bWalkHold(liza, "PowerNodePrompt_2")
+				end)
+				local w = os.clock() + 12
+				while
+					os.clock() < w
+					and (not d1 or not d2)
+					and World:GetAttribute("Boss66Phase") == 1
+				do
+					bRescue(max)
+					task.wait(0.2)
+				end
+				bRescue(alisa)
+				bRescue(liza)
+				if not bWalkHold(max, "OverloadLeverPrompt") then
+					bWalkHold(alisa, "OverloadLeverPrompt")
+				end
+				task.wait(3.8)
+			elseif ph == 2 then
+				rpc(alisa, "BossAction", { Kind = "ToggleRelay", Index = 1 })
+				rpc(liza, "BossAction", { Kind = "ToggleRelay", Index = 2 })
+				rpc(max, "BossAction", { Kind = "ToggleRelay", Index = 3 })
+				task.wait(0.3)
+				local d1, d2, d3 = false, false, false
+				task.spawn(function()
+					d1 = bWalkHold(alisa, "PowerNodePrompt_1")
+				end)
+				task.spawn(function()
+					d2 = bWalkHold(liza, "PowerNodePrompt_2")
+				end)
+				task.spawn(function()
+					d3 = bWalkHold(max, "PowerNodePrompt_3")
+				end)
+				local w = os.clock() + 12
+				while
+					os.clock() < w
+					and (not d1 or not d2 or not d3)
+					and World:GetAttribute("Boss66Phase") == 2
+				do
+					bRescue(max)
+					task.wait(0.2)
+				end
+				bRescue(alisa)
+				bRescue(liza)
+				if not bWalkHold(max, "OverloadLeverPrompt") then
+					bWalkHold(alisa, "OverloadLeverPrompt")
+				end
+				local wp = os.clock() + 15.5
+				while os.clock() < wp and World:GetAttribute("Boss66Phase") == 2 do
+					bRescue(max)
+					task.wait(0.25)
+				end
+			elseif ph == 3 then
+				local d1, d2, d3 = false, false, false
+				task.spawn(function()
+					d1 = bWalkHold(alisa, "PowerNodePrompt_1")
+				end)
+				task.spawn(function()
+					d2 = bWalkHold(liza, "PowerNodePrompt_2")
+				end)
+				task.spawn(function()
+					d3 = bWalkHold(max, "PowerNodePrompt_3")
+				end)
+				local w = os.clock() + 12
+				while
+					os.clock() < w
+					and (not d1 or not d2 or not d3)
+					and World:GetAttribute("Boss66Phase") == 3
+				do
+					bRescue(max)
+					task.wait(0.2)
+				end
+				bRescue(alisa)
+				bRescue(liza)
+				if not bWalkHold(max, "OverloadLeverPrompt") then
+					bWalkHold(alisa, "OverloadLeverPrompt")
+				end
+				local wp = os.clock() + 6.0
+				while os.clock() < wp and World:GetAttribute("Boss66Defeated") ~= true do
+					bRescue(max)
+					task.wait(0.2)
+				end
+			end
+			task.wait(0.25)
+		end
+		check(
+			eventually("bf true finale", 20, function()
+				return World:GetAttribute("Boss66Defeated") == true
+					and World:GetAttribute("TrueFinaleActive") == true
+			end),
+			"bf Boss66 defeated & TrueFinale reached"
+		)
+		task.wait(0.8)
+		rpc(alisa, "FinaleEvent", { Kind = "FinaleDialogueDone" })
+		task.wait(0.4)
+		check(World:FindFirstChild("GiftBox_Dynamic_Host") == nil, "bf no 4th host gift")
+		local giftPairs = {
+			{ Key = "Friend1", Owner = alisa },
+			{ Key = "Friend2", Owner = liza },
+			{ Key = "Friend3", Owner = max },
+		}
+		for idx, gp in ipairs(giftPairs) do
+			local m = World:FindFirstChild("GiftBox_Dynamic_" .. gp.Key)
+			local box = if m then m:FindFirstChild("Box") else nil
+			local pr = if box then box:FindFirstChildOfClass("ProximityPrompt") else nil
+			if box and box:IsA("BasePart") and pr then
+				position(gp.Owner, box.CFrame * CFrame.new(0, 2, 2.5))
+				task.wait(0.3)
+				rpc(gp.Owner, "Hold", pr)
+				root(gp.Owner).Anchored = false
+				rpc(gp.Owner, "FinaleEvent", { Kind = "GiftClosed", RoleKey = gp.Key })
+				task.wait(0.3)
+				local fSt = finale.GetAdminState()
+				if idx < 3 then
+					check(
+						fSt.SaluteTriggered == false,
+						"bf staggered card " .. idx .. "/3 waits for remaining readers"
+					)
+				else
+					check(
+						fSt.SaluteTriggered == true,
+						"bf staggered card 3/3 triggers F_FN09 + salute"
+					)
+				end
+			end
+		end
+		check(boss.IsCompleted(), "bf Boss66 completed flag true")
+		check(
+			host:GetAttribute("IsSpectatorHost") == true
+				and (root(host).Position - home).Magnitude < 4,
+			"bf host spectator untouched"
+		)
+		record(string.format("rehearsal3plus1_boss_finale total_elapsed=%.1fs", os.clock() - tRun0))
+		return
+	end
+	if args.mode == "rehearsal3plus1_cabin120" then
+		local t0 = os.clock()
+		local state = require(Server.Services.GameStateService)
+		local cabin = require(Server.Services.CabinMinigameService)
+		local revive = require(Server.Services.ReviveService)
+		local alisa, liza, max = list[2], list[3], list[4]
+		local crew = { alisa, liza, max }
+		local function holdNear(p: Player, pr: ProximityPrompt, offset: Vector3?): string
+			local hostObj = pr.Parent
+			local pos: Vector3? = if hostObj ~= nil and hostObj:IsA("Attachment")
+				then hostObj.WorldPosition
+				elseif hostObj ~= nil and hostObj:IsA("BasePart") then hostObj.Position
+				else nil
+			if pos ~= nil then
+				position(p, CFrame.new(pos + (offset or Vector3.new(0, 1.5, 3))))
+				task.wait(0.3)
+			end
+			local res = rpc(p, "Hold", pr)
+			root(p).Anchored = false
+			return res
+		end
+		local function findPrPrefix(parent: Instance, pref: string): ProximityPrompt?
+			for _, d in parent:GetDescendants() do
+				if d:IsA("ProximityPrompt") and string.sub(d.Name, 1, #pref) == pref then
+					return d
+				end
+			end
+			return nil
+		end
+		state.SetPhase("Act2")
+		assert(cabin.StartRound(nil), "c120 start failed")
+		assert(eventually("c120 active", 18, cabin.IsActive))
+		local tActive = os.clock()
+		local cArena = World.Map:WaitForChild("CabinArena")
+		local cIndoor = findPrPrefix(cArena, "CabinIndoorWoodPrompt")
+		local cFurn = findPrPrefix(cArena, "CabinFurnacePrompt")
+		local cYard = findPrPrefix(cArena, "CabinGatherWoodPrompt")
+		local radioFixes, catFeeds, winFixes = 0, 0, 0
+		local lastLogT = 0
+		local lastTimeLeft = 120
+		local dl = os.clock() + 148
+		local cAttic = findPrPrefix(cArena, "CabinAtticWoodPrompt")
+		task.spawn(function()
+			while os.clock() < dl and cabin.IsActive() do
+				local rPr = findPrPrefix(cArena, "CabinRadioPrompt")
+				if rPr and rPr.Enabled and not revive.IsDowned(alisa) then
+					holdNear(alisa, rPr)
+					radioFixes += 1
+				end
+				local cSt = cabin.GetAdminState()
+				if (cSt.Heat or 100) < 72 and cFurn and not revive.IsDowned(alisa) then
+					local wp = if cAttic and cAttic.Enabled
+						then cAttic
+						elseif cIndoor and cIndoor.Enabled then cIndoor
+						else cYard
+					if wp and wp.Enabled then
+						holdNear(alisa, wp)
+						if alisa:GetAttribute("CarryingWood") == true then
+							holdNear(alisa, cFurn)
+						end
+					end
+				end
+				task.wait(0.4)
+			end
+		end)
+		task.spawn(function()
+			while os.clock() < dl and cabin.IsActive() do
+				local cSt = cabin.GetAdminState()
+				local f1Pr = findPrPrefix(World.ActiveMinigameProps, "TakeCatFoodPrompt")
+				local f2Pr = findPrPrefix(World.ActiveMinigameProps, "FeedCatPrompt")
+				if
+					f1Pr
+					and f1Pr.Enabled
+					and f2Pr
+					and f2Pr.Enabled
+					and (cSt.CatHunger or 100) < 55
+					and not revive.IsDowned(liza)
+				then
+					holdNear(liza, f1Pr)
+					holdNear(liza, f2Pr)
+					catFeeds += 1
+				end
+				for _, m in crew do
+					if m ~= liza and revive.IsDowned(m) and not revive.IsDowned(liza) then
+						local rp = root(m):FindFirstChild("RevivePrompt") :: ProximityPrompt?
+						if rp then
+							holdNear(liza, rp, Vector3.new(0, 0, 2.5))
+						end
+					end
+				end
+				task.wait(0.45)
+			end
+		end)
+		task.spawn(function()
+			while os.clock() < dl and cabin.IsActive() do
+				if not revive.IsDowned(max) then
+					for _, d in cArena:GetDescendants() do
+						if
+							d:IsA("ProximityPrompt")
+							and string.sub(d.Name, 1, 18) == "CabinRepairPrompt_"
+							and d.Enabled
+						then
+							if max:GetAttribute("CarryingWood") ~= true then
+								local wp = if cIndoor and cIndoor.Enabled
+									then cIndoor
+									elseif cAttic and cAttic.Enabled then cAttic
+									else cYard
+								if wp and wp.Enabled then
+									holdNear(max, wp)
+								end
+							end
+							if max:GetAttribute("CarryingWood") == true then
+								local winModel = d.Parent and d.Parent.Parent
+								local inPt = if winModel ~= nil
+									then winModel:FindFirstChild("InsidePoint")
+									else nil
+								if inPt ~= nil and inPt:IsA("BasePart") then
+									position(
+										max,
+										CFrame.new(inPt.Position + Vector3.new(0, 2.2, 0))
+									)
+									task.wait(0.2)
+									rpc(max, "Hold", d)
+									root(max).Anchored = false
+								else
+									holdNear(max, d)
+								end
+								winFixes += 1
+							end
+							break
+						end
+					end
+				end
+				task.wait(0.4)
+			end
+		end)
+		while os.clock() < dl and cabin.IsActive() do
+			local cSt = cabin.GetAdminState()
+			lastTimeLeft = cSt.TimeLeft or lastTimeLeft
+			if os.clock() - lastLogT >= 15 then
+				lastLogT = os.clock()
+				record(
+					string.format(
+						"c120_tick el=%.1f left=%s heat=%s cat=%s radio=%s broken=%s",
+						os.clock() - tActive,
+						tostring(cSt.TimeLeft),
+						tostring(cSt.Heat),
+						tostring(cSt.CatHunger),
+						tostring(cSt.RadioOnline),
+						tostring(cSt.BrokenWindows)
+					)
+				)
+			end
+			task.wait(0.5)
+		end
+		local roundDur = os.clock() - tActive
+		record(
+			string.format(
+				"c120 dur=%.1fs lastLeft=%d radioFixes=%d catFeeds=%d winFixes=%d active=%s",
+				roundDur,
+				lastTimeLeft,
+				radioFixes,
+				catFeeds,
+				winFixes,
+				tostring(cabin.IsActive())
+			)
+		)
+		check(
+			not cabin.IsActive() and lastTimeLeft <= 2 and roundDur >= 115,
+			"c120 OpenItem3 genuine full 120s Cabin victory"
+		)
+		check(
+			host:GetAttribute("IsSpectatorHost") == true
+				and (root(host).Position - home).Magnitude < 4,
+			"c120 host spectator untouched"
+		)
+		record(string.format("rehearsal3plus1_cabin120 total_elapsed=%.1fs", os.clock() - t0))
+		return
+	end
+	if args.mode == "rehearsal3plus1_deaths" then
+		local t0 = os.clock()
+		local state = require(Server.Services.GameStateService)
+		local warehouse = require(Server.Services.WarehouseMinigameService)
+		local whLives = require(Server.Util.WarehouseLives)
+		local cabin = require(Server.Services.CabinMinigameService)
+		local archive = require(Server.Services.ArchiveMinigameService)
+		local archiveMonster = require(Server.Services.ArchiveMonsterService)
+		local alisa, liza, max = list[2], list[3], list[4]
+		local crew = { alisa, liza, max }
+
+		state.SetPhase("Act1")
+		assert(warehouse.StartRound(alisa), "deaths wh start")
+		assert(eventually("deaths wh briefing", 15, function()
+			return World:GetAttribute("WarehouseBriefingUntil") == nil
+		end))
+		for k = 1, 3 do
+			local runner = alisa
+			for _, p in crew do
+				if p:GetAttribute("WarehouseRole") == "Runner" then
+					runner = p
+					break
+				end
+			end
+			whLives.ReportLethal(runner, "qa_wipe_" .. tostring(k))
+			task.wait(0.8)
+		end
+		check(whLives.GetLives() == 0, "deaths wh reached 0 lives")
+		check(
+			eventually("deaths wh defeat", 12, function()
+				return not warehouse.IsActive() and World:GetAttribute("ActiveRound") == nil
+			end),
+			"deaths OpenItem4 Warehouse 0-lives wipe -> defeat"
+		)
+		assert(warehouse.StartRound(alisa), "deaths wh restart failed")
+		check(whLives.GetLives() == 3, "deaths OpenItem5 Warehouse clean restart lives=3")
+		warehouse.Abort()
+		task.wait(0.6)
+
+		state.SetPhase("Act2")
+		assert(cabin.StartRound(nil), "deaths cabin start")
+		assert(eventually("deaths cabin active", 18, cabin.IsActive))
+		task.wait(0.5)
+		cabin.KillByCold(alisa)
+		task.wait(0.4)
+		check(alisa:GetAttribute("CabinDead") == true, "deaths cabin alisa CabinDead=true")
+		rpc(host, "Panel", { ActionId = "G_REVIVE", Args = { UserId = alisa.UserId } })
+		task.wait(0.4)
+		check(alisa:GetAttribute("CabinDead") ~= true, "deaths Pult G_REVIVE resurrected CabinDead")
+		for _, p in crew do
+			cabin.KillByCold(p)
+			task.wait(0.2)
+		end
+		check(
+			eventually("deaths cabin all-dead defeat", 10, function()
+				return not cabin.IsActive() and World:GetAttribute("ActiveRound") == nil
+			end),
+			"deaths OpenItem4 Cabin last-player wipe -> defeat (host did not block)"
+		)
+		task.wait(0.5)
+		assert(cabin.StartRound(nil), "deaths cabin clean restart")
+		assert(eventually("deaths cabin restarted", 18, cabin.IsActive))
+		local allCabinClean = true
+		for _, p in crew do
+			if p:GetAttribute("CabinDead") == true then
+				allCabinClean = false
+			end
+		end
+		check(allCabinClean, "deaths OpenItem5 Cabin restart cleared CabinDead")
+		cabin.Abort()
+		task.wait(0.6)
+
+		state.SetPhase("Act3")
+		assert(archive.StartRound(nil), "deaths archive start")
+		assert(eventually("deaths archive active", 18, archive.IsActive))
+		task.wait(0.5)
+		for _, p in crew do
+			local dl = os.clock() + 8
+			while
+				p:GetAttribute("ArchiveDead") ~= true
+				and os.clock() < dl
+				and archive.IsActive()
+			do
+				local mPos = archiveMonster.GetPosition()
+				if mPos ~= nil then
+					position(p, CFrame.new(mPos + Vector3.new(0, 1.5, 2.0)))
+					root(p).Anchored = false
+					archiveMonster.ReportSound(mPos, 120, true)
+				end
+				task.wait(0.35)
+			end
+		end
+		check(
+			eventually("deaths archive all-dead defeat", 10, function()
+				return not archive.IsActive() and World:GetAttribute("ActiveRound") == nil
+			end),
+			"deaths OpenItem4 Archive last-player wipe -> defeat (host did not block)"
+		)
+		task.wait(0.5)
+		assert(archive.StartRound(nil), "deaths archive clean restart")
+		assert(eventually("deaths archive restarted", 18, archive.IsActive))
+		local allArchClean = true
+		for _, p in crew do
+			if p:GetAttribute("ArchiveDead") == true then
+				allArchClean = false
+			end
+		end
+		check(allArchClean, "deaths OpenItem5 Archive restart cleared ArchiveDead")
+		archive.Abort()
+		check(
+			host:GetAttribute("IsSpectatorHost") == true
+				and (root(host).Position - home).Magnitude < 4,
+			"deaths host spectator untouched throughout"
+		)
+		record(string.format("rehearsal3plus1_deaths total_elapsed=%.1fs", os.clock() - t0))
+		return
+	end
 	if args.mode == "boss3plus1" then
 		local arena = World:WaitForChild("Map"):WaitForChild("BossArena66")
 		local revive = require(Server.Services.ReviveService)
@@ -2868,6 +3938,11 @@ local function main()
 		or args.mode == "boss3plus1"
 		or args.mode == "boss3plus1_leave"
 		or args.mode == "fullrun3plus1"
+		or args.mode == "rehearsal3plus1"
+		or args.mode == "rehearsal3plus1_part2"
+		or args.mode == "rehearsal3plus1_boss_finale"
+		or args.mode == "rehearsal3plus1_cabin120"
+		or args.mode == "rehearsal3plus1_deaths"
 		or args.mode == "warehouse3plus1"
 		or args.mode == "cabin3plus1"
 		or args.mode == "archive3plus1"

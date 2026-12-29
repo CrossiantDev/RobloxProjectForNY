@@ -576,6 +576,35 @@ local function act(action: string, data: any): string
 			return "sent"
 		end
 		return "missing"
+	elseif action == "AnimCheck" then
+		local targetUid = tonumber(data)
+		local targetPlr = if targetUid ~= nil
+			then game:GetService("Players"):GetPlayerByUserId(targetUid)
+			else player
+		if targetPlr == nil then
+			return "missing_player"
+		end
+		local okC, ctrl = pcall(function()
+			return require(script.Parent.Controllers.PlayerAnimController)
+		end)
+		local full, ov = nil, nil
+		if okC and ctrl ~= nil and ctrl.GetActiveClip ~= nil then
+			full, ov = ctrl.GetActiveClip(targetPlr)
+		end
+		local ang = 0
+		local ch = targetPlr.Character
+		if ch ~= nil then
+			RunService.RenderStepped:Wait()
+			RunService.RenderStepped:Wait()
+			for _, d in ipairs(ch:GetDescendants()) do
+				if d:IsA("Motor6D") and d.Name == "RightShoulder" then
+					local _, rad = d.Transform:ToAxisAngle()
+					ang = math.floor(rad * 100 + 0.5) / 100
+					break
+				end
+			end
+		end
+		return string.format("OK full=%s ov=%s ang=%.2f", tostring(full), tostring(ov), ang)
 	elseif action == "MonsterCheck" then
 		local m = workspace:FindFirstChild(tostring(data))
 		if m == nil then
