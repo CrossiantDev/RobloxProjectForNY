@@ -1229,10 +1229,15 @@ local function openQuickQuip(
 	local totalHold = math.max(durationSec or 0, if clipDur > 0 then (clipDur + 0.65) else 4.2, 2.5)
 
 	if isBossPaOnlyMode() then
+		_cornerSeq += 1
+		local seq = _cornerSeq
 		_activePriority = prio
 		_activeVoiceKeep = keepAcrossTransition == true
 		showBossSubtitle(text, actor, speakerOverride, portrait, totalHold)
 		local startedDur = playVoiceClip(voiceId, cutStaticAtEnd, function()
+			if _cornerSeq ~= seq then
+				return
+			end
 			if _activePriority == prio then
 				_activePriority = 0
 			end
@@ -1240,7 +1245,14 @@ local function openQuickQuip(
 		end)
 		if startedDur == 0 then
 			_activeVoiceEndsAt = os.clock() + totalHold
-			task.delay(totalHold, playQueuedNext)
+			task.delay(totalHold, function()
+				if _cornerSeq == seq then
+					if _activePriority == prio then
+						_activePriority = 0
+					end
+					playQueuedNext()
+				end
+			end)
 		end
 		return
 	end
@@ -2115,11 +2127,15 @@ function DialogueController.Start()
 				stopActiveVoice(data.ClearQueue == true)
 				_cornerSeq += 1
 				_bossSubSeq += 1
+				_textCueSeq += 1
 				if _cornerFrame ~= nil then
 					_cornerFrame.Visible = false
 				end
 				if _bossSubFrame ~= nil then
 					_bossSubFrame.Visible = false
+				end
+				if _textCueFrame ~= nil then
+					_textCueFrame.Visible = false
 				end
 				if _isQuickQuip then
 					closeDialogue()
@@ -2130,6 +2146,9 @@ function DialogueController.Start()
 				local clipDur = VoiceAtlasConfig.GetDuration(data.VoiceId)
 				local showDur =
 					math.max(data.Duration or 0, if clipDur > 0 then (clipDur + 0.65) else 5.5)
+				_activePriority = data.Priority or 5
+				_activeVoiceKeep = data.KeepAcrossTransition == true
+				_activeVoiceEndsAt = os.clock() + showDur
 				if isBossPaOnlyMode() then
 					showBossSubtitle(data.Text, data.Actor, data.Speaker, data.Portrait, showDur)
 					playVoiceClip(data.VoiceId, data.CutStaticAtEnd, playQueuedNext)

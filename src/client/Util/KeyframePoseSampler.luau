@@ -1,19 +1,25 @@
 --!strict
 
--- Samples a KeyframeSequence directly onto R15 joints. RegisterAnimationClip is
--- Studio-only, so the same clip data must be playable without a temporary ID.
+-- Samples a KeyframeSequence directly onto R15 joints. RegisterAnimationClip /
+-- RegisterKeyframeSequence are Studio-only, so the same clip data must play
+-- directly via Motor6D.Transform in published Roblox without temporary IDs.
+
+local TweenService = game:GetService("TweenService")
 
 local KeyframePoseSampler = {}
 
 export type BoneKey = {
 	Time: number,
 	CF: CFrame,
+	EasingStyle: Enum.EasingStyle?,
+	EasingDirection: Enum.EasingDirection?,
 }
 
 export type Track = { BoneKey }
 
 export type Clip = {
 	Length: number,
+	Loop: boolean,
 	Tracks: { [string]: Track },
 }
 
@@ -38,6 +44,32 @@ local R15_JOINT_PARTS: { [string]: string } = {
 	RightAnkle = "RightFoot",
 }
 
+local function toEasingStyle(poseStyle: Enum.PoseEasingStyle): Enum.EasingStyle?
+	if poseStyle == Enum.PoseEasingStyle.Linear then
+		return Enum.EasingStyle.Linear
+	elseif poseStyle == Enum.PoseEasingStyle.Constant then
+		return nil -- handled explicitly as step
+	elseif poseStyle == Enum.PoseEasingStyle.Elastic then
+		return Enum.EasingStyle.Elastic
+	elseif poseStyle == Enum.PoseEasingStyle.Cubic then
+		return Enum.EasingStyle.Cubic
+	elseif poseStyle == Enum.PoseEasingStyle.Bounce then
+		return Enum.EasingStyle.Bounce
+	elseif poseStyle == Enum.PoseEasingStyle.CubicV2 then
+		return Enum.EasingStyle.Cubic
+	end
+	return Enum.EasingStyle.Linear
+end
+
+local function toEasingDirection(poseDir: Enum.PoseEasingDirection): Enum.EasingDirection
+	if poseDir == Enum.PoseEasingDirection.Out then
+		return Enum.EasingDirection.Out
+	elseif poseDir == Enum.PoseEasingDirection.InOut then
+		return Enum.EasingDirection.InOut
+	end
+	return Enum.EasingDirection.In
+end
+
 function KeyframePoseSampler.parse(kfs: KeyframeSequence): Clip
 	local frames = kfs:GetKeyframes()
 	table.sort(frames, function(a: Keyframe, b: Keyframe): boolean
@@ -57,13 +89,23 @@ function KeyframePoseSampler.parse(kfs: KeyframeSequence): Clip
 					track = {}
 					tracks[desc.Name] = track
 				end
-				table.insert(track, { Time = kf.Time, CF = desc.CFrame })
+				local style: Enum.EasingStyle? = toEasingStyle(desc.EasingStyle)
+				local dir: Enum.EasingDirection? = if style ~= nil
+					then toEasingDirection(desc.EasingDirection)
+					else nil
+				table.insert(track, {
+					Time = kf.Time,
+					CF = desc.CFrame,
+					EasingStyle = style,
+					EasingDirection = dir,
+				})
 			end
 		end
 	end
 
 	return {
 		Length = math.max(length, 0.04),
+		Loop = kfs.Loop,
 		Tracks = tracks,
 	}
 end
@@ -128,8 +170,20 @@ function KeyframePoseSampler.sample(keys: Track, timePos: number): CFrame
 	if span <= 0.0001 then
 		return b.CF
 	end
-	local alpha = math.clamp((timePos - a.Time) / span, 0, 1)
-	return a.CF:Lerp(b.CF, alpha)
+	if a.EasingStyle == nil and b.EasingStyle == nil then
+		-- Constant step hold
+		return a.CF
+	end
+	local rawAlpha = math.clamp((timePos - a.Time) / span, 0, 1)
+	local style = a.EasingStyle
+	if style == nil then
+		return a.CF
+	elseif style == Enum.EasingStyle.Linear then
+		return a.CF:Lerp(b.CF, rawAlpha)
+	end
+	local dir = a.EasingDirection or Enum.EasingDirection.In
+	local shaped = TweenService:GetValue(rawAlpha, style, dir)
+	return a.CF:Lerp(b.CF, shaped)
 end
 
 function KeyframePoseSampler.collectR15Joints(
@@ -156,6 +210,29 @@ function KeyframePoseSampler.apply(joints: { [string]: Joint }, clip: Clip, time
 		local track = clip.Tracks[partName]
 		if track ~= nil and joint.Parent ~= nil then
 			joint.Transform = KeyframePoseSampler.sample(track, timePos)
+		end
+	end
+end
+
+function KeyframePoseSampler.applyBlended(
+	joints: { [string]: Joint },
+	clip: Clip,
+	timePos: number,
+	weight: number
+)
+	if weight <= 0.001 then
+		return
+	end
+	local w = math.clamp(weight, 0, 1)
+	for partName, joint in joints do
+		local track = clip.Tracks[partName]
+		if track ~= nil and joint.Parent ~= nil then
+			local target = KeyframePoseSampler.sample(track, timePos)
+			if w >= 0.999 then
+				joint.Transform = target
+			else
+				joint.Transform = joint.Transform:Lerp(target, w)
+			end
 		end
 	end
 end

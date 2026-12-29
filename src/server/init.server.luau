@@ -1,5 +1,7 @@
 --!strict
 
+local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
@@ -141,5 +143,48 @@ if startFn ~= nil then
 		return { Success = false, Message = "Миниигра пока недоступна" }
 	end
 end
+
+local HOLD_REPAIR_KEYWORDS = { "repair", "valve", "panel", "window", "clue", "furnace" }
+local _activeHoldPrompts: { [Player]: ProximityPrompt } = {}
+
+local function classifyHoldAction(prompt: ProximityPrompt): string?
+	if prompt.Name == "RevivePrompt" then
+		return "ReviveKneel"
+	end
+	local node: Instance? = prompt
+	local depth = 0
+	while node ~= nil and depth < 5 do
+		local lower = string.lower(node.Name)
+		for _, kw in ipairs(HOLD_REPAIR_KEYWORDS) do
+			if string.find(lower, kw, 1, true) ~= nil then
+				return "RepairWork"
+			end
+		end
+		node = node.Parent
+		depth += 1
+	end
+	return nil
+end
+
+ProximityPromptService.PromptButtonHoldBegan:Connect(
+	function(prompt: ProximityPrompt, player: Player)
+		local action = classifyHoldAction(prompt)
+		if action ~= nil then
+			_activeHoldPrompts[player] = prompt
+			player:SetAttribute("PlayerHoldAction", action)
+		end
+	end
+)
+ProximityPromptService.PromptButtonHoldEnded:Connect(
+	function(prompt: ProximityPrompt, player: Player)
+		if _activeHoldPrompts[player] == prompt then
+			_activeHoldPrompts[player] = nil
+			player:SetAttribute("PlayerHoldAction", nil)
+		end
+	end
+)
+Players.PlayerRemoving:Connect(function(player: Player)
+	_activeHoldPrompts[player] = nil
+end)
 
 print("[Station66 Server] Ready")

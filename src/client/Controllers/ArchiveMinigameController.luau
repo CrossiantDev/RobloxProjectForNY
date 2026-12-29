@@ -48,6 +48,8 @@ local _crouchPoseApplied = false
 local _lastCrouchToggleAt = 0
 local _aliveUserIds: { number } = {}
 local _spectateIndex = 1
+local _spectateReadyAt = 0
+local _spectateTimerSeq = 0
 local _origC0: { [Motor6D]: CFrame } = {}
 local _crouchTracksChar: Model? = nil
 local _crouchIdleTracks: { AnimationTrack } = {}
@@ -614,6 +616,10 @@ end
 local function updateSpectatorCamera()
 	local cam = Workspace.CurrentCamera
 	if cam == nil then
+		return
+	end
+	if _isDead and _isActive and os.clock() < _spectateReadyAt then
+		-- Let FinisherCamera finish uninterrupted underneath «УВОЛЕН».
 		return
 	end
 	local targets = if _isDead and _isActive then getSpectateTargets() else {}
@@ -1245,12 +1251,29 @@ local function applyState(data: { [string]: any })
 		return
 	end
 
+	local wasDead = _isDead
 	_isCrouching = data.IsCrouching == true
 	_isHiding = data.IsHiding == true
 	_isDead = data.IsDead == true
 	_hasAllyBot = data.HasAllyBot == true
 	if typeof(data.AliveUserIds) == "table" then
 		_aliveUserIds = data.AliveUserIds :: { number }
+	end
+	if _isDead and not wasDead then
+		_spectateReadyAt = os.clock() + 1.4
+		_spectateTimerSeq += 1
+		local seq = _spectateTimerSeq
+		task.delay(1.45, function()
+			if _spectateTimerSeq == seq and _isDead and _isActive then
+				updateSpectatorCamera()
+				if _spectateBar ~= nil then
+					_spectateBar.Visible = true
+				end
+			end
+		end)
+	elseif not _isDead then
+		_spectateReadyAt = 0
+		_spectateTimerSeq += 1
 	end
 	applyCrouchPose(_isCrouching and not _isHiding and not _isDead)
 	updateSpectatorCamera()
@@ -1277,7 +1300,7 @@ local function applyState(data: { [string]: any })
 	end
 
 	if _spectateBar ~= nil then
-		_spectateBar.Visible = _isDead
+		_spectateBar.Visible = _isDead and os.clock() >= _spectateReadyAt
 	end
 
 	if typeof(data.FoundSlots) == "table" then

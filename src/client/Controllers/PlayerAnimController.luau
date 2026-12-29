@@ -1,13 +1,17 @@
 --!strict
 
-local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
+-- Live-compatible R15 player animation driver. Uses KeyframePoseSampler directly
+-- on Motor6D.Transform / AnimationConstraint.Transform instead of Studio-only
+-- KeyframeSequenceProvider:RegisterKeyframeSequence. Runs for every player in
+-- the session using replicated attributes so all clients see custom poses.
+
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Trove = require(ReplicatedStorage.Packages.Trove)
+local KeyframePoseSampler = require(script.Parent.Parent.Util.KeyframePoseSampler)
 
 local PlayerAnimController = {}
 
@@ -39,28 +43,38 @@ local REPAIR_KEYWORDS = {
 
 local FADE_SECONDS = 0.18
 local SWIM_SPEED_THRESHOLD = 3
-local FULL_PRIORITY = Enum.AnimationPriority.Action3
-local OVERLAY_PRIORITY = Enum.AnimationPriority.Action2
+local RENDER_STEP_NAME = "Station66_PlayerAnimPose"
+local RENDER_PRIORITY = Enum.RenderPriority.Character.Value + 2
+
+type PlayerSlot = {
+	Player: Player,
+	Character: Model?,
+	Humanoid: Humanoid?,
+	Joints: { [string]: KeyframePoseSampler.Joint },
+	FullClip: string?,
+	FullTime: number,
+	FullWeight: number,
+	OverlayClip: string?,
+	OverlayTime: number,
+	OverlayWeight: number,
+	PrevFullClip: string?,
+	PrevFullTime: number,
+	PrevFullWeight: number,
+	PrevOverlayClip: string?,
+	PrevOverlayTime: number,
+	PrevOverlayWeight: number,
+}
 
 local _trove = Trove.new()
-local _charTrove = Trove.new()
 local _initialized = false
 local _started = false
 local _clipsLoaded = false
 
-local _animations: { [string]: Animation } = {}
-local _tracks: { [string]: AnimationTrack } = {}
-local _fullTrack: AnimationTrack? = nil
-local _fullClip: string? = nil
-local _overlayTrack: AnimationTrack? = nil
-local _overlayClip: string? = nil
+local _clips: { [string]: KeyframePoseSampler.Clip } = {}
+local _slots: { [Player]: PlayerSlot } = {}
 local _heldPrompt: ProximityPrompt? = nil
 
-local _character: Model? = nil
-local _humanoid: Humanoid? = nil
-local _animator: Animator? = nil
-
-local function loadAnimations()
+local function loadClips()
 	local okFolder, folderValue = pcall(function()
 		return ReplicatedStorage:WaitForChild("PlayerAnimations", 10)
 	end)
@@ -78,128 +92,16 @@ local function loadAnimations()
 	for _, clipName in ipairs(CLIP_NAMES) do
 		local kfs = folder:FindFirstChild(clipName)
 		if kfs ~= nil and kfs:IsA("KeyframeSequence") then
-			local okReg, contentId = pcall(function()
-				return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs)
-			end)
-			if okReg and typeof(contentId) == "string" and contentId ~= "" then
-				local animation = Instance.new("Animation")
-				animation.Name = clipName
-				animation.AnimationId = contentId
-				_animations[clipName] = animation
-				_trove:Add(animation)
+			local okParse, parsed = pcall(KeyframePoseSampler.parse, kfs)
+			if okParse and parsed ~= nil and next(parsed.Tracks) ~= nil then
+				if parsed.Loop then
+					KeyframePoseSampler.closeCycle(parsed)
+				end
+				_clips[clipName] = parsed
 			end
 		end
 	end
 	_clipsLoaded = true
-end
-
-local function clearCharacter()
-	_charTrove:Clean()
-	table.clear(_tracks)
-	_fullTrack = nil
-	_fullClip = nil
-	_overlayTrack = nil
-	_overlayClip = nil
-	_heldPrompt = nil
-	_character = nil
-	_humanoid = nil
-	_animator = nil
-end
-
-local function bindCharacter(character: Model?)
-	clearCharacter()
-	if character == nil then
-		return
-	end
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if humanoid == nil then
-		return
-	end
-	local animator = humanoid:FindFirstChildOfClass("Animator")
-	if animator == nil then
-		animator = Instance.new("Animator")
-		animator.Parent = humanoid
-	end
-	_character = character
-	_humanoid = humanoid
-	_animator = animator
-end
-
-local function ensureTrack(clipName: string, priority: Enum.AnimationPriority): AnimationTrack?
-	local existing = _tracks[clipName]
-	if existing ~= nil then
-		return existing
-	end
-	local animator = _animator
-	local animation = _animations[clipName]
-	if animator == nil or animation == nil then
-		return nil
-	end
-	local ok, track = pcall(function()
-		return animator:LoadAnimation(animation)
-	end)
-	if not ok or track == nil then
-		return nil
-	end
-	track.Looped = true
-	track.Priority = priority
-	_tracks[clipName] = track
-	local ownedTrack = track
-	_charTrove:Add(function()
-		pcall(function()
-			ownedTrack:Stop(0)
-		end)
-		pcall(function()
-			ownedTrack:Destroy()
-		end)
-	end)
-	return track
-end
-
-local function setFullClip(clipName: string?)
-	if clipName == _fullClip then
-		return
-	end
-	local previous = _fullTrack
-	if previous ~= nil then
-		previous:Stop(FADE_SECONDS)
-	end
-	_fullTrack = nil
-	_fullClip = clipName
-	if clipName == nil then
-		return
-	end
-	local track = ensureTrack(clipName, FULL_PRIORITY)
-	if track == nil then
-		return
-	end
-	track.Priority = FULL_PRIORITY
-	track.Looped = true
-	track:Play(FADE_SECONDS)
-	_fullTrack = track
-end
-
-local function setOverlayClip(clipName: string?)
-	if clipName == _overlayClip then
-		return
-	end
-	local previous = _overlayTrack
-	if previous ~= nil then
-		previous:Stop(FADE_SECONDS)
-	end
-	_overlayTrack = nil
-	_overlayClip = clipName
-	if clipName == nil then
-		return
-	end
-	local track = ensureTrack(clipName, OVERLAY_PRIORITY)
-	if track == nil then
-		return
-	end
-	track.Priority = OVERLAY_PRIORITY
-	track.Looped = true
-	track:Play(FADE_SECONDS)
-	_overlayTrack = track
 end
 
 local function isRepairPromptName(text: string): boolean
@@ -267,9 +169,13 @@ local function swimClipFor(humanoid: Humanoid): string
 	return "SwimIdle"
 end
 
-local function resolveState(): (string?, string?)
-	local player = Players.LocalPlayer
-	if player == nil then
+local function resolveStateForPlayer(
+	player: Player,
+	character: Model,
+	humanoid: Humanoid,
+	isLocal: boolean
+): (string?, string?)
+	if player:GetAttribute("IsSpectatorHost") == true then
 		return nil, nil
 	end
 	if player:GetAttribute("IsCrouching") == true then
@@ -281,18 +187,15 @@ local function resolveState(): (string?, string?)
 	then
 		return nil, nil
 	end
-
-	local character = _character
-	local humanoid = _humanoid
-	local animator = _animator
-	if character == nil or humanoid == nil or animator == nil or humanoid.Health <= 0 then
+	if
+		player:GetAttribute("ArchiveDead") == true
+		or player:GetAttribute("CabinDead") == true
+		or player:GetAttribute("IsRagdolled") == true
+	then
 		return nil, nil
 	end
-
-	local heldPrompt = _heldPrompt
-	if heldPrompt ~= nil and heldPrompt.Parent == nil then
-		_heldPrompt = nil
-		heldPrompt = nil
+	if humanoid.Health <= 0 then
+		return nil, nil
 	end
 
 	if player:GetAttribute("IsDowned") == true then
@@ -301,11 +204,24 @@ local function resolveState(): (string?, string?)
 	if player:GetAttribute("IsHiding") == true then
 		return "LockerHide", nil
 	end
-	if isRevivePrompt(heldPrompt) then
-		return "ReviveKneel", nil
+
+	if isLocal then
+		local heldPrompt = _heldPrompt
+		if heldPrompt ~= nil and heldPrompt.Parent == nil then
+			_heldPrompt = nil
+			heldPrompt = nil
+		end
+		if isRevivePrompt(heldPrompt) then
+			return "ReviveKneel", nil
+		end
+		if isRepairPrompt(heldPrompt) then
+			return "RepairWork", nil
+		end
 	end
-	if isRepairPrompt(heldPrompt) then
-		return "RepairWork", nil
+
+	local replicatedHold = player:GetAttribute("PlayerHoldAction")
+	if replicatedHold == "ReviveKneel" or replicatedHold == "RepairWork" then
+		return replicatedHold, nil
 	end
 
 	local role = player:GetAttribute("WarehouseRole")
@@ -330,13 +246,220 @@ local function resolveState(): (string?, string?)
 	return nil, nil
 end
 
-local function update()
+local function clearSlot(slot: PlayerSlot)
+	slot.Character = nil
+	slot.Humanoid = nil
+	table.clear(slot.Joints)
+	slot.FullClip = nil
+	slot.FullTime = 0
+	slot.FullWeight = 0
+	slot.OverlayClip = nil
+	slot.OverlayTime = 0
+	slot.OverlayWeight = 0
+	slot.PrevFullClip = nil
+	slot.PrevFullTime = 0
+	slot.PrevFullWeight = 0
+	slot.PrevOverlayClip = nil
+	slot.PrevOverlayTime = 0
+	slot.PrevOverlayWeight = 0
+end
+
+local function bindSlotCharacter(slot: PlayerSlot, character: Model?)
+	clearSlot(slot)
+	if character == nil then
+		return
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid == nil then
+		return
+	end
+	slot.Character = character
+	slot.Humanoid = humanoid
+	slot.Joints = KeyframePoseSampler.collectR15Joints(character, nil)
+end
+
+local function registerPlayer(player: Player)
+	if _slots[player] ~= nil then
+		return
+	end
+	local slot: PlayerSlot = {
+		Player = player,
+		Character = nil,
+		Humanoid = nil,
+		Joints = {},
+		FullClip = nil,
+		FullTime = 0,
+		FullWeight = 0,
+		OverlayClip = nil,
+		OverlayTime = 0,
+		OverlayWeight = 0,
+		PrevFullClip = nil,
+		PrevFullTime = 0,
+		PrevFullWeight = 0,
+		PrevOverlayClip = nil,
+		PrevOverlayTime = 0,
+		PrevOverlayWeight = 0,
+	}
+	_slots[player] = slot
+	_trove:Connect(player.CharacterAdded, function(char: Model)
+		bindSlotCharacter(slot, char)
+	end)
+	_trove:Connect(player.CharacterRemoving, function()
+		clearSlot(slot)
+	end)
+	bindSlotCharacter(slot, player.Character)
+end
+
+local function stepTime(clip: KeyframePoseSampler.Clip, cur: number, dt: number): number
+	if clip.Loop then
+		return (cur + dt) % clip.Length
+	end
+	return math.min(cur + dt, clip.Length)
+end
+
+local function updateSlot(slot: PlayerSlot, dt: number, paused: boolean, isLocal: boolean)
+	local player = slot.Player
+	local char = player.Character
+	if char ~= slot.Character then
+		bindSlotCharacter(slot, char)
+	end
+	local activeChar = slot.Character
+	local hum = slot.Humanoid
+	if activeChar == nil or hum == nil or activeChar.Parent == nil then
+		return
+	end
+	if next(slot.Joints) == nil then
+		slot.Joints = KeyframePoseSampler.collectR15Joints(activeChar, nil)
+		if next(slot.Joints) == nil then
+			return
+		end
+	end
+
+	local desiredFull, desiredOverlay = resolveStateForPlayer(player, activeChar, hum, isLocal)
+	if desiredFull ~= nil and _clips[desiredFull] == nil then
+		desiredFull = nil
+	end
+	if desiredOverlay ~= nil and _clips[desiredOverlay] == nil then
+		desiredOverlay = nil
+	end
+
+	local step = if paused then 0 else math.clamp(dt, 0, 0.1)
+	local fadeRate = if FADE_SECONDS > 0 then math.clamp(dt, 0, 0.1) / FADE_SECONDS else 1
+
+	if desiredFull ~= slot.FullClip then
+		if slot.FullClip ~= nil and slot.FullWeight > 0.02 then
+			slot.PrevFullClip = slot.FullClip
+			slot.PrevFullTime = slot.FullTime
+			slot.PrevFullWeight = slot.FullWeight
+		end
+		slot.FullClip = desiredFull
+		slot.FullTime = 0
+		slot.FullWeight = 0
+	end
+	if desiredOverlay ~= slot.OverlayClip then
+		if slot.OverlayClip ~= nil and slot.OverlayWeight > 0.02 then
+			slot.PrevOverlayClip = slot.OverlayClip
+			slot.PrevOverlayTime = slot.OverlayTime
+			slot.PrevOverlayWeight = slot.OverlayWeight
+		end
+		slot.OverlayClip = desiredOverlay
+		slot.OverlayTime = 0
+		slot.OverlayWeight = 0
+	end
+
+	local prevFullName = slot.PrevFullClip
+	if prevFullName ~= nil then
+		local prevClip = _clips[prevFullName]
+		slot.PrevFullWeight = math.max(0, slot.PrevFullWeight - fadeRate)
+		if prevClip == nil or slot.PrevFullWeight <= 0.001 then
+			slot.PrevFullClip = nil
+			slot.PrevFullWeight = 0
+		else
+			slot.PrevFullTime = stepTime(prevClip, slot.PrevFullTime, step)
+			KeyframePoseSampler.applyBlended(
+				slot.Joints,
+				prevClip,
+				slot.PrevFullTime,
+				slot.PrevFullWeight
+			)
+		end
+	end
+
+	local fullName = slot.FullClip
+	if fullName ~= nil then
+		local fullClip = _clips[fullName]
+		if fullClip ~= nil then
+			slot.FullTime = stepTime(fullClip, slot.FullTime, step)
+			slot.FullWeight = math.min(1, slot.FullWeight + fadeRate)
+			KeyframePoseSampler.applyBlended(slot.Joints, fullClip, slot.FullTime, slot.FullWeight)
+		end
+	end
+
+	local prevOverlayName = slot.PrevOverlayClip
+	if prevOverlayName ~= nil then
+		local prevClip = _clips[prevOverlayName]
+		slot.PrevOverlayWeight = math.max(0, slot.PrevOverlayWeight - fadeRate)
+		if prevClip == nil or slot.PrevOverlayWeight <= 0.001 then
+			slot.PrevOverlayClip = nil
+			slot.PrevOverlayWeight = 0
+		else
+			slot.PrevOverlayTime = stepTime(prevClip, slot.PrevOverlayTime, step)
+			KeyframePoseSampler.applyBlended(
+				slot.Joints,
+				prevClip,
+				slot.PrevOverlayTime,
+				slot.PrevOverlayWeight
+			)
+		end
+	end
+
+	local overlayName = slot.OverlayClip
+	if overlayName ~= nil then
+		local overlayClip = _clips[overlayName]
+		if overlayClip ~= nil then
+			slot.OverlayTime = stepTime(overlayClip, slot.OverlayTime, step)
+			slot.OverlayWeight = math.min(1, slot.OverlayWeight + fadeRate)
+			KeyframePoseSampler.applyBlended(
+				slot.Joints,
+				overlayClip,
+				slot.OverlayTime,
+				slot.OverlayWeight
+			)
+		end
+	end
+end
+
+local function update(dt: number)
 	if not _clipsLoaded then
 		return
 	end
-	local fullClip, overlayClip = resolveState()
-	setFullClip(fullClip)
-	setOverlayClip(overlayClip)
+	local paused = Workspace:GetAttribute("Paused") == true
+	local localPlayer = Players.LocalPlayer
+	for player, slot in pairs(_slots) do
+		if player.Parent ~= Players then
+			clearSlot(slot)
+			_slots[player] = nil
+		else
+			updateSlot(slot, dt, paused, player == localPlayer)
+		end
+	end
+end
+
+function PlayerAnimController.GetActiveClip(player: Player?): (string?, string?)
+	local target = player or Players.LocalPlayer
+	local slot = if target ~= nil then _slots[target] else nil
+	if slot == nil then
+		return nil, nil
+	end
+	return slot.FullClip, slot.OverlayClip
+end
+
+function PlayerAnimController.GetLoadedClipCount(): number
+	local n = 0
+	for _ in pairs(_clips) do
+		n += 1
+	end
+	return n
 end
 
 function PlayerAnimController.Init()
@@ -352,10 +475,18 @@ function PlayerAnimController.Start()
 	end
 	_started = true
 
-	local localPlayer = Players.LocalPlayer
-	_trove:Connect(RunService.RenderStepped, function(_dt: number)
-		update()
+	_trove:Connect(Players.PlayerAdded, registerPlayer)
+	_trove:Connect(Players.PlayerRemoving, function(player: Player)
+		local slot = _slots[player]
+		if slot ~= nil then
+			clearSlot(slot)
+			_slots[player] = nil
+		end
 	end)
+	for _, player in ipairs(Players:GetPlayers()) do
+		registerPlayer(player)
+	end
+
 	_trove:Connect(ProximityPromptService.PromptButtonHoldBegan, function(prompt: ProximityPrompt)
 		_heldPrompt = prompt
 	end)
@@ -364,14 +495,19 @@ function PlayerAnimController.Start()
 			_heldPrompt = nil
 		end
 	end)
-	_trove:Connect(localPlayer.CharacterAdded, function(character: Model)
-		bindCharacter(character)
-	end)
-	_trove:Connect(localPlayer.CharacterRemoving, function()
-		clearCharacter()
-	end)
-	bindCharacter(localPlayer.Character)
-	task.spawn(loadAnimations)
+
+	_trove:BindToRenderStep(RENDER_STEP_NAME, RENDER_PRIORITY, update)
+	task.spawn(loadClips)
+end
+
+function PlayerAnimController.Destroy()
+	for _, slot in pairs(_slots) do
+		clearSlot(slot)
+	end
+	table.clear(_slots)
+	_heldPrompt = nil
+	_started = false
+	_trove:Clean()
 end
 
 return PlayerAnimController

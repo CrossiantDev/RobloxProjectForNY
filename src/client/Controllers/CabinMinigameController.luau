@@ -3,6 +3,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
 local ImageFriendArt = require(ReplicatedStorage.Shared.Util.ImageFriendArt)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
@@ -52,6 +53,15 @@ local _noticeLabel: TextLabel? = nil
 local _noticeStroke: UIStroke? = nil
 local _noticeSeq = 0
 
+local _isActive = false
+local _isDead = false
+local _aliveUserIds: { number } = {}
+local _spectateIndex = 1
+local _spectateReadyAt = 0
+local _spectateTimerSeq = 0
+local _spectateBar: Frame? = nil
+local _spectateLabel: TextLabel? = nil
+
 local function addCorner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, radius)
@@ -79,6 +89,60 @@ local function showNotice(_text: string, _isAlert: boolean)
 	_noticeSeq += 1
 	if _noticeLabel ~= nil then
 		_noticeLabel.Visible = false
+	end
+end
+
+local function getSpectateTargets(): { { Name: string, Humanoid: Humanoid } }
+	local targets: { { Name: string, Humanoid: Humanoid } } = {}
+	for _, uid in ipairs(_aliveUserIds) do
+		local p = Players:GetPlayerByUserId(uid)
+		if
+			p ~= nil
+			and p ~= Players.LocalPlayer
+			and p:GetAttribute("IsSpectatorHost") ~= true
+			and p.Character ~= nil
+		then
+			local hum = p.Character:FindFirstChildOfClass("Humanoid")
+			if hum ~= nil then
+				table.insert(targets, { Name = p.DisplayName, Humanoid = hum })
+			end
+		end
+	end
+	return targets
+end
+
+local function updateSpectatorCamera()
+	local cam = Workspace.CurrentCamera
+	if cam == nil then
+		return
+	end
+	if _isDead and _isActive and os.clock() < _spectateReadyAt then
+		-- Let FinisherCamera finish uninterrupted underneath «УВОЛЕН».
+		return
+	end
+	local targets = if _isDead and _isActive then getSpectateTargets() else {}
+	if #targets == 0 then
+		if cam.CameraType == Enum.CameraType.Custom then
+			local localChar = Players.LocalPlayer.Character
+			local localHum = if localChar ~= nil
+				then localChar:FindFirstChildOfClass("Humanoid")
+				else nil
+			if localHum ~= nil and cam.CameraSubject ~= localHum then
+				cam.CameraSubject = localHum
+			end
+		end
+		return
+	end
+	if _spectateIndex > #targets or _spectateIndex < 1 then
+		_spectateIndex = 1
+	end
+	local chosen = targets[_spectateIndex]
+	if _spectateLabel ~= nil then
+		_spectateLabel.Text =
+			string.format("ВЫ ПОГИБЛИ • НАБЛЮДЕНИЕ: %s", chosen.Name)
+	end
+	if cam.CameraType == Enum.CameraType.Custom and cam.CameraSubject ~= chosen.Humanoid then
+		cam.CameraSubject = chosen.Humanoid
 	end
 end
 
@@ -345,6 +409,58 @@ local function buildGui(playerGui: PlayerGui)
 	_noticeStroke = addStroke(notice, PALETTE.Amber, 1.5)
 	addTextConstraint(notice, 11, 18)
 	_noticeLabel = notice
+
+	local specBar = Instance.new("Frame")
+	specBar.Name = "SpectateBar"
+	specBar.Visible = false
+	specBar.AnchorPoint = Vector2.new(0.5, 1)
+	specBar.Position = UDim2.fromScale(0.5, 0.94)
+	specBar.Size = UDim2.fromScale(0.54, 0.08)
+	specBar.BackgroundColor3 = PALETTE.Glass
+	specBar.BackgroundTransparency = 0.08
+	specBar.BorderSizePixel = 0
+	specBar.Parent = gui
+	addCorner(specBar, 6)
+	addStroke(specBar, PALETTE.SovietRed, 1.5)
+	_spectateBar = specBar
+
+	local specLbl = Instance.new("TextLabel")
+	specLbl.Name = "SpectateLabel"
+	specLbl.Position = UDim2.fromScale(0.03, 0.1)
+	specLbl.Size = UDim2.fromScale(0.68, 0.8)
+	specLbl.BackgroundTransparency = 1
+	specLbl.Font = Enum.Font.GothamBold
+	specLbl.TextScaled = true
+	specLbl.TextColor3 = PALETTE.CreamText
+	specLbl.TextXAlignment = Enum.TextXAlignment.Left
+	specLbl.Text = "ВЫ ПОГИБЛИ • НАБЛЮДЕНИЕ"
+	specLbl.Parent = specBar
+	addTextConstraint(specLbl, 10, 16)
+	_spectateLabel = specLbl
+
+	local nextBtn = Instance.new("TextButton")
+	nextBtn.Name = "NextTargetBtn"
+	nextBtn.Position = UDim2.fromScale(0.73, 0.14)
+	nextBtn.Size = UDim2.fromScale(0.24, 0.72)
+	nextBtn.BackgroundColor3 = PALETTE.GlassRaised
+	nextBtn.Font = Enum.Font.GothamBold
+	nextBtn.TextScaled = true
+	nextBtn.TextColor3 = PALETTE.Amber
+	nextBtn.Text = "СЛЕДУЮЩИЙ"
+	nextBtn.Parent = specBar
+	addCorner(nextBtn, 4)
+	addStroke(nextBtn, PALETTE.Amber, 1)
+	local nbConstraint = Instance.new("UITextSizeConstraint")
+	nbConstraint.MinTextSize = 9
+	nbConstraint.MaxTextSize = 14
+	nbConstraint.Parent = nextBtn
+	_trove:Connect(nextBtn.Activated, function()
+		local targets = getSpectateTargets()
+		if #targets > 0 then
+			_spectateIndex = (_spectateIndex % #targets) + 1
+			updateSpectatorCamera()
+		end
+	end)
 end
 
 local function applyState(data: { [string]: any })
@@ -376,6 +492,15 @@ local function applyState(data: { [string]: any })
 	end
 
 	if not isActive then
+		_isActive = false
+		_isDead = false
+		_spectateReadyAt = 0
+		_spectateTimerSeq += 1
+		table.clear(_aliveUserIds)
+		updateSpectatorCamera()
+		if _spectateBar ~= nil then
+			_spectateBar.Visible = false
+		end
 		if _coldBanner ~= nil then
 			_coldBanner.Visible = false
 		end
@@ -383,6 +508,33 @@ local function applyState(data: { [string]: any })
 			_catBanner.Visible = false
 		end
 		return
+	end
+
+	_isActive = true
+	local wasDead = _isDead
+	_isDead = data.IsDead == true
+	if typeof(data.AliveUserIds) == "table" then
+		_aliveUserIds = data.AliveUserIds :: { number }
+	end
+	if _isDead and not wasDead then
+		_spectateReadyAt = os.clock() + 1.4
+		_spectateTimerSeq += 1
+		local seq = _spectateTimerSeq
+		task.delay(1.45, function()
+			if _spectateTimerSeq == seq and _isDead and _isActive then
+				updateSpectatorCamera()
+				if _spectateBar ~= nil then
+					_spectateBar.Visible = true
+				end
+			end
+		end)
+	elseif not _isDead then
+		_spectateReadyAt = 0
+		_spectateTimerSeq += 1
+	end
+	updateSpectatorCamera()
+	if _spectateBar ~= nil then
+		_spectateBar.Visible = _isDead and os.clock() >= _spectateReadyAt
 	end
 
 	refreshColdBanner()

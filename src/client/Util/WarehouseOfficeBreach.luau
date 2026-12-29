@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local Config = require(ReplicatedStorage.Shared.Config.GameConfig)
 local Audio = require(script.Parent.Parent.Controllers.AudioController)
+local ListenerBlackout = require(script.Parent.ListenerBlackout)
 local Motion = require(script.Parent.ListenerMotion)
 local Set = require(script.Parent.WarehouseOfficeSet)
 
@@ -121,6 +122,7 @@ function Breach.Begin(
 	local steady = GuiService.ReducedMotionEnabled or mode == "Soft" or mode == "Off"
 	local animate = intruder(room)
 	local previous = -1
+	local blackoutShown = false
 	local retreat = room.base * cf(0, 4.22, 0.4)
 	local gate = room.passage
 	local bulb = room.alarm.Parent :: BasePart
@@ -157,6 +159,11 @@ function Breach.Begin(
 		if mode ~= "Off" then
 			cue(t, 3.13, "MonsterGrowl", 0.7, 0.87)
 			cue(t, HIT, "MonsterHit", 0.94, 0.91)
+		end
+		if not blackoutShown and t >= HIT then
+			blackoutShown = true
+			-- Keep the breach shot running to its full 6s end underneath the verdict screen.
+			ListenerBlackout.Show()
 		end
 		previous = t
 

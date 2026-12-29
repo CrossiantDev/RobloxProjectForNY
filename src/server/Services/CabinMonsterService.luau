@@ -57,6 +57,7 @@ local _monsterHumanoid: Humanoid? = nil
 local _monsterRoot: BasePart? = nil
 local _waypoints: { BasePart } = {}
 local _targetFilter: ((Player) -> boolean)? = nil
+local _onPlayerKilled: ((Player) -> ())? = nil
 local _moveGoal: Vector3? = nil
 local _moveLookTarget: Vector3? = nil
 local _allowDoors = false
@@ -243,6 +244,7 @@ local function isPlayerTargetable(player: Player): boolean
 	if
 		player:GetAttribute("IsSpectatorHost") == true
 		or player:GetAttribute("IsHiding") == true
+		or player:GetAttribute("CabinDead") == true
 		or ReviveService.IsDowned(player)
 		or ReviveService.IsImmune(player)
 	then
@@ -681,14 +683,17 @@ local function performLinekeeperFinisher(target: Player)
 				and CabinArchiveGrab.ContactClear(mModel, mRoot, char, tRoot)
 			then
 				impactApplied = true
-				tHum.Health = 1
-				ReviveService.DownPlayer(target)
 				broadcastCombat({
 					Kind = "FinisherImpact",
 					TargetUserId = target.UserId,
 					AttackerPos = mRoot.Position,
 					KnockbackVelocity = Vector3.zero,
+					Instakill = true,
+					ShowDeathScreen = true,
 				})
+				if _onPlayerKilled ~= nil then
+					_onPlayerKilled(target)
+				end
 			else
 				cancelFinisher()
 				break
@@ -701,14 +706,7 @@ local function performLinekeeperFinisher(target: Player)
 			released = true
 			if tRoot.Parent == char then
 				tRoot.Anchored = false
-				if ReviveService.IsDowned(target) then
-					RagdollService.ApplyKnockbackRagdoll(
-						target,
-						CabinArchiveGrab.ThrowVelocity(dirToVictim),
-						nil,
-						true
-					)
-				elseif tHum.Parent ~= nil then
+				if target:GetAttribute("CabinDead") ~= true and tHum.Parent ~= nil then
 					tHum.WalkSpeed = restoreWalkSpeed()
 					tHum.JumpPower = 50
 				end
@@ -721,7 +719,7 @@ local function performLinekeeperFinisher(target: Player)
 		released = true
 		if tRoot.Parent == char then
 			tRoot.Anchored = false
-			if ReviveService.IsDowned(target) then
+			if target:GetAttribute("CabinDead") ~= true and ReviveService.IsDowned(target) then
 				RagdollService.ApplyKnockbackRagdoll(target, Vector3.zero, nil, true)
 			end
 		end
@@ -823,19 +821,17 @@ local function performFinisher(target: Player)
 		and (mRoot.Position - tRoot.Position).Magnitude <= (GameConfig.MONSTER_ATTACK_RANGE + 3.2) * getRigScale()
 		and CombatGeometry.Clear(mRoot.Position, tRoot.Position, mModel, char)
 	then
-		tHum.Health = 1
-		local finisherKnockback = dirToVictim * (GameConfig.MONSTER_KNOCKBACK_SPEED * 1.45)
-			+ Vector3.new(0, GameConfig.MONSTER_KNOCKBACK_UP * 1.25, 0)
-
-		RagdollService.ApplyKnockbackRagdoll(target, finisherKnockback, nil, true)
-		ReviveService.DownPlayer(target)
-
 		broadcastCombat({
 			Kind = "FinisherImpact",
 			TargetUserId = target.UserId,
 			AttackerPos = mRoot.Position,
-			KnockbackVelocity = finisherKnockback,
+			KnockbackVelocity = Vector3.zero,
+			Instakill = true,
+			ShowDeathScreen = true,
 		})
+		if _onPlayerKilled ~= nil then
+			_onPlayerKilled(target)
+		end
 
 		local remainingAnim = math.max(0.1, finisherDur - impactDelay)
 		RoundClock.Wait(remainingAnim)
@@ -1581,7 +1577,8 @@ end
 
 function CabinMonsterService.Activate(
 	waypoints: { BasePart },
-	targetFilter: ((Player) -> boolean)?
+	targetFilter: ((Player) -> boolean)?,
+	onPlayerKilled: ((Player) -> ())?
 ): boolean
 	CabinMonsterService.Deactivate()
 
@@ -1630,6 +1627,7 @@ function CabinMonsterService.Activate(
 	_monsterRoot = root
 	_waypoints = waypoints
 	_targetFilter = targetFilter
+	_onPlayerKilled = onPlayerKilled
 	_moveGoal = nil
 	_moveLookTarget = nil
 	_allowDoors = false

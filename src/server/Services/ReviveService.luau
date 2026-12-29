@@ -123,6 +123,7 @@ local function inCurrentTeam(player: Player): boolean
 		player.Parent ~= Players
 		or player:GetAttribute("IsSpectatorHost")
 		or player:GetAttribute("ArchiveDead")
+		or player:GetAttribute("CabinDead")
 	then
 		return false
 	end
@@ -231,8 +232,10 @@ function ReviveService.RevivePlayer(player: Player)
 end
 
 function ReviveService.DownPlayer(player: Player)
-	-- The warehouse uses shared team lives instead of frostbite and rescue.
-	if Workspace:GetAttribute("ActiveRound") == "Warehouse" then
+	-- Frostbite and rescue exist only in Reactor and Boss66.
+	-- Warehouse, Cabin, and Archive use instant death + death screen + spectate.
+	local activeRound = Workspace:GetAttribute("ActiveRound")
+	if activeRound == "Warehouse" or activeRound == "Cabin" or activeRound == "Archive" then
 		return
 	end
 	if not inCurrentTeam(player) or _frozenUntil[player] or ReviveService.IsImmune(player) then

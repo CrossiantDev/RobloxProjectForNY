@@ -741,6 +741,7 @@ local function performArchivistFinisher(target: Player)
 					TargetUserId = target.UserId,
 					AttackerPos = mRoot.Position,
 					Instakill = true,
+					ShowDeathScreen = true,
 				})
 				if _onPlayerKilled ~= nil then
 					_onPlayerKilled(target)
@@ -883,6 +884,7 @@ local function performInstakill(target: Player)
 			TargetUserId = target.UserId,
 			AttackerPos = mRoot.Position,
 			Instakill = true,
+			ShowDeathScreen = true,
 		})
 
 		if _onPlayerKilled ~= nil then

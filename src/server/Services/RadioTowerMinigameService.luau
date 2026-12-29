@@ -472,6 +472,7 @@ broadcastState = function(extra: { [string]: any }?)
 				Desc = meta.Tier2.Desc,
 				Cooldown = math.max(0, _tier2ReadyAt - now),
 				MaxCooldown = meta.Tier2.Cooldown,
+				Unlocked = helperCount >= 2 or (helperCount >= 1 and #_participants >= 3),
 			},
 		}
 	end

@@ -4,7 +4,7 @@
 -- attack telegraphs (ScanSweep, TentacleSlam, SectorSurge), Phase 2 relay toggles,
 -- Phase 3 final antivirus button, and Reboot2027 festive lighting + hatch snow.
 
-local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
+local KeyframePoseSampler = require(script.Parent.Parent.Util.KeyframePoseSampler)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -63,12 +63,18 @@ local _lastPhase3Sec = -1
 local _snowAnchor: Part? = nil
 local _festivalApplied = false
 
--- Fake Gift cutscene state
+-- Fake Gift cutscene state (live-compatible KeyframePoseSampler, zero Studio-only API)
+type CutsceneActor = {
+	Char: Model,
+	Joints: { [string]: KeyframePoseSampler.Joint },
+	Clip: KeyframePoseSampler.Clip,
+	Elapsed: number,
+	Looped: boolean,
+}
 local _cutsceneTrove: any = nil
 local _cutsceneSlots: { [number]: number } = {}
-local _cutsceneTracks: { [string]: AnimationTrack } = {}
-local _cutsceneAnimCache: { [string]: Animation } = {}
-local _cutsceneAnimPending: { [string]: boolean } = {}
+local _cutsceneActors: { [string]: CutsceneActor } = {}
+local _cutsceneClipCache: { [string]: KeyframePoseSampler.Clip } = {}
 local _cutsceneCameraHijacked = false
 local _cutsceneOriginalFov: number? = nil
 
@@ -209,9 +215,9 @@ end
 
 local function moodForScreenMode(mode: string): string
 	local modes = Boss66Config.Texts.ScreenModes
-	if mode == modes.Happy2027 then
+	if mode == modes.Happy2027 or mode == modes.Dezhurny then
 		return "KioskHappy"
-	elseif mode == modes.Overloaded then
+	elseif mode == modes.Overloaded or mode == modes.Virus then
 		return "KioskGlitch"
 	elseif mode == modes.Angry then
 		return "KioskCreepy"
@@ -734,6 +740,9 @@ local function showWallBladeTelegraph(data: { [string]: any })
 end
 
 local function triggerCameraShake(intensity: number, duration: number)
+	if Players.LocalPlayer:GetAttribute("IsSpectatorHost") == true then
+		return
+	end
 	local cam = Workspace.CurrentCamera
 	if cam == nil then
 		return
@@ -1542,74 +1551,45 @@ local function sampleCutsceneCamera(t: number): (CFrame, number)
 	return cur.CFrame:Lerp(nextKey.CFrame, alpha), cur.Fov + (nextKey.Fov - cur.Fov) * alpha
 end
 
-local function getCutsceneAnimation(clipName: string): Animation?
-	local cached = _cutsceneAnimCache[clipName]
+local function getCutsceneClip(clipName: string): KeyframePoseSampler.Clip?
+	local cached = _cutsceneClipCache[clipName]
 	if cached ~= nil then
 		return cached
-	end
-	if _cutsceneAnimPending[clipName] then
-		local deadline = os.clock() + 5
-		while _cutsceneAnimPending[clipName] and os.clock() < deadline do
-			task.wait(0.02)
-		end
-		return _cutsceneAnimCache[clipName]
 	end
 	local folder = ReplicatedStorage:FindFirstChild(Boss66Config.Cutscene.AnimationsFolder)
 	local kfs = if folder ~= nil then folder:FindFirstChild(clipName) else nil
 	if kfs == nil or not kfs:IsA("KeyframeSequence") then
 		return nil
 	end
-	_cutsceneAnimPending[clipName] = true
-	local okId, registeredId = pcall(function()
-		return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs)
-	end)
-	_cutsceneAnimPending[clipName] = nil
-	if not okId or typeof(registeredId) ~= "string" or registeredId == "" then
+	local okParse, parsed = pcall(KeyframePoseSampler.parse, kfs)
+	if not okParse or parsed == nil or next(parsed.Tracks) == nil then
 		return nil
 	end
-	local anim = Instance.new("Animation")
-	anim.Name = "Boss66Cutscene_" .. clipName
-	anim.AnimationId = registeredId
-	_cutsceneAnimCache[clipName] = anim
-	return anim
-end
-
-local function getCharacterAnimator(char: Model): Animator?
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum == nil then
-		return nil
+	if parsed.Loop then
+		KeyframePoseSampler.closeCycle(parsed)
 	end
-	local animator = hum:FindFirstChildOfClass("Animator")
-	if animator == nil then
-		animator = Instance.new("Animator")
-		animator.Parent = hum
-	end
-	return animator
+	_cutsceneClipCache[clipName] = parsed
+	return parsed
 end
 
 local function stopCutsceneTrack(key: string)
-	local track = _cutsceneTracks[key]
-	if track == nil then
+	local actor = _cutsceneActors[key]
+	if actor == nil then
 		return
 	end
-	_cutsceneTracks[key] = nil
-	pcall(function()
-		if track.IsPlaying then
-			track:Stop(0)
-		end
-		track:Destroy()
-	end)
+	_cutsceneActors[key] = nil
+	KeyframePoseSampler.reset(actor.Joints)
 end
 
 local function stopCutsceneTracks()
 	local keys: { string } = {}
-	for key in pairs(_cutsceneTracks) do
+	for key in pairs(_cutsceneActors) do
 		table.insert(keys, key)
 	end
 	for _, key in ipairs(keys) do
 		stopCutsceneTrack(key)
 	end
-	table.clear(_cutsceneTracks)
+	table.clear(_cutsceneActors)
 end
 
 local function playCutsceneClip(
@@ -1617,30 +1597,52 @@ local function playCutsceneClip(
 	clipName: string,
 	looped: boolean,
 	key: string
-): AnimationTrack?
+): boolean
 	if char == nil or char.Parent == nil then
-		return nil
+		return false
 	end
-	local anim = getCutsceneAnimation(clipName)
-	if anim == nil or char.Parent == nil then
-		return nil
+	local clip = getCutsceneClip(clipName)
+	if clip == nil or char.Parent == nil then
+		return false
 	end
-	local animator = getCharacterAnimator(char)
-	if animator == nil then
-		return nil
+	local joints = KeyframePoseSampler.collectR15Joints(char, clip.Tracks)
+	if next(joints) == nil then
+		return false
 	end
 	stopCutsceneTrack(key)
-	local ok, track = pcall(function()
-		return animator:LoadAnimation(anim)
-	end)
-	if not ok or track == nil then
-		return nil
+	_cutsceneActors[key] = {
+		Char = char,
+		Joints = joints,
+		Clip = clip,
+		Elapsed = 0,
+		Looped = looped,
+	}
+	KeyframePoseSampler.apply(joints, clip, 0)
+	return true
+end
+
+local function sampleCutsceneActors(dt: number)
+	if next(_cutsceneActors) == nil then
+		return
 	end
-	track.Priority = Enum.AnimationPriority.Action4
-	track.Looped = looped
-	_cutsceneTracks[key] = track
-	track:Play(0, 1, 1)
-	return track
+	local paused = Workspace:GetAttribute("Paused") == true
+	local step = if paused then 0 else math.clamp(dt, 0, 0.1)
+	local stale: { string } = {}
+	for key, actor in pairs(_cutsceneActors) do
+		if actor.Char.Parent == nil then
+			table.insert(stale, key)
+		else
+			if actor.Looped then
+				actor.Elapsed = (actor.Elapsed + step) % actor.Clip.Length
+			else
+				actor.Elapsed = math.min(actor.Elapsed + step, actor.Clip.Length)
+			end
+			KeyframePoseSampler.apply(actor.Joints, actor.Clip, actor.Elapsed)
+		end
+	end
+	for _, key in ipairs(stale) do
+		stopCutsceneTrack(key)
+	end
 end
 
 local function restoreCutsceneCamera()
@@ -1753,11 +1755,10 @@ local function playCutsceneLand()
 		if player ~= nil and player:GetAttribute("IsSpectatorHost") ~= true then
 			local char = player.Character
 			if char ~= nil then
+				stopCutsceneTrack("fall:" .. tostring(userId))
 				local landChar = char
 				local key = "land:" .. tostring(userId)
-				task.spawn(function()
-					playCutsceneClip(landChar, landClip, false, key)
-				end)
+				playCutsceneClip(landChar, landClip, false, key)
 			end
 		end
 	end
@@ -1838,6 +1839,11 @@ local function startTrapCutscene(data: { [string]: any })
 		end
 	end
 
+	-- Drive all participating non-spectator characters on RenderStepped (after Animator)
+	trove:Connect(RunService.RenderStepped, function(dt: number)
+		sampleCutsceneActors(dt)
+	end)
+
 	for _, entry in ipairs(entries) do
 		local target = entry.Target
 		local slotIndex = entry.SlotIndex
@@ -1846,31 +1852,16 @@ local function startTrapCutscene(data: { [string]: any })
 		if clipName ~= nil and char ~= nil then
 			local slotChar = char
 			local key = "slot:" .. tostring(target.UserId)
-			task.spawn(function()
-				if _cutsceneTrove ~= trove then
-					return
-				end
-				playCutsceneClip(slotChar, clipName, false, key)
-			end)
+			playCutsceneClip(slotChar, clipName, false, key)
 		end
 	end
 
-	trove:Add(task.spawn(function()
-		for _, clipName in ipairs(cfg.SlotClips) do
-			if _cutsceneTrove ~= trove then
-				return
-			end
-			getCutsceneAnimation(clipName)
-		end
-		if _cutsceneTrove ~= trove then
-			return
-		end
-		getCutsceneAnimation(cfg.Drop.FallClip)
-		if _cutsceneTrove ~= trove then
-			return
-		end
-		getCutsceneAnimation(cfg.Drop.LandClip)
-	end))
+	-- Pre-parse Drop clips cleanly so ShaftFall/ShaftLand start with zero hitch
+	for _, clipName in ipairs(cfg.SlotClips) do
+		getCutsceneClip(clipName)
+	end
+	getCutsceneClip(cfg.Drop.FallClip)
+	getCutsceneClip(cfg.Drop.LandClip)
 
 	local now = Workspace:GetServerTimeNow()
 	local redGlitchDelay = math.max(0, markers.RedGlitch - math.max(0, now - startedAt))
@@ -1927,13 +1918,20 @@ local function handleStateEvent(payload: unknown)
 	elseif ev == "BossIntroReady" then
 		applyPhaseArenaLighting(1)
 		applyCrtMode(modes.Angry)
+		-- Keep boss visually alive during F_BS02 intro speech before first attack.
+		playBossRigAnim("ScanSweep", false, false)
+		triggerCameraShake(0.28, 0.35)
+		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.5 })
 	elseif ev == "DezhurnyBreakthrough" then
 		applyCrtMode(modes.Dezhurny)
 		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.6 })
+		playBossRigAnim("SectorSurge", false, false)
+		triggerCameraShake(0.22, 0.25)
 	elseif ev == "VirusCounterHijack" then
 		applyCrtMode(modes.Virus)
 		AudioController.PlaySfx("StaticGlitch", { VolumeScale = 0.75 })
 		playBossRigAnim("ScanSweep", false, false)
+		triggerCameraShake(0.32, 0.35)
 	elseif ev == "FightStart" or ev == "PhaseChanged" then
 		_clawSeq += 1
 		tryBindCrt()
@@ -2075,7 +2073,10 @@ local function handleStateEvent(payload: unknown)
 			if typeof(data.SegmentName) == "string" then data.SegmentName else nil
 		)
 	elseif ev == "OverloadStunStart" then
-		applyCrtMode(modes.Overloaded)
+		local mode = if typeof(data.ScreenMode) == "string"
+			then data.ScreenMode
+			else modes.Overloaded
+		applyCrtMode(mode)
 		playBossRigAnim("OverloadStun", true)
 		AudioController.PlaySfx("BossOverload", { Position = getBossOrigin(), VolumeScale = 0.95 })
 	elseif ev == "PhaseReset" or ev == "Phase3WindowExpired" then
@@ -2161,7 +2162,9 @@ function Boss66Controller.Start()
 	-- Animate canonical Kiosk sprite rows (0/1/2), glitch lines, and phase 3 countdown
 	_trove:Connect(RunService.Heartbeat, function(dt: number)
 		local modes = Boss66Config.Texts.ScreenModes
-		local isGlitch = _screenMode == modes.Glitch or _screenMode == modes.Overloaded
+		local isGlitch = _screenMode == modes.Glitch
+			or _screenMode == modes.Overloaded
+			or _screenMode == modes.Virus
 
 		-- Sprite animation row tick (faster during glitch/overload)
 		local rowPeriod = if isGlitch then 0.16 else 0.55
@@ -2215,11 +2218,7 @@ function Boss66Controller.Destroy()
 	endTrapCutscene()
 	stopCutsceneTracks()
 	table.clear(_cutsceneSlots)
-	for _, anim in pairs(_cutsceneAnimCache) do
-		anim:Destroy()
-	end
-	table.clear(_cutsceneAnimCache)
-	table.clear(_cutsceneAnimPending)
+	table.clear(_cutsceneClipCache)
 	detachCrt()
 	clearVfx()
 	if _vfxTrove ~= nil then

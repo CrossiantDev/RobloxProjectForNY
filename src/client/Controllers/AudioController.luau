@@ -600,14 +600,19 @@ function AudioController.Start()
 	local localPlayer = Players.LocalPlayer
 	AudioController.SetZoneMusic(localPlayer:GetAttribute("CurrentZone") :: string?)
 
+	local _charTrove = Trove.new()
+	_trove:Add(function()
+		_charTrove:Clean()
+	end)
 	local function bindCharacter(character: Model)
+		_charTrove:Clean()
 		_chaseOverrideUntil = 0
 		local zoneVal = localPlayer:GetAttribute("CurrentZone")
 		AudioController.SetZoneMusic(if typeof(zoneVal) == "string" then zoneVal else nil)
 
 		local hum = character:FindFirstChildOfClass("Humanoid")
 		if hum ~= nil then
-			_trove:Connect(hum.Died, function()
+			_charTrove:Connect(hum.Died, function()
 				_chaseOverrideUntil = 0
 				updateDesiredMusic()
 			end)

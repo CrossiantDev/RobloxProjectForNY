@@ -363,6 +363,7 @@ function CabinCatHazard.Start(
 				p.Parent == Players
 				and p:GetAttribute("IsSpectatorHost") ~= true
 				and p:GetAttribute("IsDowned") ~= true
+				and p:GetAttribute("CabinDead") ~= true
 			then
 				local lastKill = killedPlayers[p] or 0
 				if os.clock() - lastKill > 3.5 then

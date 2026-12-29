@@ -14,6 +14,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 
 local ArchiveMonsterService = require(script.Parent.ArchiveMonsterService)
+local CabinMinigameService = require(script.Parent.CabinMinigameService)
 local CabinMonsterService = require(script.Parent.CabinMonsterService)
 local InventoryService = require(script.Parent.InventoryService)
 local MonsterService = require(script.Parent.MonsterService)
@@ -596,7 +597,11 @@ function ItemService.Start()
 					and now >= (_thermosUntil[player] or 0)
 				then
 					if coldNow >= 99.5 then
-						ReviveService.DownPlayer(player)
+						if Workspace:GetAttribute("ActiveRound") == "Cabin" then
+							CabinMinigameService.KillByCold(player)
+						else
+							ReviveService.DownPlayer(player)
+						end
 					elseif
 						coldNow >= GameConfig.BOILER_COLD_DAMAGE_THRESHOLD
 						and now - (_lastColdDamageAt[player] or 0)
@@ -611,7 +616,11 @@ function ItemService.Start()
 							local nextHp = hum.Health - GameConfig.BOILER_COLD_DAMAGE_PER_TICK
 							if nextHp <= 1 then
 								hum.Health = 1
-								ReviveService.DownPlayer(player)
+								if Workspace:GetAttribute("ActiveRound") == "Cabin" then
+									CabinMinigameService.KillByCold(player)
+								else
+									ReviveService.DownPlayer(player)
+								end
 							else
 								hum.Health = nextHp
 							end

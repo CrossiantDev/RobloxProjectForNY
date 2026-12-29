@@ -649,6 +649,9 @@ local function handleStageAction(host: Player, actionId: string, args: { [string
 	elseif actionId == "S1_A3" then
 		local list = targets or Players:GetPlayers()
 		for _, p in ipairs(list) do
+			if p:GetAttribute("IsSpectatorHost") == true then
+				continue
+			end
 			local char = p.Character
 			local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
 			if hum ~= nil then
@@ -929,6 +932,9 @@ local function handleCommand(player: Player, payload: unknown)
 		setPaused(not RoundClock.IsPaused())
 	elseif actionId == "G_PANIC" then
 		for _, p in ipairs(Players:GetPlayers()) do
+			if p:GetAttribute("IsSpectatorHost") == true then
+				continue
+			end
 			ReviveService.RevivePlayer(p)
 			p:SetAttribute("ColdLevel", 0)
 			local char = p.Character
@@ -949,6 +955,9 @@ local function handleCommand(player: Player, payload: unknown)
 		addLog("ВСЁ ПЛОХО! Спасение команды")
 	elseif actionId == "G_TOKENS" then
 		for _, p in ipairs(Players:GetPlayers()) do
+			if p:GetAttribute("IsSpectatorHost") == true then
+				continue
+			end
 			EconomyService.AddTokens(p, 50)
 		end
 		addLog("+50 талонов всем")
@@ -1039,6 +1048,7 @@ local function handleCommand(player: Player, payload: unknown)
 				GameStateService.GetCurrentPhase() ~= "Finale"
 				or Workspace:GetAttribute("TrueFinaleActive") == true
 				or Workspace:GetAttribute("Boss66ArenaActive") == true
+				or Workspace:GetAttribute("Boss66CutsceneActive") == true
 			)
 		then
 			addLog(voiceId .. ": только в ложном финале")

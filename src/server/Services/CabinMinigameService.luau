@@ -41,6 +41,7 @@ local _initialized = false
 
 local _active = false
 local _participants: { Player } = {}
+local _deadPlayers: { [Player]: boolean } = {}
 local _carryingWood: { [Player]: boolean } = {}
 local _carryingDryWood: { [Player]: boolean } = {}
 local _carryProps: { [Player]: BasePart } = {}
@@ -161,6 +162,16 @@ local function isParticipant(player: Player): boolean
 	return false
 end
 
+local function getAliveParticipants(): { Player }
+	local alive: { Player } = {}
+	for _, p in ipairs(_participants) do
+		if p.Parent == Players and _deadPlayers[p] ~= true then
+			table.insert(alive, p)
+		end
+	end
+	return alive
+end
+
 local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 	local winSummary: { { Index: number, Boards: number, Active: boolean } } = {}
 	for _, w in ipairs(_windows) do
@@ -171,6 +182,11 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 				Active = true,
 			})
 		end
+	end
+
+	local aliveIds: { number } = {}
+	for _, p in ipairs(getAliveParticipants()) do
+		table.insert(aliveIds, p.UserId)
 	end
 
 	local timerSlow = (not _radioOnline) or (_furnaceHeat <= 0)
@@ -186,6 +202,7 @@ local function buildStatePayload(extra: { [string]: any }?): { [string]: any }
 		TimerSlowed = timerSlow,
 		FurnaceOut = _furnaceHeat <= 0,
 		Windows = winSummary,
+		AliveUserIds = aliveIds,
 	}
 	if extra ~= nil then
 		for k, v in pairs(extra) do
@@ -204,6 +221,7 @@ local function sendPlayerNotice(player: Player, notice: string)
 		return
 	end
 	local perPlayer = buildStatePayload({ Notice = notice })
+	perPlayer.IsDead = _deadPlayers[player] == true
 	perPlayer.CarryingWood = _carryingWood[player] == true
 	perPlayer.CarryingDryWood = _carryingDryWood[player] == true
 	for k, v in pairs(CabinCatHazard.GetStateForPlayer(player)) do
@@ -223,6 +241,7 @@ local function broadcastState(extra: { [string]: any }?)
 	for _, player in ipairs(_participants) do
 		if player.Parent ~= nil then
 			local perPlayer = table.clone(payload)
+			perPlayer.IsDead = _deadPlayers[player] == true
 			perPlayer.CarryingWood = _carryingWood[player] == true
 			perPlayer.CarryingDryWood = _carryingDryWood[player] == true
 			for k, v in pairs(CabinCatHazard.GetStateForPlayer(player)) do
@@ -648,7 +667,7 @@ local function getNearestAliveParticipant(fromPos: Vector3): Player?
 	local best: Player? = nil
 	local bestDist = math.huge
 	for _, p in ipairs(_participants) do
-		if p.Parent ~= nil and not ReviveService.IsDowned(p) then
+		if p.Parent ~= nil and _deadPlayers[p] ~= true and not ReviveService.IsDowned(p) then
 			local char = p.Character
 			local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
 			if root ~= nil and root:IsA("BasePart") then
@@ -663,19 +682,86 @@ local function getNearestAliveParticipant(fromPos: Vector3): Player?
 	return best
 end
 
-local function allParticipantsDowned(): boolean
+local function allParticipantsDead(): boolean
 	if #_participants == 0 then
 		return false
 	end
 	for _, p in ipairs(_participants) do
-		if p.Parent == Players and not ReviveService.IsDowned(p) then
+		if p.Parent == Players and _deadPlayers[p] ~= true and not ReviveService.IsDowned(p) then
 			return false
 		end
 	end
 	return true
 end
 
-local function finishRound(success: boolean, reason: string, skipTeleport: boolean?)
+local finishRound: (success: boolean, reason: string, skipTeleport: boolean?) -> ()
+
+local function parkDeadCabinCharacter(player: Player, char: Model)
+	if player.Parent ~= Players or player.Character ~= char or _deadPlayers[player] ~= true then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if hum ~= nil then
+		hum.WalkSpeed = 0
+		hum.JumpPower = 0
+		hum.JumpHeight = 0
+	end
+	if root ~= nil and root:IsA("BasePart") then
+		root.Anchored = true
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		char:PivotTo(CFrame.new(0, 140, 0))
+	end
+end
+
+local function killCabinPlayer(player: Player, deferParkSeconds: number?)
+	if not _active or not isParticipant(player) or _deadPlayers[player] == true then
+		return
+	end
+	_deadPlayers[player] = true
+	player:SetAttribute("IsDowned", false)
+	player:SetAttribute("CabinDead", true)
+	player:SetAttribute("CabinColdActive", false)
+	setCarryingWood(player, false)
+	DialogueService.TriggerPlayerDowned(player)
+
+	local victimChar = player.Character
+	local parkDelay = deferParkSeconds or 1.45
+	if victimChar ~= nil and _roundTrove ~= nil then
+		local scope = _roundTrove
+		scope:Add(RoundClock.Delay(parkDelay, function()
+			if _active and scope == _roundTrove then
+				parkDeadCabinCharacter(player, victimChar)
+			end
+		end))
+	end
+
+	local aliveLeft = #getAliveParticipants()
+	broadcastState({
+		Notice = if aliveLeft > 0
+			then string.format(
+				"%s погиб! Осталось выживших: %d.",
+				player.DisplayName,
+				aliveLeft
+			)
+			else string.format(
+				"%s погиб! Выживших не осталось.",
+				player.DisplayName
+			),
+	})
+
+	if aliveLeft == 0 and _roundTrove ~= nil then
+		local scope = _roundTrove
+		scope:Add(RoundClock.Delay(3.2, function()
+			if _active and scope == _roundTrove and #getAliveParticipants() == 0 then
+				finishRound(false, "Все участники погибли в доме!")
+			end
+		end))
+	end
+end
+
+finishRound = function(success: boolean, reason: string, skipTeleport: boolean?)
 	if not _active then
 		return
 	end
@@ -708,25 +794,38 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 	for idx, player in ipairs(_participants) do
 		if player.Parent ~= nil then
 			setCarryingWood(player, false)
+			_deadPlayers[player] = nil
+			player:SetAttribute("CabinDead", false)
 			player:SetAttribute("CabinColdActive", false)
 			player:SetAttribute("CabinColdRateMultiplier", 1)
 			player:SetAttribute("InCabinMinigame", false)
+			local char = player.Character
+			if char ~= nil then
+				local root = char:FindFirstChild("HumanoidRootPart")
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if root ~= nil and root:IsA("BasePart") then
+					root.Anchored = false
+					root.AssemblyLinearVelocity = Vector3.zero
+					root.AssemblyAngularVelocity = Vector3.zero
+				end
+				if hum ~= nil then
+					hum.WalkSpeed = 16
+					hum.JumpPower = 50
+					hum.JumpHeight = 7.2
+					hum.Health = hum.MaxHealth
+				end
+			end
 			if success then
 				EconomyService.AddTokens(player, CABIN_CFG.RewardTokens)
 			else
 				EconomyService.AddTokens(player, lossTotal)
 			end
-			if skipTeleport ~= true then
-				local char = player.Character
-				if char ~= nil then
-					if #hubSpawns > 0 then
-						local sp = hubSpawns[((idx - 1) % #hubSpawns) + 1]
-						char:PivotTo(sp.CFrame + Vector3.new(0, 3, 0))
-					else
-						char:PivotTo(
-							CFrame.new(fallbackReturnPos + Vector3.new((idx - 2) * 3, 0, 0))
-						)
-					end
+			if skipTeleport ~= true and char ~= nil then
+				if #hubSpawns > 0 then
+					local sp = hubSpawns[((idx - 1) % #hubSpawns) + 1]
+					char:PivotTo(sp.CFrame + Vector3.new(0, 3, 0))
+				else
+					char:PivotTo(CFrame.new(fallbackReturnPos + Vector3.new((idx - 2) * 3, 0, 0)))
 				end
 			end
 		end
@@ -752,6 +851,7 @@ local function finishRound(success: boolean, reason: string, skipTeleport: boole
 	end
 
 	table.clear(_participants)
+	table.clear(_deadPlayers)
 	table.clear(_carryingWood)
 	table.clear(_carryingDryWood)
 	table.clear(_carryProps)
@@ -850,7 +950,7 @@ end
 
 function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	if _active then
-		if not allParticipantsDowned() then
+		if not allParticipantsDead() then
 			return false, "Миниигра в доме уже идёт"
 		end
 		finishRound(
@@ -917,6 +1017,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	_radioInterceptActive = false
 	_radioBrokenEpoch += 1
 	table.clear(_windowWarnSpokenFor)
+	table.clear(_deadPlayers)
 	table.clear(_carryingWood)
 	table.clear(_carryingDryWood)
 	table.clear(_carryProps)
@@ -978,6 +1079,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 					if
 						not _active
 						or not isParticipant(player)
+						or _deadPlayers[player] == true
 						or ReviveService.IsDowned(player)
 					then
 						return
@@ -1033,6 +1135,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			broadcastState({ Notice = msg })
 		end,
 		function(victim: Player)
+			if not _active or not isParticipant(victim) or _deadPlayers[victim] == true then
+				return
+			end
 			local evt = RemoteNames.GetEvent(RemoteNames.Events.CabinStateChanged)
 			if evt ~= nil and victim.Parent ~= nil then
 				evt:FireClient(victim, {
@@ -1041,7 +1146,16 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 					Notice = "IMAGE_FRIEND добрался до тебя!",
 				})
 			end
-			ReviveService.DownPlayer(victim)
+			local combatEvt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+			if combatEvt ~= nil and victim.Parent ~= nil then
+				combatEvt:FireClient(victim, {
+					Kind = "FinisherImpact",
+					TargetUserId = victim.UserId,
+					Instakill = true,
+					ShowDeathScreen = true,
+				})
+			end
+			killCabinPlayer(victim, 1.25)
 		end
 	)
 	local interactables = arena:FindFirstChild("Interactables") :: Instance
@@ -1067,7 +1181,12 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			if RoundClock.IsPaused() then
 				return
 			end
-			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+			if
+				not _active
+				or not isParticipant(player)
+				or _deadPlayers[player] == true
+				or ReviveService.IsDowned(player)
+			then
 				return
 			end
 			if _carryingWood[player] ~= true then
@@ -1144,6 +1263,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 					not _active
 					or _radioOnline
 					or not isParticipant(player)
+					or _deadPlayers[player] == true
 					or ReviveService.IsDowned(player)
 				then
 					return
@@ -1187,8 +1307,9 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 							Portrait = "KioskGlitch",
 							CutStaticAtEnd = true,
 						})
-						local startedAt = os.clock()
-						while os.clock() - startedAt < 5.1 do
+						-- Pause-aware wait so F_HO12 (4.77s) always finishes and triggers cut static.
+						local startedAt = RoundClock.Now()
+						while RoundClock.Now() - startedAt < 5.6 do
 							RoundClock.Wait(0.25)
 							local av = DialogueService.GetActiveVoiceInfo()
 							if
@@ -1244,7 +1365,12 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			if RoundClock.IsPaused() then
 				return
 			end
-			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+			if
+				not _active
+				or not isParticipant(player)
+				or _deadPlayers[player] == true
+				or ReviveService.IsDowned(player)
+			then
 				return
 			end
 			if _carryingWood[player] == true then
@@ -1287,7 +1413,12 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			if RoundClock.IsPaused() then
 				return
 			end
-			if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+			if
+				not _active
+				or not isParticipant(player)
+				or _deadPlayers[player] == true
+				or ReviveService.IsDowned(player)
+			then
 				return
 			end
 			if _carryingWood[player] == true then
@@ -1330,7 +1461,12 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				if RoundClock.IsPaused() then
 					return
 				end
-				if not _active or not isParticipant(player) or ReviveService.IsDowned(player) then
+				if
+					not _active
+					or not isParticipant(player)
+					or _deadPlayers[player] == true
+					or ReviveService.IsDowned(player)
+				then
 					return
 				end
 				if _carryingWood[player] == true then
@@ -1360,6 +1496,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 
 	-- Переносим команду внутрь дома
 	for idx, player in ipairs(playersList) do
+		player:SetAttribute("CabinDead", false)
 		player:SetAttribute("CabinColdActive", false)
 		player:SetAttribute("CabinColdRateMultiplier", 1)
 		player:SetAttribute("InCabinMinigame", true)
@@ -1372,14 +1509,14 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 
 	-- Запускаем отдельный ИИ второго монстра на дворе дома
 	CabinMonsterService.Activate(_yardWaypoints, function(player: Player): boolean
-		if not isParticipant(player) then
+		if not isParticipant(player) or _deadPlayers[player] == true then
 			return false
 		end
 		if _breached then
 			return true
 		end
 		return not isPlayerInsideCabin(player)
-	end)
+	end, killCabinPlayer)
 
 	local firstWin = pickSmartTargetWindow(nil, CabinMonsterService.GetPosition())
 	if firstWin ~= nil then
@@ -1520,14 +1657,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 				end
 			end
 
-			if allParticipantsDowned() then
-				local wiped = table.clone(_participants)
-				ReviveService.ResetAllToHub(wiped)
-				finishRound(
-					false,
-					"Все игроки упали! Оборона дома провалена",
-					true
-				)
+			if allParticipantsDead() then
 				break
 			end
 
@@ -1798,6 +1928,22 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 	return true, nil
 end
 
+function CabinMinigameService.KillByCold(player: Player)
+	if not _active or not isParticipant(player) or _deadPlayers[player] == true then
+		return
+	end
+	local combatEvt = RemoteNames.GetEvent(RemoteNames.Events.MonsterCombatEvent)
+	if combatEvt ~= nil and player.Parent ~= nil then
+		combatEvt:FireClient(player, {
+			Kind = "FinisherImpact",
+			TargetUserId = player.UserId,
+			Instakill = true,
+			ShowDeathScreen = true,
+		})
+	end
+	killCabinPlayer(player, 0.25)
+end
+
 function CabinMinigameService.Abort()
 	finishRound(false, "Оборона дома прервана")
 end
@@ -1878,8 +2024,8 @@ function CabinMinigameService.Start()
 		if not _active then
 			return
 		end
-		_carryingWood[player] = nil
-		_carryingDryWood[player] = nil
+		_deadPlayers[player] = nil
+		player:SetAttribute("CabinDead", false)
 		player:SetAttribute("InCabinMinigame", false)
 		player:SetAttribute("CabinColdActive", false)
 		player:SetAttribute("CabinColdRateMultiplier", 1)
@@ -1895,6 +2041,8 @@ function CabinMinigameService.Start()
 		end
 		if #_participants == 0 then
 			finishRound(false, "Все участники покинули дом")
+		elseif #getAliveParticipants() == 0 then
+			finishRound(false, "Выживших в доме не осталось")
 		elseif syncActiveWindowsToPlayerCount() then
 			broadcastState(nil)
 		end

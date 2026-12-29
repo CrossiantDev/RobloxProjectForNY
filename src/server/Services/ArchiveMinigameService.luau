@@ -159,7 +159,11 @@ local function decoratePerPlayer(base: { [string]: any }, player: Player): { [st
 	out.IsCrouching = player:GetAttribute("IsCrouching") == true
 	if hiding then
 		local elapsed = RoundClock.Now() - (_hideEnteredAt[player] or RoundClock.Now())
-		out.HideRemaining = math.max(0, ARCH_CFG.MaxHideSeconds - elapsed)
+		local maxHide = Workspace:GetAttribute("Bal_S3_HideSeconds")
+		local hideLimit = if typeof(maxHide) == "number" and maxHide >= 4
+			then maxHide
+			else ARCH_CFG.MaxHideSeconds
+		out.HideRemaining = math.max(0, hideLimit - elapsed)
 	else
 		out.HideRemaining = 0
 	end
@@ -473,6 +477,26 @@ local function finishRound(
 	end
 end
 
+local function parkDeadArchiveCharacter(player: Player, char: Model)
+	if player.Parent ~= Players or player.Character ~= char or _deadPlayers[player] ~= true then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if hum ~= nil then
+		hum.WalkSpeed = 0
+		hum.JumpPower = 0
+		hum.JumpHeight = 0
+	end
+	if root ~= nil and root:IsA("BasePart") then
+		root.Anchored = true
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		-- Move body out of corridors/prompts only after finisher ends.
+		char:PivotTo(CFrame.new(0, 140, 0))
+	end
+end
+
 local function killArchivePlayer(player: Player)
 	if
 		not _active
@@ -485,15 +509,44 @@ local function killArchivePlayer(player: Player)
 
 	exitLocker(player, true, nil)
 	player:SetAttribute("IsCrouching", false)
+	player:SetAttribute("IsDowned", false)
+	player:SetAttribute("ArchiveDead", true)
+	_deadPlayers[player] = true
 	RagdollService.Unragdoll(player)
-	ReviveService.DownPlayer(player)
+	DialogueService.TriggerPlayerDowned(player)
 
+	local victimChar = player.Character
+	if victimChar ~= nil and _roundTrove ~= nil then
+		local scope = _roundTrove
+		scope:Add(RoundClock.Delay(1.35, function()
+			if _active and scope == _roundTrove then
+				parkDeadArchiveCharacter(player, victimChar)
+			end
+		end))
+	end
+
+	local aliveLeft = #getAliveParticipants()
 	broadcastState({
-		Notice = string.format(
-			"%s схвачен Архивариусом! Поднимите его, но осторожно — это шумит.",
-			player.DisplayName
-		),
+		Notice = if aliveLeft > 0
+			then string.format(
+				"%s погиб! Осталось выживших: %d.",
+				player.DisplayName,
+				aliveLeft
+			)
+			else string.format(
+				"%s погиб! Выживших не осталось.",
+				player.DisplayName
+			),
 	})
+
+	if aliveLeft == 0 and _roundTrove ~= nil then
+		local scope = _roundTrove
+		scope:Add(RoundClock.Delay(3.2, function()
+			if _active and scope == _roundTrove and #getAliveParticipants() == 0 then
+				finishRound(false, "Все участники погибли в Архиве!")
+			end
+		end))
+	end
 end
 
 local function spawnClueFolderProp(

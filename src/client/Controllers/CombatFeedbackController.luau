@@ -325,11 +325,13 @@ function CombatFeedbackController.Start()
 		end
 	end
 	_trove:Connect(RunService.RenderStepped, samplePaired)
-	local function resetFeedback()
+	local function resetFeedback(clearBlackout: boolean?)
 		clearEffects()
 		stopPaired()
 		grab:Clean()
-		ListenerBlackout.Clear()
+		if clearBlackout then
+			ListenerBlackout.Clear()
+		end
 	end
 
 	-- The remote and the two replicated flags can arrive in any order.
@@ -343,9 +345,13 @@ function CombatFeedbackController.Start()
 	_trove:Connect(localPlayer:GetAttributeChangedSignal("IsDowned"), recoverRagdollOnce)
 	_trove:Connect(localPlayer.CharacterRemoving, function()
 		ragdolledChar = nil
-		resetFeedback()
+		-- Do not cancel ListenerBlackout on respawn right after a lethal hit.
+		resetFeedback(false)
 	end)
-	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), resetFeedback)
+	_trove:Connect(Workspace:GetAttributeChangedSignal("ActiveRound"), function()
+		-- Keep ListenerBlackout running smoothly across round-end return to lobby.
+		resetFeedback(false)
+	end)
 	_trove:Connect(Workspace:GetAttributeChangedSignal("ScreamerMode"), function()
 		clearEffects()
 		if grabTarget == localUserId and Screamer.Mode() == "Off" then
@@ -354,7 +360,7 @@ function CombatFeedbackController.Start()
 	end)
 	_trove:Connect(Workspace:GetAttributeChangedSignal("FinaleActive"), function()
 		if Workspace:GetAttribute("FinaleActive") == true then
-			resetFeedback()
+			resetFeedback(true)
 		end
 	end)
 
@@ -446,12 +452,18 @@ function CombatFeedbackController.Start()
 			end
 			AudioController.TriggerChaseMusic(10)
 		elseif kind == "FinisherImpact" then
-			if
-				listener
+			local activeRound = Workspace:GetAttribute("ActiveRound")
+			local warehouseLethal = listener
 				and payload.Lethal ~= false
-				and Workspace:GetAttribute("ActiveRound") == "Warehouse"
+				and activeRound == "Warehouse"
 				and localPlayer:GetAttribute("WarehouseRole") == "Runner"
-			then
+			local instantDeathRound = payload.Instakill == true
+				and (
+					activeRound == "Warehouse"
+					or activeRound == "Cabin"
+					or activeRound == "Archive"
+				)
+			if payload.ShowDeathScreen == true or warehouseLethal or instantDeathRound then
 				ListenerBlackout.Show()
 			end
 			if payload.Instakill ~= true then

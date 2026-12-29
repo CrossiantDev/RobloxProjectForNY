@@ -707,17 +707,18 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 		feed.SetZone(if data.Phase == "InZone" then activeZone else nil)
 		camNameLbl.Text = feed.GetCameraLabel()
 
-		-- Monitor 3 Helper Tier 1 & Tier 2
-		m3TierBadge.Text = if helperCount >= 2
-			then "ДОСТУП: ТИР 1 + ТИР 2"
-			else "ДОСТУП: ТИР 1"
-		m3TierBadge.TextColor3 = if helperCount >= 2 then C.Green else C.Amber
-
 		local abilities = if typeof(data.HelperAbilities) == "table"
 			then data.HelperAbilities
 			else nil
 		local t1 = if abilities ~= nil then abilities.Tier1 else nil
 		local t2 = if abilities ~= nil then abilities.Tier2 else nil
+		local tier2Unlocked = (t2 ~= nil and t2.Unlocked == true) or helperCount >= 2
+
+		-- Monitor 3 Helper Tier 1 & Tier 2
+		m3TierBadge.Text = if tier2Unlocked
+			then "ДОСТУП: ТИР 1 + ТИР 2"
+			else "ДОСТУП: ТИР 1"
+		m3TierBadge.TextColor3 = if tier2Unlocked then C.Green else C.Amber
 
 		if data.Phase == "InZone" and t1 ~= nil then
 			lastTier1Id = tostring(t1.Id or "")
@@ -747,10 +748,12 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 		end
 
 		if data.Phase == "InZone" and t2 ~= nil then
-			local unlocked = helperCount >= 2
+			local unlocked = tier2Unlocked
 			lastTier2Id = if unlocked then tostring(t2.Id or "") else ""
 			t2Tag.Text = if unlocked
-				then "ТИР 2 • УСИЛЕННАЯ ПОДДЕРЖКА (2/2 АКТИВНО)"
+				then (if helperCount >= 2
+					then "ТИР 2 • УСИЛЕННАЯ ПОДДЕРЖКА (2/2 АКТИВНО)"
+					else "ТИР 2 • УСИЛЕННАЯ ПОДДЕРЖКА (ОПЕРАТОР + 2 В ПОЛЕ)")
 				else "ТИР 2 • НУЖЕН 2-Й ОПЕРАТОР В ХАБЕ (1/2)"
 			t2Tag.TextColor3 = if unlocked then C.Green else C.Dim
 			t2St.Color = if unlocked then C.Amber else C.Line
@@ -778,10 +781,10 @@ function Monitors.Build(screens: { BasePart }, opts: Options): Kit
 			end
 		else
 			lastTier2Id = ""
-			t2Tag.Text = if helperCount >= 2
+			t2Tag.Text = if tier2Unlocked
 				then "ТИР 2 • ГОТОВО (ОЖИДАНИЕ СПУСКА)"
 				else "ТИР 2 • НУЖЕН 2-Й ОПЕРАТОР В ХАБЕ"
-			t2Btn.Text = if helperCount >= 2 then "ОЖИДАНИЕ" else "ЗАКРЫТО"
+			t2Btn.Text = if tier2Unlocked then "ОЖИДАНИЕ" else "ЗАКРЫТО"
 			t2Btn.BackgroundColor3 = C.KeyLocked
 			t2CdFill.Size = UDim2.fromOffset(0, 14)
 		end

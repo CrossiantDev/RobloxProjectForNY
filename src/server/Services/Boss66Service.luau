@@ -731,9 +731,12 @@ local function beginOverload(player: Player, phaseDef: Boss66Config.PhaseDef): b
 		-- Immediately interrupt F_BS15 when antivirus is triggered.
 		DialogueService.CancelAll("AntivirusPressed")
 	end
+	local stunDuration = if phaseDef.Index == 2
+		then vt.Phase2To3UnlockAt
+		else Boss66Config.Overload.StunSeconds
 	sendState({
 		Event = "OverloadStunStart",
-		Duration = Boss66Config.Overload.StunSeconds,
+		Duration = stunDuration,
 		Line = Boss66Config.Texts.OverloadLine,
 		Hp = _hp,
 		Phase = phaseDef.Index,
@@ -1886,6 +1889,8 @@ local function placeCutsceneParticipants(initiator: Player): ({ [number]: number
 					hum.AutoRotate = false
 					hum.PlatformStand = true
 				end
+				-- Track fallback anchor so release/abort always frees the player.
+				table.insert(holds, { FallbackRoot = root, FallbackHum = hum })
 			end
 		end
 	end
@@ -1894,7 +1899,19 @@ end
 
 local function releaseCutsceneHolds(holds: { any })
 	for _, hold in ipairs(holds) do
-		Carry.Release(hold, false)
+		if hold.FallbackRoot ~= nil then
+			local r = hold.FallbackRoot :: BasePart
+			if r.Parent ~= nil then
+				r.Anchored = false
+			end
+			local h = hold.FallbackHum :: Humanoid?
+			if h ~= nil and h.Parent ~= nil then
+				h.AutoRotate = true
+				h.PlatformStand = false
+			end
+		else
+			Carry.Release(hold, false)
+		end
 	end
 	table.clear(holds)
 end
@@ -2160,6 +2177,7 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 	local cutscene = Boss66Config.Cutscene
 	local markers = cutscene.Markers
 	local cutsceneSimStart = RoundClock.Now()
+	Workspace:SetAttribute("Boss66CutsceneActive", true)
 	local cutsceneSlots, cutsceneHolds = placeCutsceneParticipants(player)
 	sendState({
 		Event = "TrapCutsceneStart",
@@ -2225,6 +2243,7 @@ function Boss66Service.TriggerTrap(player: Player): boolean
 		if trove ~= _cycleTrove or not _trapTriggered then
 			return
 		end
+		Workspace:SetAttribute("Boss66CutsceneActive", false)
 		sendState({ Event = "TrapCutsceneEnd" })
 		beginFight()
 	end))
@@ -2254,6 +2273,7 @@ function Boss66Service.Abort()
 	_phase = 0
 	_hp = Boss66Config.Phases[1].HpStart
 	DialogueService.CancelAll("BossAborted")
+	Workspace:SetAttribute("Boss66CutsceneActive", false)
 	Workspace:SetAttribute("Boss66Active", false)
 	Workspace:SetAttribute("Boss66Phase", 0)
 	Workspace:SetAttribute("Boss66Defeated", false)
@@ -2373,6 +2393,7 @@ function Boss66Service.Init()
 		return
 	end
 	_initialized = true
+	Workspace:SetAttribute("Boss66CutsceneActive", false)
 	Workspace:SetAttribute("Boss66Active", false)
 	Workspace:SetAttribute("Boss66Defeated", false)
 	Workspace:SetAttribute("Boss66Phase", 0)

@@ -82,6 +82,7 @@ function Office.Breach(serverTimestamp: number)
 	fade.Parent = camera
 	scope:Add(fade)
 	epoch = serverTimestamp
+	externalCamera = false
 	local startFrame, startFov = camera.CFrame, camera.FieldOfView
 	if externalCamera and lastFrame ~= nil then
 		startFrame, startFov = lastFrame, lastFov

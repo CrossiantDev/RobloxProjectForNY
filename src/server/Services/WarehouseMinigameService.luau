@@ -9,6 +9,7 @@ local RunService = game:GetService("RunService")
 local StarterPlayer = game:GetService("StarterPlayer")
 local Workspace = game:GetService("Workspace")
 
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local MinigameConfig = require(ReplicatedStorage.Shared.Config.MinigameConfig)
 local ClampTiming = require(ReplicatedStorage.Shared.Util.ClampTiming)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
@@ -1742,24 +1743,34 @@ local function handleRunnerLethal(player: Player, token: any): boolean
 		stopDecryptSession()
 		_codeRevealedUntil = 0
 
-		for hPlayer in pairs(_hidingState) do
-			unhidePlayer(hPlayer)
-		end
-		for _, p in ipairs(_participants) do
-			clearPlayerCamera(p)
-		end
-		MonsterService.ResetToFarWaypoint()
-
-		broadcastState({
-			TransitionPhase = "FadeIn",
-			RoleTransitionHold = true,
-			Notice = string.format(
-				"Бегун выбит! Жизней склада: %d — смена ролей.",
-				livesLeft
-			),
-		})
-
+		-- Let the Runner finisher animation play to completion underneath «УВОЛЕН»
+		-- before cutting to the role-transition curtain or resetting the monster.
+		local finishTail = math.max(
+			0.15,
+			GameConfig.MONSTER_FINISHER_DURATION - GameConfig.MONSTER_FINISHER_IMPACT_DELAY + 0.12
+		)
 		_roundTrove:Add(task.spawn(function()
+			RoundClock.Wait(finishTail)
+			if not _active or _breached or _transitionSeq ~= seq then
+				return
+			end
+			for hPlayer in pairs(_hidingState) do
+				unhidePlayer(hPlayer)
+			end
+			for _, p in ipairs(_participants) do
+				clearPlayerCamera(p)
+			end
+			MonsterService.ResetToFarWaypoint()
+
+			broadcastState({
+				TransitionPhase = "FadeIn",
+				RoleTransitionHold = true,
+				Notice = string.format(
+					"Бегун выбит! Жизней склада: %d — смена ролей.",
+					livesLeft
+				),
+			})
+
 			RoundClock.Wait(0.55)
 			if not _active or _breached or _transitionSeq ~= seq then
 				return
@@ -1772,9 +1783,12 @@ local function handleRunnerLethal(player: Player, token: any): boolean
 				if not _active or _breached or _transitionSeq ~= seq then
 					return
 				end
-			elseif char ~= nil and hum ~= nil and hum.Health > 0 then
-				hum.Health = hum.MaxHealth
-				hum.PlatformStand = false
+			else
+				RagdollService.Unragdoll(player)
+				if char ~= nil and hum ~= nil and hum.Health > 0 then
+					hum.Health = hum.MaxHealth
+					hum.PlatformStand = false
+				end
 			end
 			for i = 1, 4 do
 				setGateOpen(i, true)
@@ -1798,7 +1812,8 @@ local function handleRunnerLethal(player: Player, token: any): boolean
 					NextRunner = nextRunnerName,
 				},
 			})
-			RoundClock.Wait(2.35)
+			-- Give time after «УВОЛЕН» (2.8s) clears so the next-runner banner is readable.
+			RoundClock.Wait(3.2)
 			if not _active or _breached or _transitionSeq ~= seq then
 				return
 			end
@@ -1815,14 +1830,17 @@ local function handleRunnerLethal(player: Player, token: any): boolean
 	if char == nil then
 		return true
 	end
-	MonsterService.ResetToFarWaypoint()
+	local soloTail = math.max(
+		0.35,
+		GameConfig.MONSTER_FINISHER_DURATION - GameConfig.MONSTER_FINISHER_IMPACT_DELAY + 0.12
+	)
 	broadcastState({
 		Notice = string.format("Бегун выбит! Жизней склада: %d", livesLeft),
 	})
 	if isDead then
 		local expectedChar = char
 		local rawToken = token
-		RoundLifecycle.Delay(0.35, function()
+		RoundLifecycle.Delay(soloTail, function()
 			if
 				not _active
 				or _breached
@@ -1832,6 +1850,7 @@ local function handleRunnerLethal(player: Player, token: any): boolean
 			then
 				return
 			end
+			MonsterService.ResetToFarWaypoint()
 			if player.Character ~= expectedChar then
 				local current = player.Character
 				if current ~= nil then
@@ -1850,7 +1869,7 @@ local function handleRunnerLethal(player: Player, token: any): boolean
 	else
 		local expectedChar = char
 		local rawToken = token
-		RoundLifecycle.Delay(0.9, function()
+		RoundLifecycle.Delay(math.max(0.9, soloTail), function()
 			if
 				not _active
 				or _breached
@@ -1860,6 +1879,7 @@ local function handleRunnerLethal(player: Player, token: any): boolean
 			then
 				return
 			end
+			MonsterService.ResetToFarWaypoint()
 			if player.Character ~= expectedChar then
 				local current = player.Character
 				if current ~= nil then
