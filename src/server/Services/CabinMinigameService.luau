@@ -1677,7 +1677,7 @@ function CabinMinigameService.StartRound(initiator: Player?): (boolean, string?)
 			local mState = CabinMonsterService.GetState()
 			local mPos = CabinMonsterService.GetPosition()
 
-			if mState ~= "Stunned" then
+			if mState ~= "Stunned" and not CabinMonsterService.IsDriven() then
 				if _breached then
 					-- Если монстр выбежал во двор, а все окна успели заколотить — сбрасываем пролом
 					if mPos ~= nil and not isPositionInsideCabin(mPos) then

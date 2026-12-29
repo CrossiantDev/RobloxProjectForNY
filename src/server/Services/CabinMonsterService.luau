@@ -1306,6 +1306,9 @@ function CabinMonsterService.WindowReach(default: number): number
 end
 
 function CabinMonsterService.PlayWindowStrike(lookTargetPos: Vector3)
+	if Drive.matches(_monsterRoot) then
+		return
+	end
 	if
 		_active
 		and _monsterModel ~= nil
@@ -1388,6 +1391,9 @@ function CabinMonsterService.PlayWindowCrawl(
 	insidePos: Vector3,
 	onComplete: (() -> ())?
 )
+	if Drive.matches(_monsterRoot) then
+		return
+	end
 	if not _active or _monsterModel == nil or _monsterRoot == nil then
 		return
 	end
@@ -1951,6 +1957,10 @@ end
 
 function CabinMonsterService.DriveRoot(): BasePart?
 	return if _active then _monsterRoot else nil
+end
+
+function CabinMonsterService.IsDriven(): boolean
+	return Drive.matches(_monsterRoot)
 end
 
 return CabinMonsterService

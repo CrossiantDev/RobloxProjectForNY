@@ -371,6 +371,11 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 		view.TextColor3 = if closeView then C_BG else C_CREAM
 	end)
 	trove:Connect(strike.Activated, callbacks.OnStrike)
+	trove:Connect(strike.InputBegan, function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.Touch then
+			callbacks.OnStrike()
+		end
+	end)
 
 	local upBtn =
 		makePill(rightCluster, "▲\nВВЕРХ", UDim2.fromOffset(54, 54), C_PANEL, C_CREAM, 10)
@@ -534,6 +539,7 @@ function TouchCameraRig.new(parent: Instance, callbacks: Callbacks): Rig
 			_lookTouch = nil
 		end
 	end)
+	trove:Connect(UserInputService.WindowFocusReleased, resetInputs)
 
 	local rig: Rig = {
 		SetAttack = function(text: string, ready: boolean)

@@ -1753,7 +1753,7 @@ local function stepMonster(_dt: number, now: number)
 		m.AlertUntil = 0
 	end
 
-	if m.IsBeacon then
+	if m.IsBeacon and not Drive.matches(m.Root) then
 		if targetPos and not m.HadTarget and bestDist > 9 then
 			if targetPlayer ~= nil and now - _rxLastBeaconWarnAt >= 20 then
 				_rxLastBeaconWarnAt = now
@@ -1934,7 +1934,8 @@ local function stepMonster(_dt: number, now: number)
 			end
 			local idle = now - m.LastProgressAt
 			if
-				pursuing
+				not Drive.matches(m.Root)
+				and pursuing
 				and now >= m.NextLungeAt
 				and (idle >= timing.Recovery + 1.5 or (bestDist <= swim.Reach + 0.3 and idle >= 1))
 			then
@@ -1975,6 +1976,8 @@ local function stepMonster(_dt: number, now: number)
 		if Drive.matches(m.Root) then
 			table.clear(m.PathPoints)
 			m.LastPathAt = -math.huge
+			m.PeekUntil = 0
+			m.RunStartUntil = 0
 			local clip = Drive.walk(
 				m.Humanoid,
 				cfg.PatrolSpeed,
