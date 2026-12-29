@@ -345,6 +345,13 @@ function ItemService.WarmPlayer(player: Player, duration: number)
 	applyPlayerWalkSpeed(player)
 end
 
+function ItemService.RestoreBattery(player: Player)
+	if player.Parent ~= Players then
+		return
+	end
+	setBattery(player, GameConfig.FLASHLIGHT_MAX_BATTERY)
+end
+
 local function useHotThermos(player: Player): (boolean, string)
 	if not InventoryService.HasItem(player, "HotThermos") then
 		return false, "Нет термоса с чаем"
@@ -538,6 +545,11 @@ function ItemService.Start()
 						local drainRate = if InventoryService.HasItem(player, "ProFlashlight")
 							then GameConfig.PRO_FLASHLIGHT_DRAIN_PER_SEC
 							else GameConfig.FLASHLIGHT_DRAIN_PER_SEC
+						local balDrain = tonumber(Workspace:GetAttribute("Bal_S4_BatteryDrain"))
+							or 1.0
+						if player:GetAttribute("InRadioTowerMinigame") == true then
+							drainRate *= math.clamp(balDrain, 0.2, 2.5)
+						end
 						local nextBat = (_battery[player] or 0) - drainRate * TICK_INTERVAL
 						setBattery(player, nextBat)
 						if nextBat <= 0 then

@@ -1019,7 +1019,7 @@ local function spawnZoneMonster(zoneId: string, waypoints: { Vector3 })
 	if template ~= nil then
 		model = template:Clone()
 		model.Name = "ReactorMonster_" .. zoneId
-		model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+		model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 		local clonedAc = model:FindFirstChildOfClass("AnimationController")
 		if clonedAc ~= nil then
 			clonedAc:Destroy()
@@ -1982,6 +1982,9 @@ local function stepMonster(_dt: number, now: number)
 			then cfg.ChaseSpeed
 			elseif m.AlertPos ~= nil then math.min(cfg.ChaseSpeed - 1.5, cfg.PatrolSpeed + 4.5)
 			else cfg.PatrolSpeed
+		local spdMult =
+			math.clamp(tonumber(Workspace:GetAttribute("Bal_S4_MonsterSpeed")) or 1.0, 0.5, 1.8)
+		speed *= spdMult
 		if not (m.IsBeacon and now < m.RunStartUntil) then
 			m.Humanoid.WalkSpeed = speed
 		end
@@ -2469,6 +2472,12 @@ local function setupSwitchgearZone(z3: Instance)
 				table.insert(pts, pt.Position)
 			end
 		end
+	end
+	if #pts == 0 then
+		local entryFallback = ReactorCfg.Zones.Zone3_Switchgear.SafeEntryPos
+		table.insert(pts, entryFallback + Vector3.new(0, 0, -28))
+		table.insert(pts, entryFallback + Vector3.new(18, 0, -40))
+		table.insert(pts, entryFallback + Vector3.new(-18, 0, -40))
 	end
 
 	-- Emergency wall plate at Switchgear entry (visible only when HelperCount == 0)
@@ -2982,7 +2991,9 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 		if helperCount < 1 or abilityId ~= meta.Tier1.Id or now < _tier1ReadyAt then
 			return
 		end
-		_tier1ReadyAt = now + meta.Tier1.Cooldown
+		local cdMult =
+			math.clamp(tonumber(Workspace:GetAttribute("Bal_S4_AbilityCooldown")) or 1.0, 0.4, 2.0)
+		_tier1ReadyAt = now + meta.Tier1.Cooldown * cdMult
 		if abilityId == "BoilerHorn" then
 			_steamSuppressedUntil = now + 8.0
 			for _, pe in ipairs(_steamEmitters) do
@@ -3036,7 +3047,9 @@ local function handleHelperAbility(player: Player, tier: number, abilityId: stri
 		if not tier2Ready or abilityId ~= meta.Tier2.Id or now < _tier2ReadyAt then
 			return
 		end
-		_tier2ReadyAt = now + meta.Tier2.Cooldown
+		local cdMult =
+			math.clamp(tonumber(Workspace:GetAttribute("Bal_S4_AbilityCooldown")) or 1.0, 0.4, 2.0)
+		_tier2ReadyAt = now + meta.Tier2.Cooldown * cdMult
 		if abilityId == "BoilerBeaconBoost" then
 			_boilerBoostUntil = now + 15.0
 			broadcastState({
@@ -3485,6 +3498,134 @@ function RadioTowerMinigameService.StunActiveMonster(seconds: number): boolean
 	end
 	stunMonster(_monster, RoundClock.Now() + math.max(0.5, seconds))
 	return true
+end
+
+function RadioTowerMinigameService.GetSafePosition(player: Player): Vector3
+	if _active and _phase == "InZone" and _activeZone ~= nil and isInField(player) then
+		local meta = ReactorCfg.Zones[_activeZone]
+		if meta ~= nil then
+			return meta.SafeEntryPos + Vector3.new(0, 3.2, 0)
+		end
+	end
+	local arena = getArena()
+	local spawns = if arena ~= nil then arena:FindFirstChild("PlayerSpawns") else nil
+	if spawns ~= nil then
+		for _, c in ipairs(spawns:GetChildren()) do
+			if c:IsA("BasePart") then
+				return c.Position + Vector3.new(0, 3.2, 0)
+			end
+		end
+	end
+	return Vector3.new(2000, 174, -187)
+end
+
+function RadioTowerMinigameService.GetAdminState(): { [string]: any }
+	local now = RoundClock.Now()
+	local fieldIds: { number } = {}
+	for _, p in ipairs(_fieldPlayers) do
+		table.insert(fieldIds, p.UserId)
+	end
+	local helperIds: { number } = {}
+	for p in pairs(_seatedHelpers) do
+		table.insert(helperIds, p.UserId)
+	end
+	local doneCount = getCompletedCount()
+	local stunLeft = if _monster ~= nil and _monster.StunUntil > now
+		then math.ceil(_monster.StunUntil - now)
+		else 0
+	local shockIn = if _shockWarnUntil > now then math.ceil(_shockWarnUntil - now) else 0
+	return {
+		Active = _active,
+		Phase = _phase,
+		ActiveZone = _activeZone,
+		UnlockedZone = getCurrentUnlockedZoneId(),
+		CompletedZones = table.clone(_completedZones),
+		CompletedCount = doneCount,
+		TotalZones = #ReactorCfg.ZoneOrder,
+		TargetPanelNumber = _switchgearTargetPanel,
+		FieldUserIds = fieldIds,
+		HelperUserIds = helperIds,
+		MonsterName = if _monster ~= nil then _monster.Model.Name else nil,
+		MonsterStunRemaining = stunLeft,
+		CoolingShockIn = shockIn,
+		CoolingInserted = _coolingInserted,
+		CoolingNeeded = _coolingNeeded,
+		SwitchgearDone = table.clone(_switchgearDone),
+	}
+end
+
+function RadioTowerMinigameService.DelayHazard(seconds: number): boolean
+	if not _active then
+		return false
+	end
+	local now = RoundClock.Now()
+	local sec = math.clamp(seconds, 5, 30)
+	_tier2ReadyAt = math.max(_tier2ReadyAt, now) + sec
+	if _monster ~= nil then
+		stunMonster(_monster, math.max(_monster.StunUntil, now) + math.min(sec, 8))
+	end
+	broadcastState({
+		Notice = string.format("Пульт сдвинул угрозу на %d с.", sec),
+	})
+	return true
+end
+
+function RadioTowerMinigameService.EvacuateSafe(): boolean
+	if not _active or _phase ~= "InZone" then
+		return false
+	end
+	evacuateFieldTeam("Безопасная эвакуация ведущим.", false)
+	return true
+end
+
+function RadioTowerMinigameService.SimulateCoopHelper(host: Player): (boolean, string)
+	if not _active then
+		return false, "Реактор сейчас не активен"
+	end
+	local zId = _activeZone or getCurrentUnlockedZoneId()
+	if zId == nil then
+		return false, "Все зоны завершены"
+	end
+	local now = RoundClock.Now()
+	if zId == "Zone2_Boiler" then
+		_boilerBoostUntil = now + 18
+		_steamSuppressedUntil = now + 12
+		for _, pe in ipairs(_steamEmitters) do
+			pe.Enabled = false
+		end
+		if _monster ~= nil then
+			stunMonster(_monster, now + 8)
+		end
+		broadcastState({
+			Notice = "Кооп-симуляция: пар сброшен и маяки включены.",
+		})
+		return true,
+			"Котельная: пар сброшен, маяки включены ("
+				.. host.DisplayName
+				.. ")"
+	elseif zId == "Zone1_Cooling" then
+		_sonarHighlightUntil = now + 15
+		Workspace:SetAttribute("ReactorCoolingSonarUntil", Workspace:GetServerTimeNow() + 15)
+		if _monster ~= nil then
+			stunMonster(_monster, now + 8)
+		end
+		broadcastState({ Notice = "Кооп-симуляция: сонар и стан угря." })
+		return true, "Охлаждение: сонар 15с, угорь оглушён 8с"
+	elseif zId == "Zone3_Switchgear" then
+		_turbineAssistUntil = now + 20
+		if _monster ~= nil then
+			stunMonster(_monster, now + 8)
+		end
+		local panelTxt = tostring(_switchgearTargetPanel or "?")
+		broadcastState({
+			Notice = "Кооп-симуляция: нужный щиток №" .. panelTxt,
+		})
+		return true,
+			"Щитовая: целевой щиток №"
+				.. panelTxt
+				.. ", фаза 50 Гц расширена"
+	end
+	return false, "Неизвестная зона"
 end
 
 function RadioTowerMinigameService.IsActive(): boolean

@@ -54,6 +54,7 @@ local _openedGifts: { [FriendKey]: boolean } = {}
 local _closedGifts: { [FriendKey]: boolean } = {}
 local _giftsUnlocked = false
 local _readingSilence = false
+local _saluteHeld = false
 local _finalSaluteTriggered = false
 local _fakeTrapTriggered = false
 local _fakeProximitySpoken = false
@@ -320,6 +321,8 @@ local function canOpenGift(player: Player, roleKey: FriendKey): boolean
 end
 
 local startArenaFireworks: (trove: any) -> ()
+local unlockGiftsForReading: () -> ()
+local teleportTeamToTrueFinale: () -> boolean
 
 local function triggerFinalSaluteAndFireworks()
 	if _finalSaluteTriggered or not _trueCelebrationActive then
@@ -370,8 +373,113 @@ local function checkAllGiftsClosed()
 		end
 	end
 	if presentRequired > 0 and closedPresent >= presentRequired then
+		if not _saluteHeld then
+			triggerFinalSaluteAndFireworks()
+		end
+	end
+end
+
+local function isAllClosedReady(): boolean
+	if not _trueCelebrationActive or #_activeRoles == 0 then
+		return false
+	end
+	local presentRequired = 0
+	local closedPresent = 0
+	for _, key in ipairs(_activeRoles) do
+		local owner = _rolePlayer[key]
+		if
+			owner ~= nil
+			and owner.Parent == Players
+			and owner:GetAttribute("IsSpectatorHost") ~= true
+		then
+			presentRequired += 1
+			if _closedGifts[key] == true then
+				closedPresent += 1
+			end
+		end
+	end
+	return presentRequired > 0 and closedPresent >= presentRequired
+end
+
+function FinaleService.SetSaluteHold(held: boolean)
+	_saluteHeld = held
+	if not held and _trueCelebrationActive and not _finalSaluteTriggered and isAllClosedReady() then
 		triggerFinalSaluteAndFireworks()
 	end
+end
+
+function FinaleService.UnlockGiftsNow(): boolean
+	if not _trueCelebrationActive then
+		return false
+	end
+	unlockGiftsForReading()
+	return true
+end
+
+function FinaleService.ReplayCelebration(): boolean
+	if not _trueCelebrationActive then
+		return false
+	end
+	local trove = _trueFinaleTrove
+	if trove == nil then
+		return false
+	end
+	_finalSaluteTriggered = false
+	triggerFinalSaluteAndFireworks()
+	return true
+end
+
+function FinaleService.ReturnAllToTrueFinale(): boolean
+	if getTrueFinaleRoom() == nil then
+		return false
+	end
+	return teleportTeamToTrueFinale()
+end
+
+function FinaleService.AdminSimulateOpenCloseAllCards(): (boolean, string)
+	if not _trueCelebrationActive then
+		return false, "Истинный финал не активен"
+	end
+	if not _giftsUnlocked then
+		unlockGiftsForReading()
+	end
+	for _, key in ipairs(_activeRoles) do
+		_openedGifts[key] = true
+		_closedGifts[key] = true
+	end
+	refreshGiftLabels()
+	checkAllGiftsClosed()
+	return true,
+		"Кооп-симуляция: все открытки открыты и закрыты"
+end
+
+function FinaleService.GetAdminState(): { [string]: any }
+	local cards = {}
+	for _, key in ipairs(ROLE_KEYS) do
+		local owner = _rolePlayer[key]
+		local opened = _openedGifts[key] == true
+		local closed = _closedGifts[key] == true
+		table.insert(cards, {
+			RoleKey = key,
+			Name = getRoleDisplayName(key),
+			UserId = if owner ~= nil then owner.UserId else nil,
+			Assigned = owner ~= nil,
+			Opened = opened,
+			Reading = opened and not closed,
+			Closed = closed,
+		})
+	end
+	return {
+		TrueCelebrationActive = _trueCelebrationActive,
+		FakeRoomActive = GameStateService.GetCurrentPhase() == "Finale"
+			and not _trueCelebrationActive,
+		GiftsUnlocked = _giftsUnlocked,
+		ReadingSilence = _readingSilence,
+		SaluteHeld = _saluteHeld,
+		SaluteTriggered = _finalSaluteTriggered,
+		AllClosedReady = isAllClosedReady(),
+		Cards = cards,
+	}
 end
 
 function FinaleService.ForceFinishCards()
@@ -381,6 +489,7 @@ function FinaleService.ForceFinishCards()
 	for _, key in ipairs(_activeRoles) do
 		_closedGifts[key] = true
 	end
+	_saluteHeld = false
 	triggerFinalSaluteAndFireworks()
 end
 
@@ -392,7 +501,7 @@ function FinaleService.CancelFakeRoomLines()
 	end
 end
 
-local function unlockGiftsForReading()
+unlockGiftsForReading = function()
 	if _giftsUnlocked or not _trueCelebrationActive then
 		return
 	end
@@ -870,7 +979,7 @@ local function revealRealGiftRig(trove: any)
 	end
 end
 
-local function teleportTeamToTrueFinale()
+teleportTeamToTrueFinale = function(): boolean
 	local trueRoom = getTrueFinaleRoom()
 	if trueRoom == nil then
 		return false
@@ -1061,6 +1170,7 @@ local function stopFinaleCelebration()
 	_trueCelebrationActive = false
 	_giftsUnlocked = false
 	_readingSilence = false
+	_saluteHeld = false
 	_finalSaluteTriggered = false
 	table.clear(_openedGifts)
 	table.clear(_closedGifts)

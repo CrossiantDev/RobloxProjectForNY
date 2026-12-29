@@ -27,6 +27,7 @@ export type PlayVoiceOptions = {
 	KeepAcrossTransition: boolean?,
 	Force: boolean?,
 	TextOverride: string?,
+	IsManual: boolean?,
 }
 
 export type TextCueOptions = {
@@ -42,6 +43,8 @@ export type ActiveVoiceInfo = {
 	Actor: string,
 	Priority: number,
 	EndsAt: number,
+	StartedAt: number?,
+	IsManual: boolean?,
 }
 
 local DialogueService = {}
@@ -261,6 +264,8 @@ function DialogueService.PlayVoice(voiceId: string, opts: PlayVoiceOptions?): bo
 			Actor = spec.Actor,
 			Priority = priority,
 			EndsAt = endsAt,
+			StartedAt = now,
+			IsManual = if opts ~= nil and opts.IsManual == true then true else false,
 		}
 	end
 

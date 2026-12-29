@@ -714,7 +714,7 @@ Boss66Config.VoiceTiming = {
 	Phase2To3VirusHijackAt = 5.65,
 	Phase2To3UnlockAt = 12.1,
 	Phase2To3FirstAttackDelay = 3.2,
-	WipeRecoverDelay = 3.0,
+	WipeRecoverDelay = 4.6,
 }
 
 Boss66Config.Texts = {

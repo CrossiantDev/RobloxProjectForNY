@@ -1681,7 +1681,8 @@ local function startBreach()
 		BreachAt = Workspace:GetAttribute("WarehouseBreachAt"),
 		Notice = "Бегун погиб! Дежурный прорвался на склад — смена провалена.",
 	})
-	task.delay(WarehouseLives.BreachDuration, function()
+	task.spawn(function()
+		RoundClock.Wait(WarehouseLives.BreachDuration)
 		if _active and _breached and _breachSeq == seq then
 			finishRound(false, "Склад захвачен — смена провалена")
 		end
@@ -2745,6 +2746,152 @@ end
 
 function WarehouseMinigameService.GetActiveCode(): string
 	return _activeCrateCode
+end
+
+function WarehouseMinigameService.GetAdminState(): { [string]: any }
+	local now = RoundClock.Now()
+	local rolesMap: { [number]: string } = {}
+	local runnerUserId: number? = nil
+	for plr, r in pairs(_roles) do
+		rolesMap[plr.UserId] = r
+		if r == "Runner" then
+			runnerUserId = plr.UserId
+		end
+	end
+	local codeLeft = if _codeRevealedUntil > now then math.ceil(_codeRevealedUntil - now) else 0
+	return {
+		Active = _active and not _descending,
+		Delivered = _deliveredCount,
+		TargetDeliveries = WH_CFG.TargetDeliveries,
+		Lives = WarehouseLives.GetLives(),
+		MaxLives = WarehouseLives.MaxLives,
+		BreachActive = _breached,
+		Code = _activeCrateCode,
+		CodeSolved = _activeCrateCodeSolved,
+		CodeExpiresIn = codeLeft,
+		Roles = rolesMap,
+		RunnerUserId = runnerUserId,
+		Cycle = _roleCycle,
+	}
+end
+
+function WarehouseMinigameService.AdjustLives(delta: number): number
+	local lives = WarehouseLives.AdjustLives(delta)
+	if _active then
+		if lives > 0 and _breached then
+			_breached = false
+			_breachSeq += 1
+			for _, p in ipairs(_participants) do
+				local char = p.Character
+				local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+				if hum ~= nil then
+					hum.WalkSpeed = WH_CFG.DefaultWalkSpeed
+					hum.JumpPower = 50
+				end
+			end
+		end
+		broadcastState({
+			Lives = lives,
+			MaxLives = WarehouseLives.MaxLives,
+			Breached = _breached,
+		})
+	end
+	return lives
+end
+
+function WarehouseMinigameService.ForceRotateRoles(): boolean
+	if not _active or _descending or _breached then
+		return false
+	end
+	_roleCycle += 1
+	local nextRunner = assignRolesForCycle(_roleCycle, true)
+	if nextRunner ~= nil then
+		WarehouseLives.GrantSafe(nextRunner, WarehouseLives.SafeSeconds)
+	end
+	broadcastState({
+		Active = true,
+		Delivered = _deliveredCount,
+		Lives = WarehouseLives.GetLives(),
+		MaxLives = WarehouseLives.MaxLives,
+	})
+	return true
+end
+
+function WarehouseMinigameService.ExtendCodeTimer(seconds: number): boolean
+	if not _active or _descending then
+		return false
+	end
+	local now = RoundClock.Now()
+	local base = math.max(now, _codeRevealedUntil)
+	_codeRevealedUntil = base + math.clamp(seconds, 5, 45)
+	broadcastState({
+		Active = true,
+		CodeExpiresIn = math.ceil(_codeRevealedUntil - now),
+	})
+	return true
+end
+
+function WarehouseMinigameService.GetSafePosition(player: Player): Vector3
+	local role = _roles[player] or "Runner"
+	local spawns = Workspace:FindFirstChild("Spawns")
+	local sp = if spawns ~= nil then spawns:FindFirstChild("Warehouse_Spawn_" .. role) else nil
+	if sp ~= nil and sp:IsA("BasePart") then
+		return sp.Position + Vector3.new(0, 3.2, 0)
+	end
+	return Vector3.new(-170, 13.5, -325)
+end
+
+function WarehouseMinigameService.RestoreRunner(player: Player): boolean
+	if player.Parent ~= Players then
+		return false
+	end
+	ReviveService.RevivePlayer(player)
+	RagdollService.Unragdoll(player)
+	if _hidingState[player] ~= nil then
+		unhidePlayer(player)
+	end
+	local char = player.Character
+	if char ~= nil then
+		local root = char:FindFirstChild("HumanoidRootPart")
+		if root ~= nil and root:IsA("BasePart") then
+			root.Anchored = false
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum ~= nil then
+			hum.PlatformStand = false
+			hum.WalkSpeed = WH_CFG.DefaultWalkSpeed
+			hum.Health = hum.MaxHealth
+		end
+		if _active then
+			char:PivotTo(CFrame.new(WarehouseMinigameService.GetSafePosition(player)))
+			WarehouseLives.GrantSafe(player, WarehouseLives.SafeSeconds)
+		end
+	end
+	return true
+end
+
+function WarehouseMinigameService.SimulateCoopHelper(host: Player): (boolean, string)
+	if not _active or _descending then
+		return false, "Склад сейчас не активен"
+	end
+	if _activeCrateCode == "" then
+		return false, "Нет активного ящика с кодом"
+	end
+	_codeRevealedUntil = RoundClock.Now() + 30
+	_activeCrateCodeSolved = true
+	broadcastState({
+		Active = true,
+		Code = _activeCrateCode,
+		CodeExpiresIn = 30,
+	})
+	return true,
+		"Кооп-симуляция: код "
+			.. _activeCrateCode
+			.. " открыт на 30 с ("
+			.. host.DisplayName
+			.. ")"
 end
 
 local function collectWarehouseCandidates(initiator: Player?): { Player }

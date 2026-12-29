@@ -1322,6 +1322,95 @@ function ArchiveMinigameService.ForceComplete()
 	end
 end
 
+function ArchiveMinigameService.GetSafePosition(): Vector3
+	local map = Workspace:FindFirstChild("Map")
+	local arena = if map ~= nil then map:FindFirstChild("ArchiveArena") else nil
+	local spawns = if arena ~= nil then arena:FindFirstChild("PlayerSpawns") else nil
+	if spawns ~= nil then
+		for _, c in ipairs(spawns:GetChildren()) do
+			if c:IsA("BasePart") then
+				return c.Position + Vector3.new(0, 3.2, 0)
+			end
+		end
+	end
+	return Vector3.new(620, 12, 24)
+end
+
+function ArchiveMinigameService.GetAdminState(): { [string]: any }
+	local deadIds: { number } = {}
+	for p, dead in pairs(_deadPlayers) do
+		if dead then
+			table.insert(deadIds, p.UserId)
+		end
+	end
+	local occupiedLockers = 0
+	for _, lk in ipairs(_lockers) do
+		if lk.Occupant ~= nil then
+			occupiedLockers += 1
+		end
+	end
+	local slots: { number } = {}
+	for i = 1, ARCH_CFG.CluesCount do
+		slots[i] = _foundDigits[i] or -1
+	end
+	return {
+		Active = _active,
+		FoundCount = _foundCount,
+		CluesTotal = ARCH_CFG.CluesCount,
+		CodeString = _codeString,
+		FoundDigits = slots,
+		DeadUserIds = deadIds,
+		LockersOccupied = occupiedLockers,
+		MonsterState = ArchiveMonsterService.GetState(),
+	}
+end
+
+function ArchiveMinigameService.ResurrectPlayer(player: Player): boolean
+	if player.Parent ~= Players then
+		return false
+	end
+	local wasDead = _deadPlayers[player] == true or player:GetAttribute("ArchiveDead") == true
+	if not wasDead and not ReviveService.IsDowned(player) then
+		return false
+	end
+	_deadPlayers[player] = nil
+	player:SetAttribute("ArchiveDead", false)
+	ReviveService.RevivePlayer(player)
+	RagdollService.Unragdoll(player)
+	local char = player.Character
+	if char ~= nil then
+		local root = char:FindFirstChild("HumanoidRootPart")
+		if root ~= nil and root:IsA("BasePart") then
+			root.Anchored = false
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum ~= nil then
+			hum.PlatformStand = false
+			hum.WalkSpeed = 16
+			hum.Health = hum.MaxHealth
+		end
+		if _active then
+			char:PivotTo(CFrame.new(ArchiveMinigameService.GetSafePosition()))
+		end
+	end
+	broadcastState({
+		Notice = player.DisplayName .. " возвращён в смену.",
+	})
+	return true
+end
+
+function ArchiveMinigameService.DistractMonster(): boolean
+	if not _active then
+		return false
+	end
+	ArchiveMonsterService.ResetToFarWaypoint()
+	local farPos = ArchiveMinigameService.GetSafePosition() + Vector3.new(90, 0, -90)
+	ArchiveMonsterService.ReportSound(farPos, 220, true)
+	return true
+end
+
 function ArchiveMinigameService.Init()
 	if _initialized then
 		return

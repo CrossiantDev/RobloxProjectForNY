@@ -28,6 +28,27 @@ local _active = false
 local _hunger = 100
 local _transformed = false
 local _carryingFood: { [Player]: boolean } = {}
+local _calmCallback: (() -> ())? = nil
+
+function CabinCatHazard.GetHunger(): number
+	return _hunger
+end
+
+function CabinCatHazard.IsTransformed(): boolean
+	return _transformed
+end
+
+function CabinCatHazard.Calm(): boolean
+	if not _active then
+		return false
+	end
+	if _calmCallback ~= nil then
+		_calmCallback()
+	else
+		_hunger = 100
+	end
+	return true
+end
 
 local function makePart(props: {
 	Name: string,
@@ -301,9 +322,17 @@ function CabinCatHazard.Start(
 		player:SetAttribute("CarryingCatFood", hasFood)
 	end
 
+	_calmCallback = function()
+		_hunger = 100
+		foodFill.Transparency = 0
+		eyeYellow.Material = Enum.Material.SmoothPlastic
+		eyePink.Material = Enum.Material.SmoothPlastic
+	end
+
 	trove:Add(function()
 		_active = false
 		_transformed = false
+		_calmCallback = nil
 		for _, p in ipairs(Players:GetPlayers()) do
 			p:SetAttribute("CarryingCatFood", false)
 		end

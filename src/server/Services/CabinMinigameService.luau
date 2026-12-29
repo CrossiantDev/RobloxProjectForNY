@@ -1957,6 +1957,162 @@ function CabinMinigameService.ForceComplete()
 	end
 end
 
+function CabinMinigameService.GetSafePosition(): Vector3
+	local arena = getArena()
+	local spawns = if arena ~= nil then arena:FindFirstChild("PlayerSpawns") else nil
+	if spawns ~= nil then
+		for _, c in ipairs(spawns:GetChildren()) do
+			if c:IsA("BasePart") then
+				return c.Position + Vector3.new(0, 3.2, 0)
+			end
+		end
+	end
+	for _, w in ipairs(_windows) do
+		if w.Active then
+			return w.InsidePoint.Position + Vector3.new(0, 3.2, 0)
+		end
+	end
+	return Vector3.new(32, 10.5, 912)
+end
+
+function CabinMinigameService.GetAdminState(): { [string]: any }
+	local brokenWins = 0
+	local totalWins = 0
+	for _, w in ipairs(_windows) do
+		if w.Active then
+			totalWins += 1
+			if w.BoardsCount <= 0 then
+				brokenWins += 1
+			end
+		end
+	end
+	local deadIds: { number } = {}
+	for p, dead in pairs(_deadPlayers) do
+		if dead then
+			table.insert(deadIds, p.UserId)
+		end
+	end
+	return {
+		Active = _active,
+		TimeLeft = math.max(0, math.ceil(_remainingSeconds)),
+		Duration = CABIN_CFG.DurationSeconds,
+		Heat = math.floor(_furnaceHeat + 0.5),
+		CatHunger = math.floor(CabinCatHazard.GetHunger() + 0.5),
+		CatTransformed = CabinCatHazard.IsTransformed(),
+		RadioOnline = _radioOnline,
+		BrokenWindows = brokenWins,
+		TotalWindows = totalWins,
+		Breached = _breached,
+		DeadUserIds = deadIds,
+		MonsterState = CabinMonsterService.GetState(),
+	}
+end
+
+function CabinMinigameService.ResurrectPlayer(player: Player): boolean
+	if player.Parent ~= Players then
+		return false
+	end
+	local wasDead = _deadPlayers[player] == true or player:GetAttribute("CabinDead") == true
+	if not wasDead and not ReviveService.IsDowned(player) then
+		return false
+	end
+	_deadPlayers[player] = nil
+	player:SetAttribute("CabinDead", false)
+	player:SetAttribute("CabinColdActive", false)
+	player:SetAttribute("ColdLevel", 0)
+	ReviveService.RevivePlayer(player)
+	local char = player.Character
+	if char ~= nil then
+		local root = char:FindFirstChild("HumanoidRootPart")
+		if root ~= nil and root:IsA("BasePart") then
+			root.Anchored = false
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum ~= nil then
+			hum.PlatformStand = false
+			hum.WalkSpeed = 16
+			hum.Health = hum.MaxHealth
+		end
+		if _active then
+			char:PivotTo(CFrame.new(CabinMinigameService.GetSafePosition()))
+		end
+	end
+	broadcastState({
+		Notice = player.DisplayName .. " возвращён в смену.",
+	})
+	return true
+end
+
+function CabinMinigameService.RepairRadio(): boolean
+	if not _active then
+		return false
+	end
+	if _radioOnline then
+		return false
+	end
+	_radioOnline = true
+	_radioBrokenEpoch += 1
+	_nextRadioFailureAt = _elapsedSeconds + CABIN_CFG.RadioNextFailureDelay
+	if _radioPrompt ~= nil then
+		updateRadioVisuals(true)
+	end
+	broadcastState(nil)
+	return true
+end
+
+function CabinMinigameService.RepairAllWindows(): number
+	if not _active then
+		return 0
+	end
+	local repaired = 0
+	for _, win in ipairs(_windows) do
+		if win.Active and win.BoardsCount < CABIN_CFG.MaxWindowBoards then
+			win.BoardsCount = CABIN_CFG.MaxWindowBoards
+			refreshWindowBoardVisuals(win)
+			repaired += 1
+		end
+	end
+	if _breached then
+		_breached = false
+		_breachAt = 0
+		CabinMonsterService.SetAllowDoors(false)
+		CabinMonsterService.SetWaypoints(_yardWaypoints)
+	end
+	broadcastState(nil)
+	return repaired
+end
+
+function CabinMinigameService.CalmCat(): boolean
+	if not _active then
+		return false
+	end
+	local ok = CabinCatHazard.Calm()
+	broadcastState(nil)
+	return ok
+end
+
+function CabinMinigameService.DelayNextFailure(seconds: number): boolean
+	if not _active then
+		return false
+	end
+	local sec = math.clamp(seconds, 5, 60)
+	_nextRadioFailureAt = math.max(_nextRadioFailureAt, _elapsedSeconds) + sec
+	_nextStrikeAt = math.max(_nextStrikeAt, RoundClock.Now()) + sec
+	broadcastState(nil)
+	return true
+end
+
+function CabinMinigameService.AdjustTime(deltaSeconds: number): number
+	if not _active then
+		return 0
+	end
+	_remainingSeconds = math.clamp(_remainingSeconds + deltaSeconds, 5, CABIN_CFG.DurationSeconds)
+	broadcastState(nil)
+	return math.ceil(_remainingSeconds)
+end
+
 function CabinMinigameService.Init()
 	if _initialized then
 		return

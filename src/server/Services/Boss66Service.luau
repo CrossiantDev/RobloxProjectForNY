@@ -54,6 +54,9 @@ local _actionCooldown: { [Player]: number } = {}
 local _nodeCooldown: { [Player]: number } = {}
 local _relayDebounce: { [Player]: { [number]: number } } = {}
 local _trapCooldown: { [Player]: number } = {}
+local _attackDelayUntil = 0
+local _nextAttackAt = 0
+local _activeAttackName = ""
 
 local _promptNodes: { [number]: ProximityPrompt } = {}
 local _promptRelays: { [number]: ProximityPrompt } = {}
@@ -1541,12 +1544,26 @@ startAttackLoop = function(phaseIndex: number, firstAttackDelayOverride: number?
 	trove:Add(task.spawn(function()
 		local step = 0
 		while _active and _phase == phaseIndex and trove == _cycleTrove do
+			local intervalMult = math.clamp(
+				tonumber(Workspace:GetAttribute("Bal_S5_AttackInterval")) or 1.0,
+				0.5,
+				2.0
+			)
 			local delaySec = if step == 0
 				then (firstAttackDelayOverride or Boss66Config.Overload.FirstAttackDelaySeconds or 1.2)
-				else phaseDef.AttackInterval
+				else phaseDef.AttackInterval * intervalMult
+			_nextAttackAt = RoundClock.Now() + delaySec
 			RoundClock.Wait(delaySec)
 			if not _active or _phase ~= phaseIndex or trove ~= _cycleTrove then
 				break
+			end
+			if RoundClock.Now() < _attackDelayUntil then
+				local waitLeft = math.max(0.2, _attackDelayUntil - RoundClock.Now())
+				_nextAttackAt = _attackDelayUntil
+				RoundClock.Wait(waitLeft)
+				if not _active or _phase ~= phaseIndex or trove ~= _cycleTrove then
+					break
+				end
 			end
 			if _stunned or _introLocked or _wipeRecovering then
 				continue
@@ -1554,9 +1571,13 @@ startAttackLoop = function(phaseIndex: number, firstAttackDelayOverride: number?
 			local pattern = phaseDef.AttackPattern
 			step += 1
 			local attackName = pattern[((step - 1) % #pattern) + 1]
+			_activeAttackName = attackName
 			_activeTelegraphCount += 1
 			task.delay(2.5, function()
 				_activeTelegraphCount = math.max(0, _activeTelegraphCount - 1)
+				if _activeTelegraphCount == 0 then
+					_activeAttackName = ""
+				end
 			end)
 			runAttack(attackName, phaseIndex)
 		end
@@ -2129,8 +2150,12 @@ local function canTriggerTrap(player: Player): boolean
 	if #team == 0 or table.find(team, player) == nil then
 		return false
 	end
-	-- Studio keeps the QA entry point from Act1-3; live traps are Finale-only.
-	if not RunService:IsStudio() and GameStateService.GetCurrentPhase() ~= "Finale" then
+	-- Studio and explicit OwnerRehearsalPlay keep the QA entry point outside Finale.
+	if
+		not RunService:IsStudio()
+		and player:GetAttribute("OwnerRehearsalPlay") ~= true
+		and GameStateService.GetCurrentPhase() ~= "Finale"
+	then
 		return false
 	end
 	return true
@@ -2252,6 +2277,208 @@ end
 
 function Boss66Service.GetState(): { [string]: any }
 	return buildState()
+end
+
+function Boss66Service.GetAdminState(): { [string]: any }
+	local now = RoundClock.Now()
+	local phaseDef = if _phase >= 1 and _phase <= #Boss66Config.Phases
+		then Boss66Config.Phases[_phase]
+		else nil
+	local syncLeft = if _phase3WindowEndsAt ~= nil and _phase3WindowEndsAt > now
+		then math.ceil(_phase3WindowEndsAt - now)
+		else 0
+	return {
+		Active = _active,
+		Completed = _completed,
+		TrapTriggered = _trapTriggered,
+		CutsceneActive = Workspace:GetAttribute("Boss66CutsceneActive") == true,
+		Phase = _phase,
+		PhaseTitle = if phaseDef ~= nil then phaseDef.Title else "",
+		Hp = _hp,
+		MaxHp = Boss66Config.Phases[1].HpStart,
+		Stunned = _stunned,
+		IntroLocked = _introLocked,
+		WipeRecovering = _wipeRecovering,
+		NodesDone = countActiveNodes(),
+		NodesNeeded = getPhaseNodesRequired(phaseDef),
+		RelaysDone = countActiveRelays(),
+		RelaysNeeded = if phaseDef ~= nil and phaseDef.RequiresRelayReset then 3 else 0,
+		SyncRemaining = syncLeft,
+		ActiveAttack = _activeAttackName,
+		NextAttackIn = if _active and _nextAttackAt > now
+			then math.ceil(_nextAttackAt - now)
+			else 0,
+	}
+end
+
+function Boss66Service.DelayNextAttack(seconds: number): boolean
+	if not _active then
+		return false
+	end
+	local now = RoundClock.Now()
+	_attackDelayUntil = math.max(_attackDelayUntil, now) + math.clamp(seconds, 3, 25)
+	_nextAttackAt = math.max(_nextAttackAt, _attackDelayUntil)
+	return true
+end
+
+function Boss66Service.RestartCurrentPhase(): boolean
+	if not _active or _phase < 1 or _phase > #Boss66Config.Phases then
+		return false
+	end
+	_attackEpoch += 1
+	_stunned = false
+	_introLocked = false
+	_wipeRecovering = false
+	_attackDelayUntil = RoundClock.Now() + 2.0
+	local phaseDef = Boss66Config.Phases[_phase]
+	_hp = phaseDef.HpStart
+	local covers = getCoverBases()
+	local center = Boss66Config.Coordinates.BossArena
+	local floorY = Boss66Config.Coordinates.BossArenaFloorY
+	for index, player in ipairs(_participants) do
+		if player.Parent == Players then
+			ReviveService.RevivePlayer(player)
+			local char = player.Character
+			if char ~= nil then
+				local targetPos = if #covers > 0
+					then covers[((index - 1) % #covers) + 1].Position + Vector3.new(0, 4, 4)
+					else Vector3.new(center.X, floorY + 5, center.Z + 12 + (index - 1) * 3)
+				char:PivotTo(CFrame.new(targetPos))
+			end
+		end
+	end
+	resetPhaseProgress()
+	refreshPrompts()
+	sendState({
+		Event = "PhaseReset",
+		Phase = _phase,
+		PhaseTitle = phaseDef.Title,
+		Hp = _hp,
+		Line = phaseDef.IntroLine,
+		NodesRequired = getPhaseNodesRequired(phaseDef),
+	})
+	startAttackLoop(_phase, 2.5)
+	return true
+end
+
+function Boss66Service.AdminStartFightDirect(initiator: Player): boolean
+	if initiator.Parent ~= Players then
+		return false
+	end
+	if _active then
+		return false
+	end
+	if _cycleTrove ~= nil then
+		_cycleTrove:Clean()
+	end
+	_cycleTrove = Trove.new()
+	_trapTriggered = true
+	_completed = false
+	_participants = getTeamPlayers()
+	if #_participants == 0 and initiator:GetAttribute("IsSpectatorHost") ~= true then
+		_participants = { initiator }
+	end
+	if #_participants == 0 then
+		return false
+	end
+	Workspace:SetAttribute("Boss66CutsceneActive", false)
+	Workspace:SetAttribute("Boss66ArenaActive", true)
+	GameStateService.SetPhase("Finale")
+	local landings = getArenaLandingPositions(#_participants)
+	for i, p in ipairs(_participants) do
+		if p.Parent == Players and p.Character ~= nil then
+			ReviveService.RevivePlayer(p)
+			p.Character:PivotTo(CFrame.new(landings[i] or landings[1]))
+			local root = p.Character:FindFirstChild("HumanoidRootPart")
+			if root ~= nil and root:IsA("BasePart") then
+				root.Anchored = false
+			end
+		end
+	end
+	wireScenePrompts()
+	beginFight()
+	return true
+end
+
+function Boss66Service.AdminReplayTrapCutscene(initiator: Player): boolean
+	if _active then
+		Boss66Service.Abort()
+	end
+	_trapTriggered = false
+	_completed = false
+	table.clear(_trapCooldown)
+	local target = initiator
+	if target:GetAttribute("IsSpectatorHost") == true then
+		local team = getTeamPlayers()
+		if #team == 0 then
+			return false
+		end
+		target = team[1]
+	end
+	GameStateService.SetPhase("Finale")
+	return Boss66Service.TriggerTrap(target)
+end
+
+function Boss66Service.AdminSimulateCoopNode(player: Player): (boolean, string)
+	if not _active then
+		return false, "Бой с Боссом не активен"
+	end
+	local phaseDef = Boss66Config.Phases[_phase]
+	if phaseDef == nil then
+		return false, "Неизвестная фаза"
+	end
+	if phaseDef.RequiresRelayReset then
+		for i = 1, 3 do
+			if not _relays[i] then
+				_relays[i] = true
+				local rp = findBasePart(Boss66Config.Scene.RelayNames[i])
+				if rp ~= nil then
+					rp:SetAttribute("Activated", true)
+				end
+				refreshPrompts()
+				sendState({
+					Event = "RelayToggled",
+					RelayIndex = i,
+					ByName = player.DisplayName,
+					RelaysActive = countActiveRelays(),
+					Phase = _phase,
+				})
+				return true,
+					"Кооп-симуляция: реле #" .. tostring(i) .. " включено"
+			end
+		end
+	end
+	local needed = getPhaseNodesRequired(phaseDef)
+	for i = 1, 3 do
+		if not _nodes[i] and countActiveNodes() < needed then
+			_nodes[i] = true
+			local np = findBasePart(Boss66Config.Scene.PowerNodes[i])
+			if np ~= nil then
+				np:SetAttribute("Activated", true)
+			end
+			if _phase == 3 then
+				_phase3WindowEndsAt = RoundClock.Now() + 18
+				if countActiveNodes() >= needed then
+					_phase3AllNodesSynced = true
+				end
+			end
+			refreshPrompts()
+			sendState({
+				Event = "NodeActivated",
+				NodeIndex = i,
+				ByName = player.DisplayName,
+				NodesActive = countActiveNodes(),
+				NodesRequired = needed,
+				Phase = _phase,
+			})
+			return true,
+				"Кооп-симуляция: узел #"
+					.. tostring(i)
+					.. " активирован"
+		end
+	end
+	return true,
+		"Все узлы/реле готовы — жмите рычаг перегрузки!"
 end
 
 function Boss66Service.IsActive(): boolean

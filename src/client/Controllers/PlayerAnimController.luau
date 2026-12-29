@@ -73,6 +73,7 @@ local _clipsLoaded = false
 local _clips: { [string]: KeyframePoseSampler.Clip } = {}
 local _slots: { [Player]: PlayerSlot } = {}
 local _heldPrompt: ProximityPrompt? = nil
+local _localPreviewClip: string? = nil
 
 local function loadClips()
 	local okFolder, folderValue = pcall(function()
@@ -196,6 +197,13 @@ local function resolveStateForPlayer(
 	end
 	if humanoid.Health <= 0 then
 		return nil, nil
+	end
+
+	if isLocal and _localPreviewClip ~= nil then
+		if _localPreviewClip == "FlashlightHold" or _localPreviewClip == "CarryHeavy" then
+			return nil, _localPreviewClip
+		end
+		return _localPreviewClip, nil
 	end
 
 	if player:GetAttribute("IsDowned") == true then
@@ -442,6 +450,16 @@ local function update(dt: number)
 		else
 			updateSlot(slot, dt, paused, player == localPlayer)
 		end
+	end
+end
+
+function PlayerAnimController.SetLocalPreviewClip(clipName: string?)
+	if clipName == nil or clipName == "" then
+		_localPreviewClip = nil
+		return
+	end
+	if _clips[clipName] ~= nil then
+		_localPreviewClip = clipName
 	end
 end
 

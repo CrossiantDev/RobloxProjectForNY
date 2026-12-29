@@ -1,1732 +1,2664 @@
 --!strict
 
+-- Soviet industrial PC-friendly Admin Pult console (9 sections, Observation/FreeCam/POV,
+-- 27 manual voice lines with full text/search/preview/favorites/history/deny reasons,
+-- manual minigame/Boss66/Finale/Emergency controls, and Owner-Only Live Rehearsal mode).
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
+local SoundService = game:GetService("SoundService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
-local GameTypes = require(ReplicatedStorage.Shared.Types.GameTypes)
+local AudioConfig = require(ReplicatedStorage.Shared.Config.AudioConfig)
 local PultConfig = require(ReplicatedStorage.Shared.Config.PultConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Network.RemoteNames)
-local SafeWait = require(ReplicatedStorage.Shared.Util.SafeWait)
 local Trove = require(ReplicatedStorage.Packages.Trove)
 local VoiceAtlasConfig = require(ReplicatedStorage.Shared.Config.VoiceAtlasConfig)
 
-local AudioController = require(script.Parent.AudioController)
 local DialogueController = require(script.Parent.DialogueController)
+local PlayerAnimController = require(script.Parent.PlayerAnimController)
 
 local PultController = {}
 
-local PIXEL_FONT = Font.fromName("PressStart2P", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+-- Soviet industrial control desk palette
+local C_BG = Color3.fromRGB(23, 26, 28)
+local C_PANEL = Color3.fromRGB(33, 37, 41)
+local C_CARD = Color3.fromRGB(41, 46, 52)
+local C_CARD_ALT = Color3.fromRGB(36, 40, 45)
+local C_BORDER = Color3.fromRGB(68, 74, 82)
+local C_AMBER = Color3.fromRGB(229, 169, 60)
+local C_AMBER_DIM = Color3.fromRGB(115, 86, 36)
+local C_CREAM = Color3.fromRGB(237, 230, 214)
+local C_MUTED = Color3.fromRGB(150, 160, 170)
+local C_RED = Color3.fromRGB(201, 64, 56)
+local C_RED_DARK = Color3.fromRGB(88, 30, 28)
+local C_GREEN = Color3.fromRGB(82, 183, 136)
+local C_GREEN_DARK = Color3.fromRGB(32, 74, 54)
+local C_BLUE = Color3.fromRGB(86, 152, 208)
 
-local PAL = {
-	Case = Color3.fromRGB(207, 198, 174), -- #CFC6AE
-	CaseDark = Color3.fromRGB(142, 134, 114), -- #8E8672
-	Screen = Color3.fromRGB(5, 5, 5), -- #050505
-	Border = Color3.fromRGB(255, 255, 255), -- #FFFFFF
-	Amber = Color3.fromRGB(255, 176, 0), -- #FFB000
-	Yellow = Color3.fromRGB(255, 255, 0), -- #FFFF00
-	Help = Color3.fromRGB(60, 176, 67), -- #3CB043
-	HelpBg = Color3.fromRGB(14, 44, 18),
-	Troll = Color3.fromRGB(224, 60, 49), -- #E03C31
-	TrollBg = Color3.fromRGB(52, 14, 14),
-	Service = Color3.fromRGB(242, 194, 48), -- #F2C230
-	ServiceBg = Color3.fromRGB(48, 38, 10),
-	Voice = Color3.fromRGB(79, 163, 255), -- #4FA3FF
-	VoiceBg = Color3.fromRGB(14, 30, 52),
-	Muted = Color3.fromRGB(130, 136, 145),
-	DarkBtn = Color3.fromRGB(22, 24, 28),
-	White = Color3.fromRGB(255, 255, 255),
+local FONT_HEAD = Enum.Font.GothamBold
+local FONT_BODY = Enum.Font.GothamMedium
+local FONT_MONO = Enum.Font.Code
+
+local STAGE_NAMES = {
+	[1] = "Склад #66",
+	[2] = "Дом #66",
+	[3] = "Архив #66",
+	[4] = "Реактор №66",
+	[5] = "Босс / Финал",
 }
 
-local STAGE_NAMES: { [number]: string } = {
-	[1] = "СКЛАД #66",
-	[2] = "КОТЕЛЬНАЯ",
-	[3] = "АРХИВ #66",
-	[4] = "РАДИОВЫШКА",
-	[5] = "ФИНАЛ 00:00",
+local ATLAS_SAMPLES = {
+	{ Atlas = 1, VoiceId = "STORY_01", Label = "Атлас 1" },
+	{ Atlas = 2, VoiceId = "ACT2_11", Label = "Атлас 2" },
+	{ Atlas = 3, VoiceId = "F_RX08", Label = "Атлас 3" },
+	{ Atlas = 4, VoiceId = "DOWN_02", Label = "Атлас 4" },
 }
 
-local EMOTION_BTNS: { { Id: GameTypes.DialoguePortrait, Label: string } } = {
-	{ Id = "Kiosk", Label = "ОБЫЧН" },
-	{ Id = "KioskSmug", Label = "ХИТР" },
-	{ Id = "KioskCreepy", Label = "ЖУТК" },
-	{ Id = "KioskAnnoyed", Label = "ЗЛОЙ" },
-	{ Id = "KioskGlitch", Label = "СБОЙ" },
-	{ Id = "KioskHappy", Label = "РАД" },
+local ANIM_PREVIEWS = {
+	{ Id = "FlashlightHold", Label = "Фонарик" },
+	{ Id = "CarryHeavy", Label = "Груз" },
+	{ Id = "SwimForward", Label = "Плавание" },
+	{ Id = "FrostDowned", Label = "Обморожен" },
+	{ Id = "ReviveKneel", Label = "Подъём" },
+	{ Id = "RepairWork", Label = "Ремонт" },
+	{ Id = "ConsoleOperate", Label = "Пульт" },
+	{ Id = "LockerHide", Label = "Шкаф" },
 }
-
-type ViewMode = "Collapsed" | "Drawer" | "Open"
-type TabName = "Shift" | "Balance" | "Stage" | "Voice"
 
 local _trove = Trove.new()
+local _contentTrove = Trove.new()
 local _initialized = false
-local _isAdmin = false
+local _built = false
 
-local _viewMode: ViewMode = "Collapsed"
-local _activeTab: TabName = "Shift"
-local _glassMode = false
-local _startStageChoice = 1
-local _observe: boolean? = nil
-local _selectedTargetUserId = 0 -- 0 = ВСЕМ
-local _selectedEmotion: GameTypes.DialoguePortrait = "KioskSmug"
-local _selectedVoiceCategory = "Подкол"
-local _selectedManualGroup = "Помощь"
-local _voiceSearchQuery = ""
-local _voiceLarge = false
-local _isHoldingAction = false
-local _voiceDraftText = ""
-local _uiFreezeUntil = 0
-
-local _lastSnap: { [string]: any }? = nil
-
--- Все игроки
-local _waitBanner: Frame? = nil
-local _pauseOverlay: Frame? = nil
-local _soundCheckBtn: TextButton? = nil
-
--- Только ведущий
-local _pultGui: ScreenGui? = nil
-local _collapsedBar: Frame? = nil
-local _statusLed: Frame? = nil
-local _drawerBar: Frame? = nil
-local _drawerPlayersLabel: TextLabel? = nil
-local _panelCase: Frame? = nil
-local _panelScreen: Frame? = nil
-local _headerStageLabel: TextLabel? = nil
-local _headerPlayersLabel: TextLabel? = nil
-local _tabButtons: { [TabName]: TextButton } = {}
+local _localPlayer = Players.LocalPlayer
+local _cmdEvt: RemoteEvent? = nil
+local _gui: ScreenGui? = nil
+local _rootPanel: Frame? = nil
+local _compactBar: Frame? = nil
+local _obsBadge: Frame? = nil
+local _obsBadgeLbl: TextLabel? = nil
 local _contentScroll: ScrollingFrame? = nil
-local _voiceInputBox: TextBox? = nil
-local _voiceSearchBox: TextBox? = nil
+local _confirmOverlay: Frame? = nil
+local _confirmTitleLbl: TextLabel? = nil
+local _confirmDescLbl: TextLabel? = nil
+local _confirmCallback: (() -> ())? = nil
+local _sidebarButtons: { [string]: TextButton } = {}
+local _feedbackBar: Frame? = nil
+local _feedbackLbl: TextLabel? = nil
+local _headerStageLbl: TextLabel? = nil
+local _headerTimerLbl: TextLabel? = nil
+local _headerVoiceLbl: TextLabel? = nil
+local _headerPauseBtn: TextButton? = nil
+local _compactStageLbl: TextLabel? = nil
+local _compactPauseBtn: TextButton? = nil
+local _compactPlayersRow: Frame? = nil
+local _soundCheckOverlay: Frame? = nil
 
-local function sendCmd(actionId: string, args: { [string]: any }?)
-	local evt = RemoteNames.GetEvent(RemoteNames.Events.PultCommand)
-	if evt ~= nil then
-		evt:FireServer({
-			ActionId = actionId,
-			Args = args or {},
-		})
+-- Console state
+local _expanded = false
+local _activeSection = "Overview"
+local _selectedStageTab = 0 -- 0 = follow active stage
+local _snapshot: { [string]: any }? = nil
+local _lastRenderedKey = ""
+local _lastFeedbackAt = -1
+local _lastContentRebuild = 0
+
+-- Voice tab state
+local _voiceWhoFilter = "Все"
+local _voiceStageFilter = "Все"
+local _voiceKindFilter = "Все"
+local _voiceSpecialFilter = "None" -- "None" | "Fav" | "History"
+local _voiceSearch = ""
+local _voiceTargetUserId = 0 -- 0 = all crew
+local _voiceFavorites: { [string]: boolean } = {}
+local _customText = ""
+
+-- Camera / observation state
+local _camMode: "Off" | "Follow" | "POV" | "FreeCam" | "Location" = "Off"
+local _camTargetUserId: number? = nil
+local _camLocationId: string? = nil
+local _freeCamPos = Vector3.new(0, 18, 28)
+local _freeCamYaw = 0
+local _freeCamPitch = -0.25
+local _freeCamSpeed = 36
+local _rmbDragging = false
+local _lastFreeFocusSent = 0
+local _fpsValue = 60
+local _atlasStatus: { [number]: string } = {}
+local _previewAnimLabel = "Выкл"
+
+local function isAdminLocal(): boolean
+	if RunService:IsStudio() then
+		return true
 	end
+	if _localPlayer == nil then
+		return false
+	end
+	return PultConfig.IsAdminPlayer(_localPlayer)
 end
 
-local function addStroke(parent: Instance, color: Color3, thickness: number)
+local function sendCmd(actionId: string, args: { [string]: any }?)
+	if _cmdEvt == nil then
+		return
+	end
+	_cmdEvt:FireServer({
+		ActionId = actionId,
+		Args = args or {},
+	})
+end
+
+local function fmtTime(sec: number): string
+	local s = math.max(0, math.floor(sec))
+	return string.format("%02d:%02d", math.floor(s / 60), s % 60)
+end
+
+local function addCorner(inst: GuiObject, radius: number)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = inst
+end
+
+local function addStroke(inst: GuiObject, color: Color3, thickness: number?)
 	local s = Instance.new("UIStroke")
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	s.Color = color
-	s.Thickness = thickness
-	s.Parent = parent
+	s.Thickness = thickness or 1
+	s.Parent = inst
 end
 
-local function addTextLimit(obj: TextLabel | TextButton | TextBox, minS: number, maxS: number)
-	local c = Instance.new("UITextSizeConstraint")
-	c.MinTextSize = minS
-	c.MaxTextSize = maxS
-	c.Parent = obj
+local function addPadding(inst: GuiObject, h: number, v: number)
+	local p = Instance.new("UIPadding")
+	p.PaddingLeft = UDim.new(0, h)
+	p.PaddingRight = UDim.new(0, h)
+	p.PaddingTop = UDim.new(0, v)
+	p.PaddingBottom = UDim.new(0, v)
+	p.Parent = inst
 end
 
-local function makePixelButton(
+local function makeLabel(
 	parent: Instance,
 	text: string,
+	size: UDim2,
+	textSize: number,
+	color: Color3,
+	font: Enum.Font?,
+	alignX: Enum.TextXAlignment?,
+	wrap: boolean?
+): TextLabel
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = size
+	lbl.BackgroundTransparency = 1
+	lbl.Text = text
+	lbl.TextSize = textSize
+	lbl.TextColor3 = color
+	lbl.Font = font or FONT_BODY
+	lbl.TextXAlignment = alignX or Enum.TextXAlignment.Left
+	lbl.TextYAlignment = Enum.TextYAlignment.Center
+	lbl.TextWrapped = wrap == true
+	lbl.Parent = parent
+	return lbl
+end
+
+local function makeButton(
+	parent: Instance,
+	text: string,
+	size: UDim2,
 	bg: Color3,
-	border: Color3,
 	textColor: Color3,
-	heightPx: number
+	textSize: number?,
+	onClick: () -> ()
 ): TextButton
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, heightPx)
+	btn.Size = size
 	btn.BackgroundColor3 = bg
-	btn.FontFace = PIXEL_FONT
-	btn.TextScaled = true
-	btn.TextWrapped = true
-	btn.TextColor3 = textColor
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = true
 	btn.Text = text
+	btn.TextSize = textSize or 12
+	btn.TextColor3 = textColor
+	btn.Font = FONT_HEAD
+	btn.TextWrapped = true
 	btn.Parent = parent
-	addStroke(btn, border, 2)
-	addTextLimit(btn, 7, 12)
-
-	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 6)
-	pad.PaddingRight = UDim.new(0, 6)
-	pad.PaddingTop = UDim.new(0, 4)
-	pad.PaddingBottom = UDim.new(0, 4)
-	pad.Parent = btn
-
-	btn.InputBegan:Connect(function()
-		_uiFreezeUntil = math.max(_uiFreezeUntil, os.clock() + 1.4)
-	end)
+	addCorner(btn, 4)
+	addStroke(btn, C_BORDER, 1)
+	btn.Activated:Connect(onClick)
 	return btn
 end
 
--- Кнопка с удержанием (как в ТЗ: полоска "ДЕРЖИ..." ползёт слева направо)
-local function bindHoldButton(btn: TextButton, seconds: number, onConfirm: () -> ())
-	local fill = Instance.new("Frame")
-	fill.Name = "HoldFill"
-	fill.Size = UDim2.fromScale(0, 1)
-	fill.BackgroundColor3 = PAL.Yellow
-	fill.BackgroundTransparency = 0.65
-	fill.BorderSizePixel = 0
-	fill.ZIndex = btn.ZIndex + 1
-	fill.Parent = btn
-
-	local holding = false
-	btn.InputBegan:Connect(function(input: InputObject)
-		local t = input.UserInputType
-		if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then
-			return
-		end
-		holding = true
-		_isHoldingAction = true
-		local started = os.clock()
-		task.spawn(function()
-			while holding and btn.Parent ~= nil do
-				local p = math.clamp((os.clock() - started) / seconds, 0, 1)
-				fill.Size = UDim2.fromScale(p, 1)
-				if p >= 1 then
-					holding = false
-					_isHoldingAction = false
-					fill.Size = UDim2.fromScale(0, 1)
-					AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.7 })
-					onConfirm()
-					return
-				end
-				task.wait()
-			end
-			_isHoldingAction = false
-			if fill.Parent ~= nil then
-				fill.Size = UDim2.fromScale(0, 1)
-			end
-		end)
-	end)
-	btn.InputEnded:Connect(function(input: InputObject)
-		local t = input.UserInputType
-		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
-			holding = false
-			_isHoldingAction = false
-		end
-	end)
-end
-
-local function makeSectionHeader(parent: Instance, title: string, order: number)
-	local lbl = Instance.new("TextLabel")
-	lbl.LayoutOrder = order
-	lbl.Size = UDim2.new(1, 0, 0, 20)
-	lbl.BackgroundTransparency = 1
-	lbl.FontFace = PIXEL_FONT
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.TextScaled = true
-	lbl.TextColor3 = PAL.Amber
-	lbl.Text = "▸ " .. title
-	lbl.Parent = parent
-	addTextLimit(lbl, 7, 11)
-end
-
-local rebuildActiveTab: () -> ()
-
-local function setViewMode(mode: ViewMode)
-	_viewMode = mode
-	AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
-	if _collapsedBar ~= nil then
-		_collapsedBar.Visible = (mode == "Collapsed")
-	end
-	if _drawerBar ~= nil then
-		_drawerBar.Visible = (mode == "Drawer")
-	end
-	if _panelCase ~= nil then
-		if mode == "Open" then
-			_panelCase.Visible = true
-			-- Эффект включения CRT-кинескопа (0.22с)
-			_panelCase.Size = UDim2.fromScale(0.42, 0.04)
-			TweenService:Create(
-				_panelCase,
-				TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-				{ Size = UDim2.fromScale(0.42, 0.90) }
-			):Play()
-			rebuildActiveTab()
-		else
-			_panelCase.Visible = false
-		end
-	end
-end
-
-local function updateTabButtonVisuals()
-	for name, btn in pairs(_tabButtons) do
-		local active = (name == _activeTab)
-		btn.TextColor3 = if active then PAL.Yellow else PAL.White
-		btn.BackgroundColor3 = if active then Color3.fromRGB(36, 36, 18) else PAL.DarkBtn
-	end
-end
-
-local function clearScroll()
-	if _contentScroll == nil then
-		return
-	end
-	for _, ch in ipairs(_contentScroll:GetChildren()) do
-		if not ch:IsA("UIListLayout") and not ch:IsA("UIPadding") then
-			ch:Destroy()
-		end
-	end
-	_voiceInputBox = nil
-end
-
-local function buildTabShift(scroll: ScrollingFrame, snap: { [string]: any })
-	local order = 1
-	local playersList = if typeof(snap.Players) == "table" then snap.Players else {}
-	local shiftStarted = snap.ShiftStarted == true
-
-	makeSectionHeader(
-		scroll,
-		if shiftStarted then "ИГРОКИ И РОЛИ" else "ЛОББИ · ПРИЁМ СМЕНЫ",
-		order
-	)
-	order += 1
-
-	for _, pInfo in ipairs(playersList) do
-		local row = Instance.new("Frame")
-		row.LayoutOrder = order
-		order += 1
-		row.Size = UDim2.new(1, 0, 0, 38)
-		row.BackgroundColor3 = PAL.DarkBtn
-		row.Parent = scroll
-		addStroke(row, PAL.CaseDark, 1.5)
-
-		local roleId = pInfo.Role
-		local roleMeta = if typeof(roleId) == "string"
-			then PultConfig.Roles[roleId :: PultConfig.StoryRoleId]
-			else nil
-		local roleColor = if roleMeta ~= nil then roleMeta.Color else PAL.Muted
-		local roleLabel = if roleMeta ~= nil then roleMeta.Label else "НЕТ РОЛИ"
-
-		local nameLbl = Instance.new("TextLabel")
-		nameLbl.Position = UDim2.fromScale(0.02, 0.08)
-		nameLbl.Size = UDim2.fromScale(0.46, 0.84)
-		nameLbl.BackgroundTransparency = 1
-		nameLbl.FontFace = PIXEL_FONT
-		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-		nameLbl.TextScaled = true
-		nameLbl.TextColor3 = if pInfo.Alive then PAL.White else PAL.Troll
-		local statusMark = if pInfo.Downed
-			then "✝ "
-			elseif pInfo.SoundReady then "✓ "
-			else "• "
-		nameLbl.Text = statusMark .. tostring(pInfo.Name)
-		nameLbl.Parent = row
-		addTextLimit(nameLbl, 7, 10)
-
-		local roleBtn = Instance.new("TextButton")
-		roleBtn.Position = UDim2.fromScale(0.50, 0.12)
-		roleBtn.Size = UDim2.fromScale(0.28, 0.76)
-		roleBtn.BackgroundColor3 = PAL.Screen
-		roleBtn.FontFace = PIXEL_FONT
-		roleBtn.TextScaled = true
-		roleBtn.TextColor3 = roleColor
-		roleBtn.Text = roleLabel .. " ▸"
-		roleBtn.Parent = row
-		addStroke(roleBtn, roleColor, 1.5)
-		addTextLimit(roleBtn, 7, 10)
-		roleBtn.Activated:Connect(function()
-			AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.5 })
-			sendCmd("SYS_ROLE", { UserId = pInfo.UserId })
-		end)
-
-		local actBtn = Instance.new("TextButton")
-		actBtn.Position = UDim2.fromScale(0.80, 0.12)
-		actBtn.Size = UDim2.fromScale(0.18, 0.76)
-		actBtn.BackgroundColor3 = if pInfo.Downed then PAL.HelpBg else PAL.ServiceBg
-		actBtn.FontFace = PIXEL_FONT
-		actBtn.TextScaled = true
-		actBtn.TextColor3 = if pInfo.Downed then PAL.Help else PAL.Service
-		actBtn.Text = if pInfo.Downed then "ЖИВ!" else "ТП"
-		actBtn.Parent = row
-		addStroke(actBtn, if pInfo.Downed then PAL.Help else PAL.Service, 1.5)
-		addTextLimit(actBtn, 7, 10)
-		actBtn.Activated:Connect(function()
-			AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.5 })
-			if pInfo.Downed then
-				sendCmd("G_REVIVE", { UserId = pInfo.UserId })
-			else
-				sendCmd("G_TP_TO_HOST", { UserId = pInfo.UserId })
-			end
-		end)
-	end
-
-	local quickRow = Instance.new("Frame")
-	quickRow.LayoutOrder = order
-	order += 1
-	quickRow.Size = UDim2.new(1, 0, 0, 36)
-	quickRow.BackgroundTransparency = 1
-	quickRow.Parent = scroll
-
-	local autoBtn =
-		makePixelButton(quickRow, "АВТО-РОЛИ", PAL.ServiceBg, PAL.Service, PAL.Service, 36)
-	autoBtn.Size = UDim2.fromScale(0.48, 1)
-	autoBtn.Activated:Connect(function()
-		sendCmd("SYS_AUTO_ROLES", {})
-	end)
-
-	local sndBtn = makePixelButton(
-		quickRow,
-		"ПРОВЕРКА СВЯЗИ",
-		PAL.VoiceBg,
-		PAL.Voice,
-		PAL.Voice,
-		36
-	)
-	sndBtn.Position = UDim2.fromScale(0.52, 0)
-	sndBtn.Size = UDim2.fromScale(0.48, 1)
-	sndBtn.Activated:Connect(function()
-		sendCmd("SYS_SOUND_CHECK", {})
-	end)
-
-	if not shiftStarted then
-		makeSectionHeader(scroll, "НАСТРОЙКИ СТАРТА", order)
-		order += 1
-
-		local locked = PultConfig.IsObserverOnly(Players.LocalPlayer)
-		local watching = if locked
-			then true
-			elseif _observe == nil then #playersList >= 4
-			else _observe
-		local mode = makePixelButton(
-			scroll,
-			if locked
-				then "ВЕДУЩИЙ · ТОЛЬКО НАБЛЮДЕНИЕ"
-				elseif watching then "ВЕДУЩИЙ · НАБЛЮДАЮ"
-				else "ВЕДУЩИЙ · ИГРАЮ",
-			PAL.DarkBtn,
-			PAL.Service,
-			PAL.Service,
-			48
-		)
-		mode.Name = "ObserverMode"
-		mode.LayoutOrder = order
-		order += 1
-		mode.Interactable = not locked
-		if not locked then
-			mode.Activated:Connect(function()
-				_observe = not watching
-				rebuildActiveTab()
-			end)
-		end
-
-		local stageBtn = makePixelButton(
-			scroll,
-			"С ЭТАПА: ◂ "
-				.. tostring(_startStageChoice)
-				.. " ("
-				.. (STAGE_NAMES[_startStageChoice] or "")
-				.. ") ▸",
-			PAL.DarkBtn,
-			PAL.Amber,
-			PAL.Amber,
-			36
-		)
-		stageBtn.LayoutOrder = order
-		order += 1
-		stageBtn.Activated:Connect(function()
-			_startStageChoice = (_startStageChoice % 5) + 1
-			rebuildActiveTab()
-		end)
-
-		local scrBtn = makePixelButton(
-			scroll,
-			"СКРИМЕРЫ: " .. tostring(snap.ScreamerMode or "Normal"),
-			PAL.DarkBtn,
-			PAL.Border,
-			PAL.White,
-			34
-		)
-		scrBtn.LayoutOrder = order
-		order += 1
-		scrBtn.Activated:Connect(function()
-			sendCmd("SYS_SCREAMER_MODE", {})
-		end)
-
-		local startBtn = makePixelButton(
-			scroll,
-			"ДЕРЖИ 1.5с: СТАРТ СМЕНЫ",
-			PAL.HelpBg,
-			PAL.Help,
-			PAL.Yellow,
-			48
-		)
-		startBtn.LayoutOrder = order
-		order += 1
-		bindHoldButton(startBtn, 1.5, function()
-			sendCmd("SYS_START", { StartStage = _startStageChoice, Observe = watching })
-		end)
-	else
-		makeSectionHeader(scroll, "СТРАХОВКА И ФИНАЛ", order)
-		order += 1
-
-		local panicBtn = makePixelButton(
-			scroll,
-			"!! ВСЁ ПЛОХО !! (ПОДНЯТЬ ВСЕХ)",
-			PAL.TrollBg,
-			PAL.Troll,
-			PAL.Yellow,
-			46
-		)
-		panicBtn.LayoutOrder = order
-		order += 1
-		panicBtn.Activated:Connect(function()
-			AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.7 })
-			sendCmd("G_PANIC", {})
-		end)
-
-		local ctrlRow = Instance.new("Frame")
-		ctrlRow.LayoutOrder = order
-		order += 1
-		ctrlRow.Size = UDim2.new(1, 0, 0, 38)
-		ctrlRow.BackgroundTransparency = 1
-		ctrlRow.Parent = scroll
-
-		local pauseBtn = makePixelButton(
-			ctrlRow,
-			if snap.Paused then "СНЯТЬ ПАУЗУ" else "ТЕХПЕРЕРЫВ",
-			PAL.ServiceBg,
-			PAL.Service,
-			PAL.Service,
-			38
-		)
-		pauseBtn.Size = UDim2.fromScale(0.48, 1)
-		pauseBtn.Activated:Connect(function()
-			sendCmd("G_PAUSE", {})
-		end)
-
-		local tokBtn =
-			makePixelButton(ctrlRow, "+50 ТАЛОНОВ", PAL.HelpBg, PAL.Help, PAL.Help, 38)
-		tokBtn.Position = UDim2.fromScale(0.52, 0)
-		tokBtn.Size = UDim2.fromScale(0.48, 1)
-		tokBtn.Activated:Connect(function()
-			sendCmd("G_TOKENS", {})
-		end)
-	end
-	if snap.Phase ~= "Finale" then
-		local finBtn = makePixelButton(
-			scroll,
-			"ДЕРЖИ 1с: ФИНАЛ 00:00 СЕЙЧАС",
-			PAL.VoiceBg,
-			PAL.Voice,
-			PAL.Yellow,
-			40
-		)
-		finBtn.Name = "FinaleNow"
-		finBtn.Size = UDim2.new(1, 0, 0, 48)
-		finBtn.LayoutOrder = order
-		order += 1
-		bindHoldButton(finBtn, 1.0, function()
-			sendCmd("G_FINALE_NOW", {})
-		end)
-		local preview = makePixelButton(
-			scroll,
-			"ДЕРЖИ 1с: РЕПЕТИЦИЯ · 20 с",
-			PAL.ServiceBg,
-			PAL.Service,
-			PAL.White,
-			48
-		)
-		preview.Name = "RehearseFinale"
-		preview.LayoutOrder = order
-		order += 1
-		bindHoldButton(preview, 1, function()
-			sendCmd("G_REHEARSE", {})
-		end)
-	elseif snap.TrueFinaleActive == true then
-		local saluteBtn = makePixelButton(
-			scroll,
-			"ДЕРЖИ 1с: САЛЮТ И F_FN09",
-			PAL.HelpBg,
-			PAL.Help,
-			PAL.Yellow,
-			42
-		)
-		saluteBtn.Name = "FinaleSaluteNow"
-		saluteBtn.Size = UDim2.new(1, 0, 0, 44)
-		saluteBtn.LayoutOrder = order
-		order += 1
-		bindHoldButton(saluteBtn, 1.0, function()
-			sendCmd("G_FINALE_SALUTE", {})
-		end)
-	end
-
-	-- Журнал последних действий
-	local logs = if typeof(snap.Log) == "table" then snap.Log else {}
-	if #logs > 0 then
-		makeSectionHeader(scroll, "ЖУРНАЛ", order)
-		order += 1
-		local logLbl = Instance.new("TextLabel")
-		logLbl.LayoutOrder = order
-		logLbl.Size = UDim2.new(1, 0, 0, math.min(90, #logs * 16 + 8))
-		logLbl.BackgroundColor3 = PAL.DarkBtn
-		logLbl.FontFace = PIXEL_FONT
-		logLbl.TextXAlignment = Enum.TextXAlignment.Left
-		logLbl.TextYAlignment = Enum.TextYAlignment.Top
-		logLbl.TextWrapped = true
-		logLbl.TextSize = 8
-		logLbl.TextColor3 = PAL.Muted
-		local lines = {}
-		for i = 1, math.min(5, #logs) do
-			table.insert(lines, tostring(logs[i]))
-		end
-		logLbl.Text = table.concat(lines, "\n")
-		logLbl.Parent = scroll
-	end
-end
-
-local function buildTabBalance(scroll: ScrollingFrame, snap: { [string]: any })
-	local order = 1
-	local pLevel = tonumber(snap.PressureLevel) or 3
-	local pInfo = PultConfig.PressureLevels[pLevel] or PultConfig.PressureLevels[3]
-
-	makeSectionHeader(scroll, "ОБЩЕЕ ДАВЛЕНИЕ", order)
-	order += 1
-
-	local pRow = Instance.new("Frame")
-	pRow.LayoutOrder = order
-	order += 1
-	pRow.Size = UDim2.new(1, 0, 0, 42)
-	pRow.BackgroundColor3 = PAL.DarkBtn
-	pRow.Parent = scroll
-	addStroke(pRow, PAL.Amber, 2)
-
-	local minusBtn = makePixelButton(pRow, "◂", PAL.Screen, PAL.Border, PAL.Yellow, 36)
-	minusBtn.Position = UDim2.fromScale(0.02, 0.08)
-	minusBtn.Size = UDim2.fromScale(0.14, 0.84)
-	minusBtn.Activated:Connect(function()
-		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
-		sendCmd("BAL_PRESSURE", { Delta = -1 })
-	end)
-
-	local pLbl = Instance.new("TextLabel")
-	pLbl.Position = UDim2.fromScale(0.18, 0.08)
-	pLbl.Size = UDim2.fromScale(0.64, 0.84)
-	pLbl.BackgroundTransparency = 1
-	pLbl.FontFace = PIXEL_FONT
-	pLbl.TextScaled = true
-	pLbl.TextColor3 = PAL.Yellow
-	pLbl.Text = string.format("%s (x%.1f)", pInfo.Label, pInfo.Multiplier)
-	pLbl.Parent = pRow
-	addTextLimit(pLbl, 7, 11)
-
-	local plusBtn = makePixelButton(pRow, "▸", PAL.Screen, PAL.Border, PAL.Yellow, 36)
-	plusBtn.Position = UDim2.fromScale(0.84, 0.08)
-	plusBtn.Size = UDim2.fromScale(0.14, 0.84)
-	plusBtn.Activated:Connect(function()
-		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
-		sendCmd("BAL_PRESSURE", { Delta = 1 })
-	end)
-
-	local togRow = Instance.new("Frame")
-	togRow.LayoutOrder = order
-	order += 1
-	togRow.Size = UDim2.new(1, 0, 0, 34)
-	togRow.BackgroundTransparency = 1
-	togRow.Parent = scroll
-
-	local autoBtn = makePixelButton(
-		togRow,
-		"АВТО-РЕЖ: " .. (if snap.AutoDirector then "ВКЛ" else "ВЫКЛ"),
-		if snap.AutoDirector then PAL.HelpBg else PAL.DarkBtn,
-		if snap.AutoDirector then PAL.Help else PAL.Muted,
-		PAL.White,
-		34
-	)
-	autoBtn.Size = UDim2.fromScale(0.48, 1)
-	autoBtn.Activated:Connect(function()
-		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
-		sendCmd("BAL_TOGGLE_AUTO", {})
-	end)
-
-	local smBtn = makePixelButton(
-		togRow,
-		"ПЛАВНО 5с: " .. (if snap.SmoothBalance then "ВКЛ" else "ВЫКЛ"),
-		if snap.SmoothBalance then PAL.HelpBg else PAL.DarkBtn,
-		if snap.SmoothBalance then PAL.Help else PAL.Muted,
-		PAL.White,
-		34
-	)
-	smBtn.Position = UDim2.fromScale(0.52, 0)
-	smBtn.Size = UDim2.fromScale(0.48, 1)
-	smBtn.Activated:Connect(function()
-		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
-		sendCmd("BAL_TOGGLE_SMOOTH", {})
-	end)
-
-	local curStage = tonumber(snap.Stage) or 1
-	makeSectionHeader(
-		scroll,
-		"ПАРАМЕТРЫ · " .. (STAGE_NAMES[curStage] or "ЭТАП"),
-		order
-	)
-	order += 1
-
-	local balVals = if typeof(snap.BalanceValues) == "table" then snap.BalanceValues else {}
-	for _, def in pairs(PultConfig.BalanceDefs) do
-		if def.Stage == curStage then
-			local curVal = tonumber(balVals[def.Id]) or def.Default
-			local row = Instance.new("Frame")
-			row.LayoutOrder = order
-			order += 1
-			row.Size = UDim2.new(1, 0, 0, 36)
-			row.BackgroundColor3 = PAL.DarkBtn
-			row.Parent = scroll
-			addStroke(row, PAL.CaseDark, 1)
-
-			local lbl = Instance.new("TextLabel")
-			lbl.Position = UDim2.fromScale(0.02, 0.1)
-			lbl.Size = UDim2.fromScale(0.46, 0.8)
-			lbl.BackgroundTransparency = 1
-			lbl.FontFace = PIXEL_FONT
-			lbl.TextXAlignment = Enum.TextXAlignment.Left
-			lbl.TextScaled = true
-			lbl.TextColor3 = PAL.White
-			lbl.Text = def.Label
-			lbl.Parent = row
-			addTextLimit(lbl, 6, 9)
-
-			local mBtn = makePixelButton(row, "-", PAL.Screen, PAL.Border, PAL.Yellow, 30)
-			mBtn.Position = UDim2.fromScale(0.50, 0.1)
-			mBtn.Size = UDim2.fromScale(0.10, 0.8)
-			mBtn.Activated:Connect(function()
-				AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
-				sendCmd("BAL_SET", { Name = def.Id, Value = curVal - def.Step })
-			end)
-
-			local vLbl = Instance.new("TextLabel")
-			vLbl.Position = UDim2.fromScale(0.61, 0.1)
-			vLbl.Size = UDim2.fromScale(0.16, 0.8)
-			vLbl.BackgroundTransparency = 1
-			vLbl.FontFace = PIXEL_FONT
-			vLbl.TextScaled = true
-			vLbl.TextColor3 = PAL.Amber
-			vLbl.Text = string.format("%.1f%s", curVal, def.Unit)
-			vLbl.Parent = row
-			addTextLimit(vLbl, 7, 10)
-
-			local plBtn = makePixelButton(row, "+", PAL.Screen, PAL.Border, PAL.Yellow, 30)
-			plBtn.Position = UDim2.fromScale(0.78, 0.1)
-			plBtn.Size = UDim2.fromScale(0.10, 0.8)
-			plBtn.Activated:Connect(function()
-				AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
-				sendCmd("BAL_SET", { Name = def.Id, Value = curVal + def.Step })
-			end)
-
-			local rBtn = makePixelButton(row, "C", PAL.ServiceBg, PAL.Service, PAL.Service, 30)
-			rBtn.Position = UDim2.fromScale(0.89, 0.1)
-			rBtn.Size = UDim2.fromScale(0.09, 0.8)
-			rBtn.Activated:Connect(function()
-				sendCmd("BAL_RESET", { Name = def.Id })
-			end)
-		end
-	end
-
-	local undoBtn = makePixelButton(
-		scroll,
-		"↶ ОТМЕНИТЬ ПОСЛЕДНЕЕ",
-		PAL.ServiceBg,
-		PAL.Service,
-		PAL.Service,
-		34
-	)
-	undoBtn.LayoutOrder = order
-	undoBtn.Activated:Connect(function()
-		sendCmd("BAL_UNDO", {})
-	end)
-end
-
-local function buildTargetBar(parent: Instance, snap: { [string]: any }, order: number): number
-	local pList = if typeof(snap.Players) == "table" then snap.Players else {}
-	local bar = Instance.new("Frame")
-	bar.LayoutOrder = order
-	bar.Size = UDim2.new(1, 0, 0, 28)
-	bar.BackgroundTransparency = 1
-	bar.Parent = parent
+local function makeCard(parent: Instance, title: string?, accent: Color3?): Frame
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, -6, 0, 0)
+	card.AutomaticSize = Enum.AutomaticSize.Y
+	card.BackgroundColor3 = C_CARD
+	card.BorderSizePixel = 0
+	card.Parent = parent
+	addCorner(card, 6)
+	addStroke(card, accent or C_BORDER, 1)
+	addPadding(card, 10, 8)
 
 	local layout = Instance.new("UIListLayout")
-	layout.FillDirection = Enum.FillDirection.Horizontal
-	layout.Padding = UDim.new(0.012, 0)
-	layout.Parent = bar
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, 6)
+	layout.Parent = card
 
-	local total = math.min(4, #pList) + 1
-	local w = math.clamp((1 - 0.012 * (total - 1)) / total, 0.18, 0.48)
-
-	local allBtn = makePixelButton(
-		bar,
-		"ВСЕМ",
-		if _selectedTargetUserId == 0 then PAL.VoiceBg else PAL.DarkBtn,
-		if _selectedTargetUserId == 0 then PAL.Yellow else PAL.Muted,
-		if _selectedTargetUserId == 0 then PAL.Yellow else PAL.White,
-		28
-	)
-	allBtn.Size = UDim2.fromScale(w, 1)
-	allBtn.Activated:Connect(function()
-		_selectedTargetUserId = 0
-		_uiFreezeUntil = os.clock() + 0.6
-		rebuildActiveTab()
-	end)
-
-	for i = 1, math.min(4, #pList) do
-		local p = pList[i]
-		local roleId = p.Role
-		local roleMeta = if typeof(roleId) == "string"
-			then PultConfig.Roles[roleId :: PultConfig.StoryRoleId]
-			else nil
-		local label = if roleMeta ~= nil then roleMeta.Label else string.sub(tostring(p.Name), 1, 6)
-		local col = if roleMeta ~= nil then roleMeta.Color else PAL.White
-		local isSel = (_selectedTargetUserId == p.UserId)
-
-		local pb = makePixelButton(
-			bar,
-			label,
-			if isSel then PAL.VoiceBg else PAL.DarkBtn,
-			if isSel then PAL.Yellow else col,
-			if isSel then PAL.Yellow else col,
-			28
-		)
-		pb.Size = UDim2.fromScale(w, 1)
-		pb.Activated:Connect(function()
-			_selectedTargetUserId = p.UserId
-			_uiFreezeUntil = os.clock() + 0.6
-			rebuildActiveTab()
-		end)
+	if title ~= nil and title ~= "" then
+		local hdr = makeLabel(card, title, UDim2.new(1, 0, 0, 18), 12, accent or C_AMBER, FONT_HEAD)
+		hdr.LayoutOrder = 0
 	end
-	return order + 1
+	return card
 end
 
-local function buildTabStage(scroll: ScrollingFrame, snap: { [string]: any })
-	local order = 1
-	local curStage = math.clamp(tonumber(snap.Stage) or 1, 1, 4)
-	local cds = if typeof(snap.Cooldowns) == "table" then snap.Cooldowns else {}
-	local uses = if typeof(snap.Uses) == "table" then snap.Uses else {}
+local function makeFlowRow(parent: Instance, height: number?): Frame
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, height or 0)
+	row.AutomaticSize = if height == nil then Enum.AutomaticSize.Y else Enum.AutomaticSize.None
+	row.BackgroundTransparency = 1
+	row.Parent = parent
+	local fl = Instance.new("UIListLayout")
+	fl.FillDirection = Enum.FillDirection.Horizontal
+	fl.Wraps = true
+	fl.SortOrder = Enum.SortOrder.LayoutOrder
+	fl.Padding = UDim.new(0, 6)
+	fl.Parent = row
+	return row
+end
 
-	order = buildTargetBar(scroll, snap, order)
+local function askConfirm(title: string, desc: string, onYes: () -> ())
+	if _confirmOverlay == nil then
+		onYes()
+		return
+	end
+	_confirmCallback = onYes
+	if _confirmTitleLbl ~= nil then
+		_confirmTitleLbl.Text = title
+	end
+	if _confirmDescLbl ~= nil then
+		_confirmDescLbl.Text = desc
+	end
+	_confirmOverlay.Visible = true
+end
 
-	local invBtn = makePixelButton(
-		scroll,
-		"НЕВИДИМАЯ РУКА: " .. (if snap.InvisibleHand then "ВКЛ" else "ВЫКЛ"),
-		if snap.InvisibleHand then PAL.VoiceBg else PAL.DarkBtn,
-		PAL.Voice,
-		PAL.White,
-		32
+local function getPlayerDisplay(pInfo: { [string]: any }): string
+	local r = pInfo.Role
+	if typeof(r) == "string" then
+		local meta = PultConfig.Roles[r :: PultConfig.StoryRoleId]
+		if meta ~= nil then
+			return meta.Label
+		end
+	end
+	return tostring(pInfo.DisplayName or pInfo.Name or "?")
+end
+
+local function getPlayerStatusText(pInfo: { [string]: any }): (string, Color3)
+	if pInfo.IsSpectator == true then
+		return "НАБЛЮДАТЕЛЬ", C_AMBER
+	elseif pInfo.CabinDead == true then
+		return "ПОГИБ (ДОМ)", C_RED
+	elseif pInfo.ArchiveDead == true then
+		return "ПОГИБ (АРХИВ)", C_RED
+	elseif pInfo.Downed == true then
+		return "ЛЕЖИТ (ЖДЁТ)", Color3.fromRGB(255, 166, 62)
+	elseif pInfo.Alive == true then
+		return string.format("ЖИВ · %d HP", tonumber(pInfo.Health) or 100), C_GREEN
+	end
+	return "НЕАКТИВЕН", C_MUTED
+end
+
+local function setCameraObservePlayer(userId: number, mode: "Follow" | "POV")
+	_camMode = mode
+	_camTargetUserId = userId
+	_camLocationId = nil
+	sendCmd("OBS_PLAYER", { UserId = userId })
+end
+
+local function setCameraLocation(loc: PultConfig.LocationCameraDef)
+	_camMode = "Location"
+	_camLocationId = loc.Id
+	_camTargetUserId = nil
+	_freeCamPos = loc.Position
+	local dir = (loc.LookAt - loc.Position).Unit
+	_freeCamPitch = math.asin(math.clamp(dir.Y, -0.95, 0.95))
+	_freeCamYaw = math.atan2(-dir.X, -dir.Z)
+	sendCmd("OBS_LOCATION", { LocationId = loc.Id })
+end
+
+local function enterFreeCam()
+	local cam = Workspace.CurrentCamera
+	if cam ~= nil then
+		_freeCamPos = cam.CFrame.Position
+		local lv = cam.CFrame.LookVector
+		_freeCamPitch = math.asin(math.clamp(lv.Y, -0.95, 0.95))
+		_freeCamYaw = math.atan2(-lv.X, -lv.Z)
+	end
+	_camMode = "FreeCam"
+	_camLocationId = nil
+	sendCmd("OBS_FREECAM_FOCUS", { Position = _freeCamPos })
+end
+
+local function clearObservation()
+	_camMode = "Off"
+	_camTargetUserId = nil
+	_camLocationId = nil
+	sendCmd("OBS_CLEAR")
+	local cam = Workspace.CurrentCamera
+	local char = _localPlayer and _localPlayer.Character
+	local hum = if char ~= nil then char:FindFirstChildOfClass("Humanoid") else nil
+	if cam ~= nil then
+		cam.CameraType = Enum.CameraType.Custom
+		if hum ~= nil then
+			cam.CameraSubject = hum
+		end
+	end
+end
+
+local function setExpanded(expanded: boolean)
+	_expanded = expanded
+	if _rootPanel ~= nil then
+		_rootPanel.Visible = expanded
+	end
+	if _compactBar ~= nil then
+		_compactBar.Visible = not expanded
+	end
+	for id, btn in pairs(_sidebarButtons) do
+		local active = id == _activeSection
+		btn.BackgroundColor3 = if active then C_AMBER_DIM else C_PANEL
+		btn.TextColor3 = if active then C_CREAM else C_MUTED
+	end
+end
+
+local rebuildContent: () -> ()
+
+local function triggerAction(meta: PultConfig.PultActionMeta)
+	if meta.ConfirmRequired == true then
+		askConfirm(
+			"Подтвердите действие",
+			meta.Label .. "\n" .. meta.Sub,
+			function()
+				sendCmd(meta.Id)
+			end
+		)
+	else
+		sendCmd(meta.Id)
+	end
+end
+
+local function addActionButton(
+	parent: Instance,
+	meta: PultConfig.PultActionMeta,
+	cdMap: { [string]: number }
+)
+	local rem = cdMap[meta.Id] or 0
+	local bg = if meta.Category == "Service"
+		then C_RED_DARK
+		elseif meta.Category == "Troll" then Color3.fromRGB(72, 46, 32)
+		else C_GREEN_DARK
+	local fg = if meta.Category == "Service" then Color3.fromRGB(255, 198, 192) else C_CREAM
+	local label = if rem > 0 then string.format("%s (%dс)", meta.Label, rem) else meta.Label
+	local btn = makeButton(parent, label, UDim2.fromOffset(178, 42), bg, fg, 11, function()
+		triggerAction(meta)
+	end)
+	if rem > 0 then
+		btn.BackgroundTransparency = 0.35
+	end
+end
+
+-- ===========================================================================
+-- 9 Console Sections
+-- ===========================================================================
+
+local function renderOverview(parent: Frame, snap: { [string]: any })
+	local stage = tonumber(snap.Stage) or 1
+	local cdMap = (snap.Cooldowns or {}) :: { [string]: number }
+
+	local topCard = makeCard(parent, "СОСТОЯНИЕ СМЕНЫ", C_AMBER)
+	makeLabel(
+		topCard,
+		string.format(
+			"%s  |  Фаза: %s  |  Время этапа: %s  |  %s",
+			tostring(snap.Objectives or STAGE_NAMES[stage] or "Лобби"),
+			tostring(snap.Phase or "Lobby"),
+			fmtTime(tonumber(snap.RoundTime) or 0),
+			if snap.Paused then "ПАУЗА" else "В РАБОТЕ"
+		),
+		UDim2.new(1, 0, 0, 20),
+		13,
+		C_CREAM,
+		FONT_HEAD
 	)
-	invBtn.LayoutOrder = order
-	order += 1
-	invBtn.Activated:Connect(function()
-		sendCmd("V_TOGGLE_INVISIBLE", {})
+	makeLabel(
+		topCard,
+		string.format(
+			"Прогресс: %s   •   Угроза: %s",
+			tostring(snap.ProgressText or "—"),
+			tostring(snap.ThreatState or "Спокойно")
+		),
+		UDim2.new(1, 0, 0, 20),
+		12,
+		C_MUTED,
+		FONT_BODY,
+		Enum.TextXAlignment.Left,
+		true
+	)
+
+	if snap.ActiveVoice ~= nil then
+		local av = snap.ActiveVoice
+		local vBar = makeCard(parent, "АКТИВНАЯ РЕПЛИКА", C_BLUE)
+		makeLabel(
+			vBar,
+			string.format(
+				"[%s · %s] %s  (осталось %.1f с)",
+				tostring(av.Id),
+				tostring(av.Actor),
+				tostring(av.Text),
+				tonumber(av.RemainingSec) or 0
+			),
+			UDim2.fromScale(1, 0),
+			12,
+			C_CREAM,
+			FONT_BODY,
+			Enum.TextXAlignment.Left,
+			true
+		).AutomaticSize =
+			Enum.AutomaticSize.Y
+		makeButton(
+			vBar,
+			"ОСТАНОВИТЬ РЕПЛИКУ",
+			UDim2.fromOffset(170, 28),
+			C_RED_DARK,
+			C_CREAM,
+			11,
+			function()
+				sendCmd("V_MUTE")
+			end
+		)
+	end
+
+	-- Crew cards
+	local crewCard = makeCard(parent, "КОМАНДА (БЫСТРЫЙ ОБЗОР)", C_GREEN)
+	local row = makeFlowRow(crewCard)
+	for _, p in ipairs(snap.Players or {}) do
+		if p.IsSpectator == true then
+			continue
+		end
+		local stText, stCol = getPlayerStatusText(p)
+		local pCard = Instance.new("Frame")
+		pCard.Size = UDim2.fromOffset(244, 0)
+		pCard.AutomaticSize = Enum.AutomaticSize.Y
+		pCard.BackgroundColor3 = C_CARD_ALT
+		pCard.BorderSizePixel = 0
+		pCard.Parent = row
+		addCorner(pCard, 5)
+		addStroke(pCard, stCol, 1)
+		addPadding(pCard, 8, 6)
+		local pl = Instance.new("UIListLayout")
+		pl.SortOrder = Enum.SortOrder.LayoutOrder
+		pl.Padding = UDim.new(0, 4)
+		pl.Parent = pCard
+
+		local nameLbl = makeLabel(
+			pCard,
+			getPlayerDisplay(p) .. " (" .. tostring(p.DisplayName) .. ")",
+			UDim2.new(1, 0, 0, 16),
+			12,
+			C_CREAM,
+			FONT_HEAD
+		)
+		nameLbl.LayoutOrder = 1
+		local stLbl = makeLabel(pCard, stText, UDim2.new(1, 0, 0, 15), 11, stCol, FONT_MONO)
+		stLbl.LayoutOrder = 2
+		local extraRole = if p.WarehouseRole ~= ""
+			then "Склад: " .. tostring(p.WarehouseRole)
+			elseif p.ReactorSubZone ~= "" then "Зона: " .. tostring(p.ReactorSubZone)
+			else tostring(p.Zone or "—")
+		local roleLbl = makeLabel(pCard, extraRole, UDim2.new(1, 0, 0, 14), 10, C_MUTED, FONT_BODY)
+		roleLbl.LayoutOrder = 3
+
+		local btnRow = makeFlowRow(pCard)
+		btnRow.LayoutOrder = 4
+		makeButton(
+			btnRow,
+			"Глядеть",
+			UDim2.fromOffset(66, 22),
+			C_PANEL,
+			C_CREAM,
+			10,
+			function()
+				setCameraObservePlayer(p.UserId, "Follow")
+			end
+		)
+		makeButton(
+			btnRow,
+			"Поднять",
+			UDim2.fromOffset(66, 22),
+			C_GREEN_DARK,
+			C_CREAM,
+			10,
+			function()
+				sendCmd("G_REVIVE", { UserId = p.UserId })
+			end
+		)
+		makeButton(
+			btnRow,
+			"Вытащить",
+			UDim2.fromOffset(66, 22),
+			C_AMBER_DIM,
+			C_CREAM,
+			10,
+			function()
+				sendCmd("G_UNSTUCK", { UserId = p.UserId })
+			end
+		)
+	end
+
+	-- Quick actions
+	local qCard = makeCard(parent, "БЫСТРЫЕ ДЕЙСТВИЯ", C_AMBER)
+	local qRow = makeFlowRow(qCard)
+	if not snap.ShiftStarted then
+		makeButton(
+			qRow,
+			"СТАРТ СМЕНЫ (ЭТАП 1)",
+			UDim2.fromOffset(180, 34),
+			C_GREEN_DARK,
+			C_CREAM,
+			11,
+			function()
+				sendCmd("SYS_START", { StartStage = 1 })
+			end
+		)
+	end
+	makeButton(
+		qRow,
+		if snap.Paused then "ПРОДОЛЖИТЬ ИГРУ" else "ПАУЗА",
+		UDim2.fromOffset(140, 34),
+		if snap.Paused then C_GREEN_DARK else C_AMBER_DIM,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_PAUSE")
+		end
+	)
+	makeButton(
+		qRow,
+		"СПАСТИ ВСЕХ (СТАН 15с)",
+		UDim2.fromOffset(170, 34),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_PANIC")
+		end
+	)
+	makeButton(
+		qRow,
+		"ВОССТАНОВИТЬ КАМЕРЫ",
+		UDim2.fromOffset(165, 34),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_RECOVER_CLIENT")
+		end
+	)
+	makeButton(
+		qRow,
+		"ПРОВЕРКА СВЯЗИ",
+		UDim2.fromOffset(140, 34),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("SYS_SOUND_CHECK")
+		end
+	)
+	for _, meta in ipairs(PultConfig.StageActions) do
+		if meta.Stage == stage and meta.Category == "Help" and #qRow:GetChildren() < 9 then
+			addActionButton(qRow, meta, cdMap)
+		end
+	end
+
+	-- Recent events
+	local logCard = makeCard(parent, "ПОСЛЕДНИЕ СОБЫТИЯ", C_BORDER)
+	local logLines = snap.Log or {}
+	local show = math.min(#logLines, 10)
+	if show == 0 then
+		makeLabel(
+			logCard,
+			"Событий пока нет.",
+			UDim2.new(1, 0, 0, 16),
+			11,
+			C_MUTED,
+			FONT_MONO
+		)
+	else
+		for i = 1, show do
+			makeLabel(
+				logCard,
+				tostring(logLines[i]),
+				UDim2.new(1, 0, 0, 15),
+				11,
+				C_CREAM,
+				FONT_MONO
+			)
+		end
+	end
+end
+
+local function renderObserve(parent: Frame, snap: { [string]: any })
+	local modeCard = makeCard(
+		parent,
+		"РЕЖИМ НАБЛЮДЕНИЯ (БЕЗ ТЕЛЕПОРТА ВЕДУЩЕГО)",
+		C_AMBER
+	)
+	makeLabel(
+		modeCard,
+		"Текущий режим: "
+			.. _camMode
+			.. (if _camLocationId ~= nil then " · " .. _camLocationId else ""),
+		UDim2.new(1, 0, 0, 18),
+		12,
+		C_CREAM,
+		FONT_HEAD
+	)
+	local mRow = makeFlowRow(modeCard)
+	makeButton(
+		mRow,
+		"СВОБОДНАЯ КАМЕРА (FreeCam)",
+		UDim2.fromOffset(210, 34),
+		if _camMode == "FreeCam" then C_AMBER_DIM else C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			enterFreeCam()
+			rebuildContent()
+		end
+	)
+	makeButton(
+		mRow,
+		"МОЙ ПЕРСОНАЖ (СБРОС)",
+		UDim2.fromOffset(180, 34),
+		if _camMode == "Off" then C_GREEN_DARK else C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			clearObservation()
+			rebuildContent()
+		end
+	)
+	if _camTargetUserId ~= nil then
+		local tId = _camTargetUserId
+		makeButton(
+			mRow,
+			"ВЕРНУТЬСЯ К ИГРОКУ",
+			UDim2.fromOffset(165, 34),
+			C_PANEL,
+			C_CREAM,
+			11,
+			function()
+				setCameraObservePlayer(tId, "Follow")
+				rebuildContent()
+			end
+		)
+	end
+	makeLabel(
+		modeCard,
+		"FreeCam: WASD — движение, Q/E — вверх/вниз, Shift — ускорение, зажать ПКМ — поворот, колёсико — скорость. Режим «Взгляд» показывает только направление головы игрока (не трансляцию его UI).",
+		UDim2.fromScale(1, 0),
+		11,
+		C_MUTED,
+		FONT_BODY,
+		Enum.TextXAlignment.Left,
+		true
+	).AutomaticSize =
+		Enum.AutomaticSize.Y
+
+	local pCard =
+		makeCard(parent, "ИГРОКИ (БЫСТРОЕ ПЕРЕКЛЮЧЕНИЕ)", C_GREEN)
+	for _, p in ipairs(snap.Players or {}) do
+		if p.IsSpectator == true then
+			continue
+		end
+		local stText, stCol = getPlayerStatusText(p)
+		local row = makeFlowRow(pCard, 34)
+		makeLabel(
+			row,
+			string.format("%s · %s · %s", getPlayerDisplay(p), stText, tostring(p.Zone or "—")),
+			UDim2.fromOffset(320, 32),
+			12,
+			stCol,
+			FONT_BODY
+		)
+		makeButton(
+			row,
+			"Следить (3-е лицо)",
+			UDim2.fromOffset(145, 30),
+			if _camMode == "Follow" and _camTargetUserId == p.UserId then C_AMBER_DIM else C_PANEL,
+			C_CREAM,
+			11,
+			function()
+				setCameraObservePlayer(p.UserId, "Follow")
+				rebuildContent()
+			end
+		)
+		makeButton(
+			row,
+			"Ракурс взгляда",
+			UDim2.fromOffset(130, 30),
+			if _camMode == "POV" and _camTargetUserId == p.UserId then C_AMBER_DIM else C_PANEL,
+			C_CREAM,
+			11,
+			function()
+				setCameraObservePlayer(p.UserId, "POV")
+				rebuildContent()
+			end
+		)
+	end
+
+	local lCard = makeCard(parent, "КАМЕРЫ ЛОКАЦИЙ (StreamingEnabled FOCUS)", C_BLUE)
+	local lRow = makeFlowRow(lCard)
+	for _, loc in ipairs(PultConfig.LocationCameras) do
+		local active = _camMode == "Location" and _camLocationId == loc.Id
+		makeButton(
+			lRow,
+			loc.Label,
+			UDim2.fromOffset(162, 32),
+			if active then C_AMBER_DIM else C_CARD_ALT,
+			C_CREAM,
+			11,
+			function()
+				setCameraLocation(loc)
+				rebuildContent()
+			end
+		)
+	end
+end
+
+local function renderStage(parent: Frame, snap: { [string]: any })
+	local liveStage = tonumber(snap.Stage) or 1
+	local stage = if _selectedStageTab > 0 then _selectedStageTab else liveStage
+	local cdMap = (snap.Cooldowns or {}) :: { [string]: number }
+
+	local pickCard = makeCard(parent, "ВЫБОР ЭТАПА", C_AMBER)
+	local pRow = makeFlowRow(pickCard, 30)
+	makeButton(
+		pRow,
+		"Текущий (" .. (STAGE_NAMES[liveStage] or "?") .. ")",
+		UDim2.fromOffset(150, 28),
+		if _selectedStageTab == 0 then C_AMBER_DIM else C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			_selectedStageTab = 0
+			rebuildContent()
+		end
+	)
+	for s = 1, 5 do
+		makeButton(
+			pRow,
+			STAGE_NAMES[s],
+			UDim2.fromOffset(108, 28),
+			if _selectedStageTab == s then C_AMBER_DIM else C_PANEL,
+			C_CREAM,
+			11,
+			function()
+				_selectedStageTab = s
+				rebuildContent()
+			end
+		)
+	end
+
+	-- Live telemetry card for active stage
+	local detail = (snap.StageDetail or {}) :: { [string]: any }
+	if stage == liveStage then
+		local tCard =
+			makeCard(parent, "ТЕЛЕМЕТРИЯ: " .. (STAGE_NAMES[stage] or "?"), C_GREEN)
+		local summary = ""
+		if stage == 1 then
+			summary = string.format(
+				"Активен: %s  |  Грузов: %s/%s  |  Жизни: %s/%s  |  Код: %s (%s с)  |  Прорыв: %s",
+				tostring(detail.Active),
+				tostring(detail.Delivered or 0),
+				tostring(detail.TargetDeliveries or 3),
+				tostring(detail.Lives or 0),
+				tostring(detail.MaxLives or 3),
+				tostring(detail.Code or "—"),
+				tostring(detail.CodeExpiresIn or 0),
+				tostring(detail.BreachActive)
+			)
+		elseif stage == 2 then
+			summary = string.format(
+				"Активен: %s  |  Таймер: %s/%s с  |  Печь: %s%%  |  Кот: %s%%  |  Рация: %s  |  Окна пробито: %s/%s  |  Монстр: %s",
+				tostring(detail.Active),
+				tostring(detail.TimeLeft or 0),
+				tostring(detail.Duration or 120),
+				tostring(detail.Heat or 0),
+				tostring(detail.CatHunger or 0),
+				if detail.RadioOnline then "РАБОТАЕТ" else "СЛОМАНА",
+				tostring(detail.BrokenWindows or 0),
+				tostring(detail.TotalWindows or 0),
+				tostring(detail.MonsterState or "—")
+			)
+		elseif stage == 3 then
+			summary = string.format(
+				"Активен: %s  |  Улик: %s/%s  |  Код: %s  |  В шкафах: %s  |  Монстр: %s",
+				tostring(detail.Active),
+				tostring(detail.FoundCount or 0),
+				tostring(detail.CluesTotal or 4),
+				tostring(detail.CodeString or "—"),
+				tostring(detail.LockersOccupied or 0),
+				tostring(detail.MonsterState or "—")
+			)
+		elseif stage == 4 then
+			summary = string.format(
+				"Активен: %s  |  Фаза: %s  |  Зона: %s  |  Закрыто: %s/%s  |  Щиток №: %s  |  Монстр: %s (стан %s с)",
+				tostring(detail.Active),
+				tostring(detail.Phase or "—"),
+				tostring(detail.ActiveZone or "Хаб"),
+				tostring(detail.CompletedCount or 0),
+				tostring(detail.TotalZones or 3),
+				tostring(detail.TargetPanelNumber or "—"),
+				tostring(detail.MonsterName or "—"),
+				tostring(detail.MonsterStunRemaining or 0)
+			)
+		elseif stage == 5 then
+			summary = string.format(
+				"Активен: %s  |  Фаза: %s/3  |  ОЗ: %s/%s  |  Узлы: %s/%s  |  Реле: %s/%s  |  Синхр.: %s с  |  Атака: %s",
+				tostring(detail.Active),
+				tostring(detail.Phase or 0),
+				tostring(detail.Hp or 0),
+				tostring(detail.MaxHp or 100),
+				tostring(detail.NodesDone or 0),
+				tostring(detail.NodesNeeded or 0),
+				tostring(detail.RelaysDone or 0),
+				tostring(detail.RelaysNeeded or 0),
+				tostring(detail.SyncRemaining or 0),
+				tostring(detail.ActiveAttack or "—")
+			)
+		end
+		makeLabel(
+			tCard,
+			summary,
+			UDim2.fromScale(1, 0),
+			12,
+			C_CREAM,
+			FONT_MONO,
+			Enum.TextXAlignment.Left,
+			true
+		).AutomaticSize =
+			Enum.AutomaticSize.Y
+	end
+
+	local helpCard =
+		makeCard(parent, "РУЧНАЯ ПОМОЩЬ И ВМЕШАТЕЛЬСТВО", C_GREEN)
+	local hRow = makeFlowRow(helpCard)
+	for _, meta in ipairs(PultConfig.StageActions) do
+		if meta.Stage == stage and meta.Category == "Help" then
+			addActionButton(hRow, meta, cdMap)
+		end
+	end
+
+	local trollCard =
+		makeCard(parent, "ПУГАЛКИ / УСЛОЖНЕНИЕ", Color3.fromRGB(220, 130, 60))
+	local trRow = makeFlowRow(trollCard)
+	local trollCount = 0
+	for _, meta in ipairs(PultConfig.StageActions) do
+		if meta.Stage == stage and meta.Category == "Troll" then
+			addActionButton(trRow, meta, cdMap)
+			trollCount += 1
+		end
+	end
+	if trollCount == 0 then
+		makeLabel(
+			trRow,
+			"Для этого этапа нет пугалок.",
+			UDim2.new(1, 0, 0, 20),
+			11,
+			C_MUTED,
+			FONT_BODY
+		)
+	end
+
+	local srvCard = makeCard(
+		parent,
+		"СЛУЖЕБНЫЕ ДЕЙСТВИЯ (С ПОДТВЕРЖДЕНИЕМ)",
+		C_RED
+	)
+	local sRow = makeFlowRow(srvCard)
+	for _, meta in ipairs(PultConfig.StageActions) do
+		if meta.Stage == stage and meta.Category == "Service" then
+			addActionButton(sRow, meta, cdMap)
+		end
+	end
+end
+
+local function renderVoice(parent: Frame, snap: { [string]: any })
+	local av = snap.ActiveVoice
+	local activeCard = makeCard(parent, "СЕЙЧАС ГОВОРИТ / АДРЕСАТ", C_BLUE)
+	makeLabel(
+		activeCard,
+		if av ~= nil
+			then string.format(
+				"[%s] %s  (%.1f с)",
+				tostring(av.Id),
+				tostring(av.Text),
+				tonumber(av.RemainingSec) or 0
+			)
+			else "Эфир свободен",
+		UDim2.fromScale(1, 0),
+		12,
+		if av ~= nil then C_AMBER else C_MUTED,
+		FONT_BODY,
+		Enum.TextXAlignment.Left,
+		true
+	).AutomaticSize =
+		Enum.AutomaticSize.Y
+
+	local tRow = makeFlowRow(activeCard, 28)
+	makeButton(
+		tRow,
+		"Вся команда",
+		UDim2.fromOffset(102, 26),
+		if _voiceTargetUserId == 0 then C_AMBER_DIM else C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			_voiceTargetUserId = 0
+			rebuildContent()
+		end
+	)
+	for _, p in ipairs(snap.Players or {}) do
+		if p.IsSpectator == true then
+			continue
+		end
+		makeButton(
+			tRow,
+			getPlayerDisplay(p),
+			UDim2.fromOffset(86, 26),
+			if _voiceTargetUserId == p.UserId then C_AMBER_DIM else C_PANEL,
+			C_CREAM,
+			11,
+			function()
+				_voiceTargetUserId = p.UserId
+				rebuildContent()
+			end
+		)
+	end
+	makeButton(
+		tRow,
+		"СТОП РЕЧЬ",
+		UDim2.fromOffset(100, 26),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("V_CANCEL_OWN")
+		end
+	)
+	makeButton(
+		tRow,
+		"Авто-Дежурный: " .. (if snap.KioskAutoReply then "ВКЛ" else "ВЫКЛ"),
+		UDim2.fromOffset(150, 26),
+		C_PANEL,
+		C_CREAM,
+		10,
+		function()
+			sendCmd("V_TOGGLE_AUTO")
+		end
+	)
+
+	-- Filters & Search
+	local filterCard =
+		makeCard(parent, "ФИЛЬТРЫ И ПОИСК (27 РУЧНЫХ РЕПЛИК)", C_AMBER)
+	local searchBox = Instance.new("TextBox")
+	searchBox.Size = UDim2.new(1, 0, 0, 30)
+	searchBox.BackgroundColor3 = C_BG
+	searchBox.BorderSizePixel = 0
+	searchBox.PlaceholderText = "Поиск по тексту, ID или названию..."
+	searchBox.Text = _voiceSearch
+	searchBox.TextColor3 = C_CREAM
+	searchBox.PlaceholderColor3 = C_MUTED
+	searchBox.Font = FONT_BODY
+	searchBox.TextSize = 12
+	searchBox.ClearTextOnFocus = false
+	searchBox.Parent = filterCard
+	addCorner(searchBox, 4)
+	addStroke(searchBox, C_BORDER, 1)
+	addPadding(searchBox, 8, 0)
+	searchBox.FocusLost:Connect(function()
+		_voiceSearch = string.lower(searchBox.Text)
+		rebuildContent()
 	end)
 
-	local categories: { { Key: "Help" | "Troll" | "Service", Title: string, Bg: Color3, Col: Color3 } } =
-		{
-			{ Key = "Help", Title = "ПОМОЩЬ", Bg = PAL.HelpBg, Col = PAL.Help },
-			{ Key = "Troll", Title = "ПОДКОЛ", Bg = PAL.TrollBg, Col = PAL.Troll },
-			{
-				Key = "Service",
-				Title = "СЛУЖЕБНОЕ",
-				Bg = PAL.ServiceBg,
-				Col = PAL.Service,
-			},
-		}
+	local wRow = makeFlowRow(filterCard, 24)
+	for _, w in ipairs({
+		"Все",
+		"Алиса",
+		"Лиза",
+		"Макс",
+		"Команда",
+		"Общие",
+	}) do
+		makeButton(
+			wRow,
+			w,
+			UDim2.fromOffset(74, 22),
+			if _voiceWhoFilter == w then C_AMBER_DIM else C_PANEL,
+			C_CREAM,
+			10,
+			function()
+				_voiceWhoFilter = w
+				_voiceSpecialFilter = "None"
+				rebuildContent()
+			end
+		)
+	end
+	makeButton(
+		wRow,
+		"★ Избр.",
+		UDim2.fromOffset(68, 22),
+		if _voiceSpecialFilter == "Fav" then C_AMBER_DIM else C_PANEL,
+		C_AMBER,
+		10,
+		function()
+			_voiceSpecialFilter = if _voiceSpecialFilter == "Fav" then "None" else "Fav"
+			rebuildContent()
+		end
+	)
+	makeButton(
+		wRow,
+		"История",
+		UDim2.fromOffset(72, 22),
+		if _voiceSpecialFilter == "History" then C_AMBER_DIM else C_PANEL,
+		C_CREAM,
+		10,
+		function()
+			_voiceSpecialFilter = if _voiceSpecialFilter == "History" then "None" else "History"
+			rebuildContent()
+		end
+	)
 
-	for _, cat in ipairs(categories) do
-		makeSectionHeader(scroll, cat.Title, order)
-		order += 1
+	local stRow = makeFlowRow(filterCard, 24)
+	for _, st in ipairs({
+		"Все",
+		"Склад",
+		"Дом",
+		"Архив",
+		"Реактор",
+		"Финал",
+	}) do
+		makeButton(
+			stRow,
+			st,
+			UDim2.fromOffset(72, 22),
+			if _voiceStageFilter == st then C_AMBER_DIM else C_PANEL,
+			C_CREAM,
+			10,
+			function()
+				_voiceStageFilter = st
+				rebuildContent()
+			end
+		)
+	end
+	for _, kd in ipairs({ "Сюжет", "Помощь", "Шутка" }) do
+		makeButton(
+			stRow,
+			kd,
+			UDim2.fromOffset(72, 22),
+			if _voiceKindFilter == kd then C_BLUE else C_PANEL,
+			C_CREAM,
+			10,
+			function()
+				_voiceKindFilter = if _voiceKindFilter == kd then "Все" else kd
+				rebuildContent()
+			end
+		)
+	end
 
-		for _, meta in ipairs(PultConfig.StageActions) do
-			if meta.Stage == curStage and meta.Category == cat.Key then
-				local remCd = tonumber(cds[meta.Id]) or 0
-				local used = tonumber(uses[meta.Id]) or 0
-				local soldOut = meta.Limit ~= nil and used >= meta.Limit
-
-				local labelText = if soldOut
-					then string.format("[%s] РАСПРОДАНО", meta.Code)
-					elseif remCd > 0 then string.format(
-						"[%s] %s (%dс)",
-						meta.Code,
-						meta.Label,
-						remCd
-					)
-					else string.format("[%s] %s\n%s", meta.Code, meta.Label, meta.Sub)
-
-				local btn = makePixelButton(
-					scroll,
-					labelText,
-					if soldOut or remCd > 0 then PAL.DarkBtn else cat.Bg,
-					if soldOut or remCd > 0 then PAL.Muted else cat.Col,
-					if soldOut or remCd > 0 then PAL.Muted else PAL.White,
-					46
+	-- History view
+	if _voiceSpecialFilter == "History" then
+		local histCard = makeCard(parent, "ИСТОРИЯ ИСПОЛЬЗОВАНИЯ", C_BORDER)
+		local hist = snap.VoiceHistory or {}
+		if #hist == 0 then
+			makeLabel(
+				histCard,
+				"Пока ни одной ручной реплики не отправлялось.",
+				UDim2.new(1, 0, 0, 18),
+				11,
+				C_MUTED,
+				FONT_BODY
+			)
+		else
+			for _, h in ipairs(hist) do
+				makeLabel(
+					histCard,
+					string.format(
+						"%s  [%s] %s → %s",
+						tostring(h.TimeStr),
+						tostring(h.Id),
+						tostring(h.Title),
+						tostring(h.TargetName)
+					),
+					UDim2.new(1, 0, 0, 16),
+					11,
+					C_CREAM,
+					FONT_MONO
 				)
-				btn.LayoutOrder = order
-				order += 1
+			end
+		end
+	end
 
-				if not soldOut and remCd <= 0 then
-					if meta.HoldSec ~= nil and meta.HoldSec > 0 then
-						bindHoldButton(btn, meta.HoldSec, function()
-							sendCmd(meta.Id, { TargetUserId = _selectedTargetUserId })
-						end)
-					else
-						btn.Activated:Connect(function()
-							AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.55 })
-							sendCmd(meta.Id, { TargetUserId = _selectedTargetUserId })
-						end)
+	-- Voice cards
+	local voiceCdMap = (snap.VoiceCooldowns or {}) :: { [string]: number }
+	local quipCd = tonumber(snap.QuipCooldownRemaining) or 0
+	local whoMap = {
+		Alisa = "Алиса",
+		Liza = "Лиза",
+		Max = "Макс",
+		All = "Команда",
+		General = "Общие",
+	}
+	local stageMap = {
+		Any = "Все",
+		Warehouse = "Склад",
+		Cabin = "Дом",
+		Archive = "Архив",
+		Reactor = "Реактор",
+		Finale = "Финал",
+	}
+	local kindMap = { Scene = "Сюжет", Help = "Помощь", Quip = "Шутка" }
+
+	local shown = 0
+	for _, entry in ipairs(PultConfig.ManualVoiceLines) do
+		local clip = VoiceAtlasConfig.GetClip(entry.Id)
+		local subtitle = if clip ~= nil then clip.Subtitle else "(нет текста)"
+		local dur = if clip ~= nil then clip.Duration else 0
+		local whoRu = whoMap[entry.Who] or "Общие"
+		local stRu = stageMap[entry.Stage] or "Все"
+		local kdRu = kindMap[entry.Kind] or "Шутка"
+
+		if _voiceSpecialFilter == "Fav" and not _voiceFavorites[entry.Id] then
+			continue
+		end
+		if _voiceWhoFilter ~= "Все" and whoRu ~= _voiceWhoFilter then
+			continue
+		end
+		if _voiceStageFilter ~= "Все" and stRu ~= _voiceStageFilter and stRu ~= "Все" then
+			continue
+		end
+		if _voiceKindFilter ~= "Все" and kdRu ~= _voiceKindFilter then
+			continue
+		end
+		if _voiceSearch ~= "" then
+			local hay = string.lower(entry.Id .. " " .. entry.Title .. " " .. subtitle)
+			if string.find(hay, _voiceSearch, 1, true) == nil then
+				continue
+			end
+		end
+
+		shown += 1
+		local cdLeft = voiceCdMap[entry.Id] or 0
+		if entry.Kind == "Quip" and quipCd > cdLeft then
+			cdLeft = quipCd
+		end
+		local blockedReason = ""
+		if snap.Boss66CutsceneActive == true then
+			blockedReason = "Катсцена Босса"
+		elseif entry.SceneOnly == "Cabin" and snap.Stage ~= 2 then
+			blockedReason = "Только в Доме"
+		elseif
+			entry.SceneOnly == "FakeFinale" and (snap.Phase ~= "Finale" or snap.TrueFinaleActive)
+		then
+			blockedReason = "Только ложный финал"
+		end
+
+		local vCard = makeCard(parent, nil, if _voiceFavorites[entry.Id] then C_AMBER else C_BORDER)
+		local topRow = makeFlowRow(vCard, 22)
+		makeLabel(
+			topRow,
+			string.format(
+				"[%s] %s  ·  %s  ·  %s  ·  %.1f с",
+				entry.Id,
+				entry.Title,
+				kdRu,
+				whoRu,
+				dur
+			),
+			UDim2.fromOffset(500, 20),
+			11,
+			C_AMBER,
+			FONT_MONO
+		)
+		if blockedReason ~= "" then
+			makeLabel(
+				topRow,
+				"⛔ " .. blockedReason,
+				UDim2.fromOffset(140, 20),
+				10,
+				C_RED,
+				FONT_HEAD
+			)
+		end
+
+		local subLbl = makeLabel(
+			vCard,
+			subtitle,
+			UDim2.fromScale(1, 0),
+			12,
+			C_CREAM,
+			FONT_BODY,
+			Enum.TextXAlignment.Left,
+			true
+		)
+		subLbl.AutomaticSize = Enum.AutomaticSize.Y
+
+		local bRow = makeFlowRow(vCard, 28)
+		makeButton(
+			bRow,
+			if _voiceFavorites[entry.Id] then "★" else "☆",
+			UDim2.fromOffset(34, 26),
+			C_PANEL,
+			C_AMBER,
+			13,
+			function()
+				_voiceFavorites[entry.Id] = not _voiceFavorites[entry.Id]
+				rebuildContent()
+			end
+		)
+		makeButton(bRow, "♪ Себе", UDim2.fromOffset(74, 26), C_PANEL, C_BLUE, 11, function()
+			DialogueController.PreviewVoiceLocal(entry.Id)
+		end)
+		local sendText = if cdLeft > 0
+			then string.format("КД %d с", cdLeft)
+			else "СКАЗАТЬ"
+		makeButton(
+			bRow,
+			sendText,
+			UDim2.fromOffset(108, 26),
+			if blockedReason ~= "" or cdLeft > 0 then C_PANEL else C_GREEN_DARK,
+			C_CREAM,
+			11,
+			function()
+				sendCmd("V_VOICE_ID", {
+					VoiceId = entry.Id,
+					TargetUserId = _voiceTargetUserId,
+				})
+			end
+		)
+	end
+
+	if shown == 0 then
+		makeLabel(
+			parent,
+			"Ни одна реплика не подходит под выбранные фильтры.",
+			UDim2.new(1, 0, 0, 24),
+			12,
+			C_MUTED,
+			FONT_BODY
+		)
+	end
+
+	-- Custom text cue
+	local freeCard = makeCard(
+		parent,
+		"СВОЯ ТЕКСТОВАЯ РЕПЛИКА (ЧЕРЕЗ ФИЛЬТР ROBLOX)",
+		C_BORDER
+	)
+	local fBox = Instance.new("TextBox")
+	fBox.Size = UDim2.new(1, 0, 0, 30)
+	fBox.BackgroundColor3 = C_BG
+	fBox.BorderSizePixel = 0
+	fBox.PlaceholderText = "До 80 символов ({имя}, {до_полуночи})..."
+	fBox.Text = _customText
+	fBox.TextColor3 = C_CREAM
+	fBox.PlaceholderColor3 = C_MUTED
+	fBox.Font = FONT_BODY
+	fBox.TextSize = 12
+	fBox.ClearTextOnFocus = false
+	fBox.Parent = freeCard
+	addCorner(fBox, 4)
+	addStroke(fBox, C_BORDER, 1)
+	addPadding(fBox, 8, 0)
+	fBox:GetPropertyChangedSignal("Text"):Connect(function()
+		_customText = fBox.Text
+	end)
+	makeButton(
+		freeCard,
+		"ОТПРАВИТЬ ТЕКСТ",
+		UDim2.fromOffset(150, 28),
+		C_BLUE,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("V_FREE", { Text = fBox.Text, TargetUserId = _voiceTargetUserId })
+			fBox.Text = ""
+			_customText = ""
+		end
+	)
+end
+
+local function renderBalance(parent: Frame, snap: { [string]: any })
+	local pCard = makeCard(parent, "ДАВЛЕНИЕ И АВТО-РЕЖИССЁР", C_AMBER)
+	local curP = tonumber(snap.PressureLevel) or 3
+	local pRow = makeFlowRow(pCard, 32)
+	for lvl = 1, 5 do
+		local info = PultConfig.PressureLevels[lvl]
+		makeButton(
+			pRow,
+			info.Label,
+			UDim2.fromOffset(134, 30),
+			if curP == lvl then C_AMBER_DIM else C_PANEL,
+			C_CREAM,
+			10,
+			function()
+				sendCmd("BAL_PRESSURE", { Delta = lvl - curP })
+			end
+		)
+	end
+	local tRow = makeFlowRow(pCard, 28)
+	makeButton(
+		tRow,
+		"Авто-режиссёр: " .. (if snap.AutoDirector then "ВКЛ" else "ВЫКЛ"),
+		UDim2.fromOffset(170, 26),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("BAL_TOGGLE_AUTO")
+		end
+	)
+	makeButton(
+		tRow,
+		"Плавное применение: "
+			.. (if snap.SmoothBalance then "ВКЛ" else "ВЫКЛ"),
+		UDim2.fromOffset(195, 26),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("BAL_TOGGLE_SMOOTH")
+		end
+	)
+	makeButton(
+		tRow,
+		"ОТМЕНИТЬ ПОСЛЕДНЕЕ",
+		UDim2.fromOffset(170, 26),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("BAL_UNDO")
+		end
+	)
+
+	local balVals = (snap.BalanceValues or {}) :: { [string]: number }
+	for s = 1, 5 do
+		local sCard = makeCard(parent, "БАЛАНС: " .. (STAGE_NAMES[s] or "?"), C_BORDER)
+		for id, def in pairs(PultConfig.BalanceDefs) do
+			if def.Stage ~= s then
+				continue
+			end
+			local curVal = balVals[id] or def.Default
+			local r = makeFlowRow(sCard, 28)
+			makeLabel(r, def.Label, UDim2.fromOffset(240, 26), 12, C_CREAM, FONT_BODY)
+			makeButton(r, "−", UDim2.fromOffset(32, 26), C_PANEL, C_CREAM, 14, function()
+				sendCmd("BAL_SET", { Name = id, Value = curVal - def.Step })
+			end)
+			makeLabel(
+				r,
+				string.format("%.2f%s", curVal, def.Unit),
+				UDim2.fromOffset(74, 26),
+				12,
+				C_AMBER,
+				FONT_MONO,
+				Enum.TextXAlignment.Center
+			)
+			makeButton(r, "+", UDim2.fromOffset(32, 26), C_PANEL, C_CREAM, 14, function()
+				sendCmd("BAL_SET", { Name = id, Value = curVal + def.Step })
+			end)
+			makeButton(r, "Сброс", UDim2.fromOffset(62, 26), C_PANEL, C_MUTED, 10, function()
+				sendCmd("BAL_RESET", { Name = id })
+			end)
+		end
+	end
+end
+
+local function renderCrew(parent: Frame, snap: { [string]: any })
+	local topCard = makeCard(parent, "РАСПРЕДЕЛЕНИЕ РОЛЕЙ", C_AMBER)
+	local tr = makeFlowRow(topCard, 30)
+	makeButton(
+		tr,
+		"АВТО-РОЛИ",
+		UDim2.fromOffset(120, 28),
+		C_GREEN_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("SYS_AUTO_ROLES")
+		end
+	)
+	makeButton(
+		tr,
+		"+50 ТАЛОНОВ ВСЕМ",
+		UDim2.fromOffset(150, 28),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_TOKENS", { Delta = 50 })
+		end
+	)
+	makeButton(
+		tr,
+		"СКРИМЕРЫ: " .. tostring(snap.ScreamerMode or "Normal"),
+		UDim2.fromOffset(170, 28),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("SYS_SCREAMER_MODE")
+		end
+	)
+
+	for _, p in ipairs(snap.Players or {}) do
+		local stText, stCol = getPlayerStatusText(p)
+		local pCard = makeCard(
+			parent,
+			string.format("%s  (%s)", getPlayerDisplay(p), tostring(p.DisplayName)),
+			stCol
+		)
+		makeLabel(
+			pCard,
+			string.format(
+				"Статус: %s  |  Зона: %s  |  Роль Склада: %s  |  Реактор: %s  |  Талоны: %s  |  Связь: %s",
+				stText,
+				tostring(p.Zone or "—"),
+				if p.WarehouseRole ~= "" then p.WarehouseRole else "—",
+				if p.ReactorSubZone ~= "" then p.ReactorSubZone else "—",
+				tostring(p.Tokens or 0),
+				if p.SoundReady then "ДА" else "—"
+			),
+			UDim2.fromScale(1, 0),
+			11,
+			C_CREAM,
+			FONT_MONO,
+			Enum.TextXAlignment.Left,
+			true
+		).AutomaticSize =
+			Enum.AutomaticSize.Y
+		if p.IsSpectator ~= true then
+			local bRow = makeFlowRow(pCard)
+			makeButton(
+				bRow,
+				"Наблюдать",
+				UDim2.fromOffset(96, 26),
+				C_PANEL,
+				C_CREAM,
+				10,
+				function()
+					setCameraObservePlayer(p.UserId, "Follow")
+				end
+			)
+			makeButton(
+				bRow,
+				"Воскресить",
+				UDim2.fromOffset(96, 26),
+				C_GREEN_DARK,
+				C_CREAM,
+				10,
+				function()
+					sendCmd("G_REVIVE", { UserId = p.UserId })
+				end
+			)
+			makeButton(
+				bRow,
+				"Вытащить",
+				UDim2.fromOffset(88, 26),
+				C_AMBER_DIM,
+				C_CREAM,
+				10,
+				function()
+					sendCmd("G_UNSTUCK", { UserId = p.UserId })
+				end
+			)
+			makeButton(
+				bRow,
+				"Сброс UI/камеры",
+				UDim2.fromOffset(122, 26),
+				C_PANEL,
+				C_CREAM,
+				10,
+				function()
+					sendCmd("G_RECOVER_CLIENT", { UserId = p.UserId })
+				end
+			)
+			makeButton(
+				bRow,
+				"Цель озвучки",
+				UDim2.fromOffset(104, 26),
+				C_BLUE,
+				C_CREAM,
+				10,
+				function()
+					_voiceTargetUserId = p.UserId
+					_activeSection = "Voice"
+					setExpanded(true)
+					rebuildContent()
+				end
+			)
+			makeButton(
+				bRow,
+				"+25 тал.",
+				UDim2.fromOffset(72, 26),
+				C_PANEL,
+				C_CREAM,
+				10,
+				function()
+					sendCmd("G_TOKENS", { UserId = p.UserId, Delta = 25 })
+				end
+			)
+			makeButton(
+				bRow,
+				"Сменить роль",
+				UDim2.fromOffset(104, 26),
+				C_PANEL,
+				C_CREAM,
+				10,
+				function()
+					sendCmd("SYS_ROLE", { UserId = p.UserId })
+				end
+			)
+		end
+	end
+end
+
+local function renderEmergency(parent: Frame, snap: { [string]: any })
+	local safeCard = makeCard(
+		parent,
+		"БЕЗОПАСНОЕ ВОССТАНОВЛЕНИЕ (БЕЗ ПЕРЕЗАПУСКА СЕРВЕРА)",
+		C_GREEN
+	)
+	local sRow = makeFlowRow(safeCard)
+	makeButton(
+		sRow,
+		if snap.Paused then "ПРОДОЛЖИТЬ" else "ПАУЗА",
+		UDim2.fromOffset(140, 34),
+		C_AMBER_DIM,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_PAUSE")
+		end
+	)
+	makeButton(
+		sRow,
+		"ВОСКРЕСИТЬ ВСЕХ",
+		UDim2.fromOffset(155, 34),
+		C_GREEN_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_REVIVE")
+		end
+	)
+	makeButton(
+		sRow,
+		"ВОССТАНОВИТЬ КАМЕРУ И УПРАВЛЕНИЕ",
+		UDim2.fromOffset(235, 34),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_RECOVER_CLIENT")
+		end
+	)
+	makeButton(
+		sRow,
+		"СБРОСИТЬ ЛИФТ И ФЕЙДЫ",
+		UDim2.fromOffset(195, 34),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_RECOVER_TRANSITION")
+		end
+	)
+	makeButton(
+		sRow,
+		"ОСТАНОВИТЬ РЕПЛИКУ",
+		UDim2.fromOffset(165, 34),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("V_MUTE")
+		end
+	)
+
+	local dangerCard = makeCard(
+		parent,
+		"ОПАСНЫЕ ДЕЙСТВИЯ (ТРЕБУЮТ ПОДТВЕРЖДЕНИЯ)",
+		C_RED
+	)
+	local dRow = makeFlowRow(dangerCard)
+	makeButton(
+		dRow,
+		"ПЕРЕЗАПУСТИТЬ ЭТАП",
+		UDim2.fromOffset(175, 34),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			local st = tonumber(snap.Stage) or 1
+			askConfirm(
+				"Перезапуск этапа",
+				"Перезапустить " .. (STAGE_NAMES[st] or "?") .. "?",
+				function()
+					sendCmd("S" .. tostring(math.min(st, 4)) .. "_C2")
+				end
+			)
+		end
+	)
+	makeButton(
+		dRow,
+		"ПОВТОРИТЬ КАТСЦЕНУ ЛОВУШКИ",
+		UDim2.fromOffset(215, 34),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			askConfirm(
+				"Катсцена ловушки",
+				"Сбросить ловушку и запустить падение к Боссу заново?",
+				function()
+					sendCmd("G_REPLAY_TRAP")
+				end
+			)
+		end
+	)
+	makeButton(
+		dRow,
+		"ПЕРЕЗАПУСТИТЬ ФАЗУ БОССА",
+		UDim2.fromOffset(195, 34),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			askConfirm(
+				"Фаза Босса",
+				"Сбросить узлы, реле и ОЗ текущей фазы Босса №66?",
+				function()
+					sendCmd("G_BOSS_RESTART_PHASE")
+				end
+			)
+		end
+	)
+	makeButton(
+		dRow,
+		"ЗАСЧИТАТЬ ЭТАП → ДАЛЬШЕ",
+		UDim2.fromOffset(195, 34),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			local st = math.min(tonumber(snap.Stage) or 1, 4)
+			askConfirm(
+				"Аварийный пропуск",
+				"Принудительно засчитать этап "
+					.. (STAGE_NAMES[st] or "?")
+					.. "?",
+				function()
+					sendCmd("S" .. tostring(st) .. "_C1")
+				end
+			)
+		end
+	)
+	makeButton(
+		dRow,
+		"СБРОС ВСЕЙ СМЕНЫ В ЛОББИ",
+		UDim2.fromOffset(205, 34),
+		Color3.fromRGB(120, 24, 24),
+		C_CREAM,
+		11,
+		function()
+			askConfirm(
+				"Полный сброс",
+				"Остановить все этапы и вернуть команду в Лобби?",
+				function()
+					sendCmd("G_RESET_SHIFT")
+				end
+			)
+		end
+	)
+
+	local logCard = makeCard(parent, "ЖУРНАЛ ДЕЙСТВИЙ ПУЛЬТА", C_BORDER)
+	local logs = snap.Log or {}
+	if #logs == 0 then
+		makeLabel(logCard, "Журнал пуст.", UDim2.new(1, 0, 0, 18), 11, C_MUTED, FONT_MONO)
+	else
+		for _, line in ipairs(logs) do
+			makeLabel(logCard, tostring(line), UDim2.new(1, 0, 0, 15), 11, C_CREAM, FONT_MONO)
+		end
+	end
+end
+
+local function renderFinale(parent: Frame, snap: { [string]: any })
+	local fin = (snap.FinaleStatus or {}) :: { [string]: any }
+	local stCard = makeCard(parent, "СТАТУС ФИНАЛА И САЛЮТА", C_AMBER)
+	makeLabel(
+		stCard,
+		string.format(
+			"Ложный финал: %s  |  Истинный финал: %s  |  Подарки открыты: %s  |  Салют придержан: %s  |  Салют запущен: %s",
+			if fin.FakeRoomActive then "ДА" else "НЕТ",
+			if fin.TrueCelebrationActive then "ДА" else "НЕТ",
+			if fin.GiftsUnlocked then "ДА" else "НЕТ",
+			if fin.SaluteHeld then "ДА" else "НЕТ",
+			if fin.SaluteTriggered then "ДА" else "НЕТ"
+		),
+		UDim2.fromScale(1, 0),
+		12,
+		C_CREAM,
+		FONT_MONO,
+		Enum.TextXAlignment.Left,
+		true
+	).AutomaticSize =
+		Enum.AutomaticSize.Y
+
+	local cardsCard = makeCard(
+		parent,
+		"ОТКРЫТКИ УЧАСТНИКОВ (БЕЗ УЧАСТИЯ ВЕДУЩЕГО)",
+		C_GREEN
+	)
+	for _, c in ipairs(fin.Cards or {}) do
+		if not c.Assigned then
+			continue
+		end
+		local stateStr = if c.Closed
+			then "ЗАКРЫЛ ✓"
+			elseif c.Reading then "ЧИТАЕТ СЕЙЧАС"
+			elseif c.Opened then "ОТКРЫЛ"
+			else "НЕ ОТКРЫЛ"
+		local col = if c.Closed then C_GREEN elseif c.Reading then C_AMBER else C_MUTED
+		makeLabel(
+			cardsCard,
+			string.format("%s (%s) — %s", tostring(c.Name), tostring(c.RoleKey), stateStr),
+			UDim2.new(1, 0, 0, 20),
+			12,
+			col,
+			FONT_HEAD
+		)
+	end
+
+	local cCard = makeCard(parent, "УПРАВЛЕНИЕ ФИНАЛОМ", C_AMBER)
+	local row = makeFlowRow(cCard)
+	makeButton(
+		row,
+		"ЗАПУСТИТЬ ЛОЖНЫЙ ФИНАЛ",
+		UDim2.fromOffset(195, 32),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			askConfirm(
+				"Финал",
+				"Перенести команду в ложный финал к подарку?",
+				function()
+					sendCmd("G_FINALE_NOW")
+				end
+			)
+		end
+	)
+	makeButton(
+		row,
+		if fin.SaluteHeld
+			then "СНЯТЬ ПАУЗУ САЛЮТА"
+			else "ПРИДЕРЖАТЬ САЛЮТ",
+		UDim2.fromOffset(175, 32),
+		if fin.SaluteHeld then C_AMBER_DIM else C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("FIN_HOLD_SALUTE", { Held = not fin.SaluteHeld })
+		end
+	)
+	makeButton(
+		row,
+		"РАЗБЛОКИРОВАТЬ ПОДАРКИ",
+		UDim2.fromOffset(195, 32),
+		C_GREEN_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("FIN_UNLOCK_GIFTS")
+		end
+	)
+	makeButton(
+		row,
+		"ЗАПУСТИТЬ F_FN09 + САЛЮТ",
+		UDim2.fromOffset(195, 32),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			askConfirm(
+				"Запуск салюта",
+				"Запустить финальное поздравление и салют прямо сейчас?",
+				function()
+					sendCmd("FIN_LAUNCH_SALUTE")
+				end
+			)
+		end
+	)
+	makeButton(
+		row,
+		"ПОВТОРИТЬ САЛЮТ",
+		UDim2.fromOffset(155, 32),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("FIN_REPLAY_CELEBRATION")
+		end
+	)
+	makeButton(
+		row,
+		"СОБРАТЬ В TrueFinaleRoom",
+		UDim2.fromOffset(195, 32),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("FIN_RETURN_ROOM")
+		end
+	)
+end
+
+local function renderRehearsal(parent: Frame, snap: { [string]: any })
+	local playOn = snap.OwnerRehearsalPlay == true
+	local modeCard = makeCard(
+		parent,
+		"ПРОВЕРКА С ОДНОГО АККАУНТА (ТОЛЬКО ВЛАДЕЛЕЦ)",
+		C_AMBER
+	)
+	makeLabel(
+		modeCard,
+		if playOn
+			then "АКТИВЕН РЕЖИМ «Я ИГРАЮ» — вы участвуете как игрок Алиса (для соло-проверки в Roblox)."
+			else "АКТИВЕН РЕЖИМ СМЕНЫ 3+1 — вы наблюдатель, вне команды.",
+		UDim2.fromScale(1, 0),
+		12,
+		if playOn then C_GREEN else C_AMBER,
+		FONT_HEAD,
+		Enum.TextXAlignment.Left,
+		true
+	).AutomaticSize =
+		Enum.AutomaticSize.Y
+	local mRow = makeFlowRow(modeCard, 34)
+	makeButton(
+		mRow,
+		if playOn
+			then "ВЕРНУТЬСЯ В НАБЛЮДАТЕЛИ (3+1)"
+			else "ВКЛЮЧИТЬ РЕЖИМ «Я ИГРАЮ» (СОЛО)",
+		UDim2.fromOffset(260, 32),
+		if playOn then C_AMBER_DIM else C_GREEN_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("REH_TOGGLE_PLAY_MODE", { Play = not playOn })
+		end
+	)
+	makeButton(
+		mRow,
+		"СИМУЛИРОВАТЬ НАПАРНИКОВ",
+		UDim2.fromOffset(220, 32),
+		C_BLUE,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("REH_SIM_COOP")
+		end
+	)
+
+	local jumpCard =
+		makeCard(parent, "БЫСТРЫЙ ЗАПУСК ЛЮБОГО ЭТАПА", C_GREEN)
+	local jRow = makeFlowRow(jumpCard)
+	makeButton(
+		jRow,
+		"Лобби (сброс)",
+		UDim2.fromOffset(125, 30),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_RESET_SHIFT")
+		end
+	)
+	makeButton(jRow, "1. Склад", UDim2.fromOffset(100, 30), C_PANEL, C_CREAM, 11, function()
+		sendCmd("REH_LAUNCH_STAGE", { Stage = 1 })
+	end)
+	makeButton(jRow, "2. Дом", UDim2.fromOffset(90, 30), C_PANEL, C_CREAM, 11, function()
+		sendCmd("REH_LAUNCH_STAGE", { Stage = 2 })
+	end)
+	makeButton(jRow, "3. Архив", UDim2.fromOffset(95, 30), C_PANEL, C_CREAM, 11, function()
+		sendCmd("REH_LAUNCH_STAGE", { Stage = 3 })
+	end)
+	makeButton(
+		jRow,
+		"4. Реактор",
+		UDim2.fromOffset(110, 30),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("REH_LAUNCH_STAGE", { Stage = 4 })
+		end
+	)
+	makeButton(
+		jRow,
+		"Ложный финал",
+		UDim2.fromOffset(120, 30),
+		C_PANEL,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_FINALE_NOW")
+		end
+	)
+	makeButton(
+		jRow,
+		"Катсцена ловушки",
+		UDim2.fromOffset(145, 30),
+		C_AMBER_DIM,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("REH_LAUNCH_TRAP")
+		end
+	)
+	makeButton(
+		jRow,
+		"Босс №66 (сразу)",
+		UDim2.fromOffset(138, 30),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("REH_LAUNCH_BOSS")
+		end
+	)
+	makeButton(
+		jRow,
+		"Истинный финал",
+		UDim2.fromOffset(138, 30),
+		C_GREEN_DARK,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("REH_LAUNCH_TRUE_FINALE")
+		end
+	)
+
+	local animCard = makeCard(
+		parent,
+		"ТЕСТ R15-АНИМАЦИЙ (ЛОКАЛЬНО НА СЕБЕ): " .. _previewAnimLabel,
+		C_BLUE
+	)
+	local aRow = makeFlowRow(animCard)
+	for _, ap in ipairs(ANIM_PREVIEWS) do
+		makeButton(aRow, ap.Label, UDim2.fromOffset(102, 28), C_PANEL, C_CREAM, 11, function()
+			PlayerAnimController.SetLocalPreviewClip(ap.Id)
+			_previewAnimLabel = ap.Id
+			rebuildContent()
+		end)
+	end
+	makeButton(
+		aRow,
+		"Сброс позы",
+		UDim2.fromOffset(102, 28),
+		C_RED_DARK,
+		C_CREAM,
+		11,
+		function()
+			PlayerAnimController.SetLocalPreviewClip(nil)
+			_previewAnimLabel = "Выкл"
+			rebuildContent()
+		end
+	)
+
+	local audCard = makeCard(
+		parent,
+		"ПРОВЕРКА 4 АУДИОАТЛАСОВ (ТОЛЬКО СЕБЕ)",
+		C_AMBER
+	)
+	local auRow = makeFlowRow(audCard)
+	for _, sample in ipairs(ATLAS_SAMPLES) do
+		local status = _atlasStatus[sample.Atlas] or "не проверен"
+		makeButton(
+			auRow,
+			sample.Label .. " (" .. status .. ")",
+			UDim2.fromOffset(165, 30),
+			C_PANEL,
+			C_CREAM,
+			10,
+			function()
+				DialogueController.PreviewVoiceLocal(sample.VoiceId)
+				local id = VoiceAtlasConfig.GetAtlasSoundId(sample.Atlas)
+				_atlasStatus[sample.Atlas] = if id ~= "" then "отправлен" else "нет ID"
+				rebuildContent()
+			end
+		)
+	end
+
+	local diagCard = makeCard(parent, "ДИАГНОСТИКА СРЕДЫ", C_BORDER)
+	local clipCount = PlayerAnimController.GetLoadedClipCount()
+	local text = string.format(
+		"IsStudio: %s  |  StreamingEnabled: %s  |  FPS: %d  |  R15 клипов: %d  |  Игроков: %d  |  IsSpectatorHost: %s  |  OwnerRehearsalPlay: %s",
+		tostring(RunService:IsStudio()),
+		tostring(Workspace.StreamingEnabled),
+		math.floor(_fpsValue + 0.5),
+		clipCount,
+		#Players:GetPlayers(),
+		tostring(snap.IsSpectatorHost),
+		tostring(playOn)
+	)
+	makeLabel(
+		diagCard,
+		text,
+		UDim2.fromScale(1, 0),
+		11,
+		C_CREAM,
+		FONT_MONO,
+		Enum.TextXAlignment.Left,
+		true
+	).AutomaticSize =
+		Enum.AutomaticSize.Y
+end
+
+local _lastRebuiltSection = ""
+
+rebuildContent = function()
+	local scroll = _contentScroll
+	local snap = _snapshot
+	if scroll == nil or snap == nil then
+		return
+	end
+	local keepScroll = (_lastRebuiltSection == _activeSection)
+	local prevY = if keepScroll then scroll.CanvasPosition.Y else 0
+	_lastRebuiltSection = _activeSection
+	_contentTrove:Clean()
+	for _, child in ipairs(scroll:GetChildren()) do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+
+	local host = Instance.new("Frame")
+	host.Size = UDim2.new(1, -4, 0, 0)
+	host.AutomaticSize = Enum.AutomaticSize.Y
+	host.BackgroundTransparency = 1
+	host.Parent = scroll
+	local ll = Instance.new("UIListLayout")
+	ll.SortOrder = Enum.SortOrder.LayoutOrder
+	ll.Padding = UDim.new(0, 8)
+	ll.Parent = host
+
+	if _activeSection == "Overview" then
+		renderOverview(host, snap)
+	elseif _activeSection == "Observe" then
+		renderObserve(host, snap)
+	elseif _activeSection == "Stage" then
+		renderStage(host, snap)
+	elseif _activeSection == "Voice" then
+		renderVoice(host, snap)
+	elseif _activeSection == "Balance" then
+		renderBalance(host, snap)
+	elseif _activeSection == "Crew" then
+		renderCrew(host, snap)
+	elseif _activeSection == "Emergency" then
+		renderEmergency(host, snap)
+	elseif _activeSection == "Finale" then
+		renderFinale(host, snap)
+	elseif _activeSection == "Rehearsal" then
+		renderRehearsal(host, snap)
+	end
+	if keepScroll then
+		task.defer(function()
+			if scroll.Parent ~= nil then
+				scroll.CanvasPosition = Vector2.new(0, prevY)
+			end
+		end)
+	else
+		scroll.CanvasPosition = Vector2.zero
+	end
+	_lastContentRebuild = os.clock()
+end
+
+local function updateHeaders(snap: { [string]: any })
+	local st = tonumber(snap.Stage) or 1
+	local stageText = STAGE_NAMES[st] or "Лобби"
+	if _headerStageLbl ~= nil then
+		_headerStageLbl.Text = string.format("%s · %s", stageText, tostring(snap.Phase or "Lobby"))
+	end
+	if _headerTimerLbl ~= nil then
+		_headerTimerLbl.Text = fmtTime(tonumber(snap.RoundTime) or 0)
+	end
+	if _headerPauseBtn ~= nil then
+		_headerPauseBtn.Text = if snap.Paused then "▶ ДАЛЬШЕ" else "|| ПАУЗА"
+		_headerPauseBtn.BackgroundColor3 = if snap.Paused then C_GREEN_DARK else C_AMBER_DIM
+	end
+	if _compactPauseBtn ~= nil then
+		_compactPauseBtn.Text = if snap.Paused then "▶" else "||"
+		_compactPauseBtn.BackgroundColor3 = if snap.Paused then C_GREEN_DARK else C_AMBER_DIM
+	end
+	if _headerVoiceLbl ~= nil then
+		if snap.ActiveVoice ~= nil then
+			_headerVoiceLbl.Text = string.format(
+				"🔊 %s (%.1fс)",
+				tostring(snap.ActiveVoice.Id),
+				tonumber(snap.ActiveVoice.RemainingSec) or 0
+			)
+			_headerVoiceLbl.TextColor3 = C_AMBER
+		else
+			_headerVoiceLbl.Text = "Эфир тих"
+			_headerVoiceLbl.TextColor3 = C_MUTED
+		end
+	end
+	if _compactStageLbl ~= nil then
+		_compactStageLbl.Text =
+			string.format("%s %s", stageText, fmtTime(tonumber(snap.RoundTime) or 0))
+	end
+
+	local fb = snap.LastFeedback
+	if fb ~= nil and _feedbackBar ~= nil and _feedbackLbl ~= nil then
+		if fb.At ~= _lastFeedbackAt then
+			_lastFeedbackAt = fb.At
+			_feedbackLbl.Text = tostring(fb.Reason or "")
+			_feedbackBar.BackgroundColor3 = if fb.Ok then C_GREEN_DARK else C_RED_DARK
+			_feedbackBar.Visible = true
+		end
+	end
+
+	-- Compact player quick pills
+	if _compactPlayersRow ~= nil then
+		for _, ch in ipairs(_compactPlayersRow:GetChildren()) do
+			if ch:IsA("GuiObject") then
+				ch:Destroy()
+			end
+		end
+		for _, p in ipairs(snap.Players or {}) do
+			if p.IsSpectator == true then
+				continue
+			end
+			local _, stCol = getPlayerStatusText(p)
+			local active = _camTargetUserId == p.UserId
+				and (_camMode == "Follow" or _camMode == "POV")
+			makeButton(
+				_compactPlayersRow,
+				getPlayerDisplay(p),
+				UDim2.fromOffset(72, 30),
+				if active then C_AMBER_DIM else C_CARD,
+				stCol,
+				10,
+				function()
+					setCameraObservePlayer(p.UserId, "Follow")
+				end
+			)
+		end
+	end
+
+	-- Bottom observation overlay when watching someone
+	if _obsBadge ~= nil and _obsBadgeLbl ~= nil then
+		if _camMode == "Off" or _expanded then
+			_obsBadge.Visible = false
+		else
+			local label = if _camMode == "FreeCam"
+				then "СВОБОДНАЯ КАМЕРА (WASD/QE/ПКМ)"
+				elseif _camMode == "Location" then "КАМЕРА ЛОКАЦИИ: " .. tostring(
+					_camLocationId
+				)
+				else "НАБЛЮДЕНИЕ"
+			if (_camMode == "Follow" or _camMode == "POV") and _camTargetUserId ~= nil then
+				for _, p in ipairs(snap.Players or {}) do
+					if p.UserId == _camTargetUserId then
+						local stTxt = getPlayerStatusText(p)
+						label = string.format(
+							"%s %s  |  %s  |  %s",
+							if _camMode == "POV" then "[ВЗГЛЯД]" else "[СЛЕЖЕНИЕ]",
+							getPlayerDisplay(p),
+							stTxt,
+							tostring(p.Zone or "—")
+						)
+						break
 					end
 				end
 			end
+			_obsBadgeLbl.Text = label
+			_obsBadge.Visible = true
 		end
 	end
 end
 
-local function buildTabVoice(scroll: ScrollingFrame, snap: { [string]: any })
-	local order = 1
-	order = buildTargetBar(scroll, snap, order)
-	makeSectionHeader(scroll, "ЭМОЦИЯ ДЕЖУРНОГО", order)
-	order += 1
-
-	local emoGrid = Instance.new("Frame")
-	emoGrid.LayoutOrder = order
-	order += 1
-	emoGrid.Size = UDim2.new(1, 0, 0, 34)
-	emoGrid.BackgroundTransparency = 1
-	emoGrid.Parent = scroll
-
-	local eLayout = Instance.new("UIListLayout")
-	eLayout.FillDirection = Enum.FillDirection.Horizontal
-	eLayout.Padding = UDim.new(0.01, 0)
-	eLayout.Parent = emoGrid
-
-	for _, e in ipairs(EMOTION_BTNS) do
-		local active = (_selectedEmotion == e.Id)
-		local b = makePixelButton(
-			emoGrid,
-			e.Label,
-			if active then PAL.VoiceBg else PAL.DarkBtn,
-			if active then PAL.Yellow else PAL.Muted,
-			if active then PAL.Yellow else PAL.White,
-			34
-		)
-		b.Size = UDim2.fromScale(0.158, 1)
-		b.Activated:Connect(function()
-			_selectedEmotion = e.Id
-			rebuildActiveTab()
-		end)
-	end
-
-	-- Свободный ввод
-	makeSectionHeader(scroll, "СВОЙ ТЕКСТ (ДО 80 СИМВ.)", order)
-	order += 1
-
-	local box = Instance.new("TextBox")
-	box.LayoutOrder = order
-	order += 1
-	box.Size = UDim2.new(1, 0, 0, 38)
-	box.BackgroundColor3 = PAL.DarkBtn
-	box.FontFace = PIXEL_FONT
-	box.TextScaled = true
-	box.ClearTextOnFocus = false
-	box.PlaceholderText = "Введи реплику..."
-	box.Text = _voiceDraftText
-	box.TextColor3 = PAL.White
-	box.Parent = scroll
-	addStroke(box, PAL.Voice, 2)
-	addTextLimit(box, 8, 12)
-	_voiceInputBox = box
-	box:GetPropertyChangedSignal("Text"):Connect(function()
-		_voiceDraftText = box.Text
-		_uiFreezeUntil = math.max(_uiFreezeUntil, os.clock() + 1.5)
-	end)
-	box.Focused:Connect(function()
-		_uiFreezeUntil = math.max(_uiFreezeUntil, os.clock() + 2.0)
-	end)
-
-	local sendRow = Instance.new("Frame")
-	sendRow.LayoutOrder = order
-	order += 1
-	sendRow.Size = UDim2.new(1, 0, 0, 36)
-	sendRow.BackgroundTransparency = 1
-	sendRow.Parent = scroll
-
-	local sendBtn =
-		makePixelButton(sendRow, "▶ ОТПРАВИТЬ", PAL.HelpBg, PAL.Help, PAL.Yellow, 36)
-	sendBtn.Size = UDim2.fromScale(0.42, 1)
-	sendBtn.Activated:Connect(function()
-		local textToSend = if _voiceInputBox ~= nil and _voiceInputBox.Text ~= ""
-			then _voiceInputBox.Text
-			else _voiceDraftText
-		if textToSend ~= "" then
-			AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.6 })
-			sendCmd("V_FREE", {
-				Text = textToSend,
-				Emotion = _selectedEmotion,
-				TargetUserId = _selectedTargetUserId,
-				Large = _voiceLarge,
-			})
-			_voiceDraftText = ""
-			if _voiceInputBox ~= nil then
-				_voiceInputBox.Text = ""
-			end
-		end
-	end)
-
-	local largeBtn = makePixelButton(
-		sendRow,
-		if _voiceLarge then "КРУПНО: ДА" else "В УГОЛ",
-		if _voiceLarge then PAL.VoiceBg else PAL.DarkBtn,
-		PAL.Voice,
-		PAL.White,
-		36
-	)
-	largeBtn.Position = UDim2.fromScale(0.44, 0)
-	largeBtn.Size = UDim2.fromScale(0.28, 1)
-	largeBtn.Activated:Connect(function()
-		_voiceLarge = not _voiceLarge
-		rebuildActiveTab()
-	end)
-
-	local muteBtn = makePixelButton(sendRow, "✕ ТИХО", PAL.TrollBg, PAL.Troll, PAL.White, 36)
-	muteBtn.Position = UDim2.fromScale(0.74, 0)
-	muteBtn.Size = UDim2.fromScale(0.26, 1)
-	muteBtn.Activated:Connect(function()
-		sendCmd("V_MUTE", {})
-	end)
-
-	local autoBtn = makePixelButton(
-		scroll,
-		"АВТООТВЕТЧИК: " .. (if snap.KioskAutoReply then "ВКЛ" else "ВЫКЛ"),
-		if snap.KioskAutoReply then PAL.HelpBg else PAL.DarkBtn,
-		if snap.KioskAutoReply then PAL.Help else PAL.Muted,
-		PAL.White,
-		32
-	)
-	autoBtn.LayoutOrder = order
-	order += 1
-	autoBtn.Activated:Connect(function()
-		sendCmd("V_TOGGLE_AUTO", {})
-	end)
-
-	-- Статус текущей речи и кулдауна шуток
-	local av = snap.ActiveVoice
-	local qCd = tonumber(snap.QuipCooldownRemaining) or 0
-	local statusTxt = if typeof(av) == "table" and typeof(av.Id) == "string"
-		then string.format(
-			"ГОВОРИТ: %s (%.1fс) · КД шуток: %dс",
-			av.Id,
-			tonumber(av.RemainingSec) or 0,
-			qCd
-		)
-		else string.format("ТИШИНА · КД шуток: %dс", qCd)
-	local statusLbl = Instance.new("TextLabel")
-	statusLbl.LayoutOrder = order
-	order += 1
-	statusLbl.Size = UDim2.new(1, 0, 0, 26)
-	statusLbl.BackgroundColor3 = PAL.DarkBtn
-	statusLbl.FontFace = PIXEL_FONT
-	statusLbl.TextScaled = true
-	statusLbl.TextColor3 = if typeof(av) == "table" then PAL.Yellow else PAL.Muted
-	statusLbl.Text = statusTxt
-	statusLbl.Parent = scroll
-	addStroke(statusLbl, if typeof(av) == "table" then PAL.Voice else PAL.Muted, 1)
-	addTextLimit(statusLbl, 7, 10)
-
-	-- Готовая озвучка v3 (27 ручных реплик с поиском и превью)
-	makeSectionHeader(scroll, "ОЗВУЧКА V3 (27 РУЧНЫХ)", order)
-	order += 1
-
-	local searchBox = Instance.new("TextBox")
-	searchBox.LayoutOrder = order
-	order += 1
-	searchBox.Size = UDim2.new(1, 0, 0, 32)
-	searchBox.BackgroundColor3 = PAL.DarkBtn
-	searchBox.FontFace = PIXEL_FONT
-	searchBox.TextScaled = true
-	searchBox.ClearTextOnFocus = false
-	searchBox.PlaceholderText = "Поиск (ID, имя, текст)..."
-	searchBox.Text = _voiceSearchQuery
-	searchBox.TextColor3 = PAL.White
-	searchBox.Parent = scroll
-	addStroke(searchBox, PAL.Service, 1.5)
-	addTextLimit(searchBox, 7, 11)
-	_voiceSearchBox = searchBox
-	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-		_voiceSearchQuery = searchBox.Text
-		_uiFreezeUntil = math.max(_uiFreezeUntil, os.clock() + 1.5)
-	end)
-	searchBox.FocusLost:Connect(function()
-		rebuildActiveTab()
-	end)
-
-	local mgRow = Instance.new("Frame")
-	mgRow.LayoutOrder = order
-	order += 1
-	mgRow.Size = UDim2.new(1, 0, 0, 30)
-	mgRow.BackgroundTransparency = 1
-	mgRow.Parent = scroll
-
-	local mgLayout = Instance.new("UIListLayout")
-	mgLayout.FillDirection = Enum.FillDirection.Horizontal
-	mgLayout.Padding = UDim.new(0.008, 0)
-	mgLayout.Parent = mgRow
-
-	for _, grpName in ipairs(PultConfig.ManualVoiceGroups) do
-		local act = (_selectedManualGroup == grpName) and _voiceSearchQuery == ""
-		local gb = makePixelButton(
-			mgRow,
-			string.sub(grpName, 1, 5),
-			if act then PAL.VoiceBg else PAL.DarkBtn,
-			if act then PAL.Yellow else PAL.Muted,
-			if act then PAL.Yellow else PAL.White,
-			30
-		)
-		gb.Size = UDim2.fromScale(0.136, 1)
-		gb.Activated:Connect(function()
-			_voiceSearchQuery = ""
-			_selectedManualGroup = grpName
-			rebuildActiveTab()
-		end)
-	end
-
-	local queryLower = string.lower(_voiceSearchQuery)
-	for _, entry in ipairs(PultConfig.ManualVoiceLines) do
-		local clipSpec = VoiceAtlasConfig.GetClip(entry.Id)
-		local subText = if clipSpec ~= nil then clipSpec.Subtitle else ""
-		local durSec = if clipSpec ~= nil then clipSpec.Duration else 0
-		local matches = if queryLower ~= ""
-			then (string.find(string.lower(entry.Id), queryLower, 1, true) ~= nil or string.find(
-				string.lower(entry.Title),
-				queryLower,
-				1,
-				true
-			) ~= nil or string.find(string.lower(subText), queryLower, 1, true) ~= nil or string.find(
-				string.lower(entry.Group),
-				queryLower,
-				1,
-				true
-			) ~= nil)
-			else (entry.Group == _selectedManualGroup)
-		if matches then
-			local row = Instance.new("Frame")
-			row.LayoutOrder = order
-			order += 1
-			row.Size = UDim2.new(1, 0, 0, 38)
-			row.BackgroundTransparency = 1
-			row.Parent = scroll
-
-			local sendManual = makePixelButton(
-				row,
-				string.format("▶ %s (%.1fс)", entry.Title, durSec),
-				if entry.Kind == "Scene"
-					then PAL.TrollBg
-					elseif entry.Kind == "Help" then PAL.HelpBg
-					else PAL.DarkBtn,
-				if entry.Kind == "Scene"
-					then PAL.Troll
-					elseif entry.Kind == "Help" then PAL.Help
-					else PAL.Voice,
-				PAL.White,
-				38
-			)
-			sendManual.Size = UDim2.fromScale(0.83, 1)
-			sendManual.TextXAlignment = Enum.TextXAlignment.Left
-			sendManual.Activated:Connect(function()
-				AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.5 })
-				sendCmd("V_VOICE_ID", {
-					VoiceId = entry.Id,
-					TargetUserId = _selectedTargetUserId,
-					Large = _voiceLarge,
-				})
-			end)
-
-			local prevBtn = makePixelButton(row, "♪", PAL.ServiceBg, PAL.Service, PAL.Yellow, 38)
-			prevBtn.Position = UDim2.fromScale(0.85, 0)
-			prevBtn.Size = UDim2.fromScale(0.15, 1)
-			prevBtn.Activated:Connect(function()
-				DialogueController.PreviewVoiceLocal(entry.Id)
-			end)
-		end
-	end
-
-	-- Заготовки (текстовые)
-	makeSectionHeader(scroll, "ЗАГОТОВКИ (ТЕКСТ)", order)
-	order += 1
-
-	local catRow = Instance.new("Frame")
-	catRow.LayoutOrder = order
-	order += 1
-	catRow.Size = UDim2.new(1, 0, 0, 30)
-	catRow.BackgroundTransparency = 1
-	catRow.Parent = scroll
-
-	local cLayout = Instance.new("UIListLayout")
-	cLayout.FillDirection = Enum.FillDirection.Horizontal
-	cLayout.Padding = UDim.new(0.01, 0)
-	cLayout.Parent = catRow
-
-	for _, catName in ipairs(PultConfig.VoiceCategories) do
-		local act = (_selectedVoiceCategory == catName)
-		local cb = makePixelButton(
-			catRow,
-			string.sub(catName, 1, 6),
-			if act then PAL.ServiceBg else PAL.DarkBtn,
-			if act then PAL.Yellow else PAL.Muted,
-			if act then PAL.Yellow else PAL.White,
-			30
-		)
-		cb.Size = UDim2.fromScale(0.158, 1)
-		cb.Activated:Connect(function()
-			_selectedVoiceCategory = catName
-			rebuildActiveTab()
-		end)
-	end
-
-	for _, preset in ipairs(PultConfig.VoicePresets) do
-		if preset.Category == _selectedVoiceCategory then
-			local pb = makePixelButton(
-				scroll,
-				"▸ " .. preset.Text,
-				PAL.DarkBtn,
-				PAL.Voice,
-				PAL.White,
-				36
-			)
-			pb.LayoutOrder = order
-			order += 1
-			pb.TextXAlignment = Enum.TextXAlignment.Left
-			pb.Activated:Connect(function()
-				AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.5 })
-				sendCmd("V_PRESET", {
-					Text = preset.Text,
-					Emotion = preset.Emotion,
-					TargetUserId = _selectedTargetUserId,
-					Large = _voiceLarge,
-				})
-			end)
-		end
-	end
-end
-
-rebuildActiveTab = function()
-	if _contentScroll == nil or _lastSnap == nil then
+local function buildConsoleUi()
+	if _built or _localPlayer == nil then
 		return
 	end
-	-- Не перерисовываем вкладку ГОЛОС если ведущий прямо сейчас печатает в TextBox
-	if
-		_activeTab == "Voice"
-		and (
-			(_voiceInputBox ~= nil and _voiceInputBox:IsFocused())
-			or (_voiceSearchBox ~= nil and _voiceSearchBox:IsFocused())
-		)
-	then
+	_built = true
+	local playerGui = _localPlayer:WaitForChild("PlayerGui", 10)
+	if playerGui == nil then
 		return
-	end
-	local savedPos = _contentScroll.CanvasPosition
-	clearScroll()
-	updateTabButtonVisuals()
-	if _activeTab == "Shift" then
-		buildTabShift(_contentScroll, _lastSnap)
-	elseif _activeTab == "Balance" then
-		buildTabBalance(_contentScroll, _lastSnap)
-	elseif _activeTab == "Stage" then
-		buildTabStage(_contentScroll, _lastSnap)
-	elseif _activeTab == "Voice" then
-		buildTabVoice(_contentScroll, _lastSnap)
-	end
-	_contentScroll.CanvasPosition = savedPos
-end
-
-local function updateHeadersFromSnapshot(snap: { [string]: any })
-	local stage = tonumber(snap.Stage) or 1
-	local stageName = STAGE_NAMES[stage] or "СТАНЦИЯ #66"
-	local pLevel = tonumber(snap.PressureLevel) or 3
-	local bars = string.rep("■", pLevel) .. string.rep("□", 5 - pLevel)
-
-	local pList = if typeof(snap.Players) == "table" then snap.Players else {}
-	local anyDowned = false
-	local parts = {}
-	for _, p in ipairs(pList) do
-		if p.Downed then
-			anyDowned = true
-		end
-		local roleId = p.Role
-		local roleMeta = if typeof(roleId) == "string"
-			then PultConfig.Roles[roleId :: PultConfig.StoryRoleId]
-			else nil
-		local label = if roleMeta ~= nil then roleMeta.Label else p.Name
-		table.insert(parts, label .. (if p.Downed then "✝" else "♥"))
-	end
-	local statusLine = table.concat(parts, "  ")
-
-	if _statusLed ~= nil then
-		_statusLed.BackgroundColor3 = if anyDowned
-			then PAL.Troll
-			elseif snap.Paused or not snap.ShiftStarted then PAL.Yellow
-			else PAL.Help
-	end
-	if _headerStageLabel ~= nil then
-		local remSec = tonumber(snap.MidnightRemainingSec) or -1
-		local preview = tonumber(snap.RehearsalSeconds) or 0
-		local clockStr = if preview > 0
-			then string.format(" · РЕПЕТИЦИЯ %dс", preview)
-			elseif remSec >= 0 then string.format(
-				" · ДО 00:00 %02d:%02d:%02d",
-				math.floor(remSec / 3600),
-				math.floor(remSec / 60) % 60,
-				remSec % 60
-			)
-			else ""
-		_headerStageLabel.Text =
-			string.format("ЭТАП %d · %s · ДАВЛ %s%s", stage, stageName, bars, clockStr)
-	end
-	if _headerPlayersLabel ~= nil then
-		_headerPlayersLabel.Text = statusLine
-	end
-	if _drawerPlayersLabel ~= nil then
-		_drawerPlayersLabel.Text = stageName .. "  |  " .. statusLine
-	end
-end
-
-local function buildSharedOverlay(playerGui: PlayerGui)
-	local existing = playerGui:FindFirstChild("PultSharedOverlay")
-	if existing ~= nil then
-		existing:Destroy()
 	end
 
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "PultSharedOverlay"
+	gui.Name = "Station66PultUI"
 	gui.ResetOnSpawn = false
-	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
-	gui.DisplayOrder = 30
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 80
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = playerGui
-	_trove:Add(gui)
+	_gui = gui
 
-	-- Для обычных игроков — чёрный экран ожидания, пока ведущий не нажмёт Старт
-	-- У самого ведущего экрана нет, чтобы он видел хаб и настраивал пульт
-	local waitBar = Instance.new("Frame")
-	waitBar.Name = "WaitingForHost"
-	waitBar.Visible = (not _isAdmin) and (Workspace:GetAttribute("ShiftStarted") ~= true)
-	waitBar.Size = UDim2.fromScale(1, 1)
-	waitBar.BackgroundColor3 = PAL.Screen
-	waitBar.BorderSizePixel = 0
-	waitBar.Parent = gui
-	_waitBanner = waitBar
+	-- Compact Top Bar (visible when collapsed)
+	local bar = Instance.new("Frame")
+	bar.Name = "CompactBar"
+	bar.Size = UDim2.fromOffset(0, 44)
+	bar.AutomaticSize = Enum.AutomaticSize.X
+	bar.Position = UDim2.new(0.5, 0, 0, 10)
+	bar.AnchorPoint = Vector2.new(0.5, 0)
+	bar.BackgroundColor3 = C_BG
+	bar.BackgroundTransparency = 0.08
+	bar.BorderSizePixel = 0
+	bar.Visible = true
+	bar.Parent = gui
+	addCorner(bar, 6)
+	addStroke(bar, C_AMBER_DIM, 1.5)
+	addPadding(bar, 8, 6)
+	_compactBar = bar
 
-	local waitLbl = Instance.new("TextLabel")
-	waitLbl.AnchorPoint = Vector2.new(0.5, 0.5)
-	waitLbl.Position = UDim2.fromScale(0.5, 0.46)
-	waitLbl.Size = UDim2.fromScale(0.76, 0.12)
-	waitLbl.BackgroundTransparency = 1
-	waitLbl.FontFace = PIXEL_FONT
-	waitLbl.TextScaled = true
-	waitLbl.TextWrapped = true
-	waitLbl.TextColor3 = PAL.Amber
-	waitLbl.Text = "ОЖИДАНИЕ НАЧАЛЬНИКА СМЕНЫ..."
-	waitLbl.Parent = waitBar
-	addTextLimit(waitLbl, 10, 22)
+	local barLayout = Instance.new("UIListLayout")
+	barLayout.FillDirection = Enum.FillDirection.Horizontal
+	barLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	barLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	barLayout.Padding = UDim.new(0, 6)
+	barLayout.Parent = bar
 
-	local waitSub = Instance.new("TextLabel")
-	waitSub.AnchorPoint = Vector2.new(0.5, 0.5)
-	waitSub.Position = UDim2.fromScale(0.5, 0.56)
-	waitSub.Size = UDim2.fromScale(0.68, 0.06)
-	waitSub.BackgroundTransparency = 1
-	waitSub.FontFace = PIXEL_FONT
-	waitSub.TextScaled = true
-	waitSub.TextColor3 = PAL.Muted
-	waitSub.Text = "Смена №66 скоро начнётся"
-	waitSub.Parent = waitBar
-	addTextLimit(waitSub, 8, 13)
+	_compactStageLbl =
+		makeLabel(bar, "Станция #66", UDim2.fromOffset(132, 30), 11, C_AMBER, FONT_MONO)
+	_compactStageLbl.LayoutOrder = 1
+	local cPlayers = Instance.new("Frame")
+	cPlayers.Size = UDim2.fromOffset(0, 32)
+	cPlayers.AutomaticSize = Enum.AutomaticSize.X
+	cPlayers.BackgroundTransparency = 1
+	cPlayers.LayoutOrder = 2
+	cPlayers.Parent = bar
+	local cpl = Instance.new("UIListLayout")
+	cpl.FillDirection = Enum.FillDirection.Horizontal
+	cpl.SortOrder = Enum.SortOrder.LayoutOrder
+	cpl.Padding = UDim.new(0, 4)
+	cpl.Parent = cPlayers
+	_compactPlayersRow = cPlayers
 
-	local pauseOv = Instance.new("Frame")
-	pauseOv.Name = "PauseOverlay"
-	pauseOv.Visible = Workspace:GetAttribute("Paused") == true
-	pauseOv.AnchorPoint = Vector2.new(0.5, 0.5)
-	pauseOv.Position = UDim2.fromScale(0.5, 0.45)
-	pauseOv.Size = UDim2.fromScale(0.62, 0.16)
-	pauseOv.BackgroundColor3 = PAL.Screen
-	pauseOv.Parent = gui
-	addStroke(pauseOv, PAL.Border, 3)
-	_pauseOverlay = pauseOv
-
-	local pLbl = Instance.new("TextLabel")
-	pLbl.Size = UDim2.fromScale(0.94, 0.8)
-	pLbl.AnchorPoint = Vector2.new(0.5, 0.5)
-	pLbl.Position = UDim2.fromScale(0.5, 0.5)
-	pLbl.BackgroundTransparency = 1
-	pLbl.FontFace = PIXEL_FONT
-	pLbl.TextScaled = true
-	pLbl.TextWrapped = true
-	pLbl.TextColor3 = PAL.Yellow
-	pLbl.Text = "ТЕХНИЧЕСКИЙ ПЕРЕРЫВ.\nНЕ СТУЧАТЬ."
-	pLbl.Parent = pauseOv
-	addTextLimit(pLbl, 10, 18)
-
-	local ackBtn = makePixelButton(
-		gui,
-		"✓ СЛЫШУ ДЕЖУРНОГО!",
-		PAL.HelpBg,
-		PAL.Help,
-		PAL.Yellow,
-		48
-	)
-	ackBtn.Name = "SoundCheckAck"
-	ackBtn.Visible = false
-	ackBtn.AnchorPoint = Vector2.new(0.5, 0.5)
-	ackBtn.Position = UDim2.fromScale(0.5, 0.65)
-	ackBtn.Size = UDim2.fromScale(0.36, 0.09)
-	ackBtn.Activated:Connect(function()
-		ackBtn.Visible = false
-		AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.6 })
-		sendCmd("SYS_SOUND_ACK", {})
-	end)
-	_soundCheckBtn = ackBtn
-end
-
-local function buildObserverCamera(gui: ScreenGui)
-	local button = makePixelButton(gui, "", PAL.DarkBtn, PAL.Service, PAL.Service, 48)
-	button.Name = "NextCamera"
-	button.AnchorPoint = Vector2.new(0.5, 1)
-	button.Size = UDim2.fromScale(0.35, 0.15)
-	button.Position = UDim2.fromScale(0.5, 0.97)
-	button.Visible = false
-	local bounds = Instance.new("UISizeConstraint")
-	bounds.MaxSize = Vector2.new(340, 56)
-	bounds.MinSize = Vector2.new(150, 48)
-	bounds.Parent = button
-	button.Activated:Connect(function()
-		sendCmd("SYS_NEXT_CAMERA", {})
-	end)
-	local player = Players.LocalPlayer
-	local following = false
-	local function refresh()
-		local id = player:GetAttribute("ObservingUserId")
-		local target = if typeof(id) == "number" then Players:GetPlayerByUserId(id) else nil
-		local riding = Workspace:GetAttribute("ElevatorDestination") ~= nil
-		button.Visible = target ~= nil and not riding and _viewMode == "Collapsed"
-		if not target and not following then
-			return
-		end
-		local camera = Workspace.CurrentCamera
-		if riding or not camera or camera.CameraType ~= Enum.CameraType.Custom then
-			return
-		end
-		local char = (target or player).Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if target then
-			button.Text = (if hum then "КАМЕРА  " else "СВЯЗЬ…  ")
-				.. target.DisplayName
-				.. "  ▸"
-		end
-		if hum then
-			following = target ~= nil
-			if camera.CameraSubject ~= hum then
-				camera.CameraSubject = hum
+	local bFree = makeButton(
+		bar,
+		"Своб.",
+		UDim2.fromOffset(56, 30),
+		C_CARD,
+		C_CREAM,
+		10,
+		function()
+			if _camMode == "FreeCam" then
+				clearObservation()
+			else
+				enterFreeCam()
 			end
 		end
-	end
-	_trove:Add(task.spawn(function()
-		while true do
-			refresh()
-			task.wait(0.2)
+	)
+	bFree.LayoutOrder = 3
+	local bPov = makeButton(
+		bar,
+		"Ракурс",
+		UDim2.fromOffset(62, 30),
+		C_CARD,
+		C_CREAM,
+		10,
+		function()
+			if _camTargetUserId ~= nil then
+				setCameraObservePlayer(
+					_camTargetUserId,
+					if _camMode == "POV" then "Follow" else "POV"
+				)
+			end
 		end
-	end))
-end
-
-local function buildAdminGui(playerGui: PlayerGui)
-	local existing = playerGui:FindFirstChild("PultAdminUI")
-	if existing ~= nil then
-		existing:Destroy()
-	end
-
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "PultAdminUI"
-	gui.ResetOnSpawn = false
-	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
-	gui.DisplayOrder = 35
-	gui.Parent = playerGui
-	_trove:Add(gui)
-	_pultGui = gui
-	buildObserverCamera(gui)
-
-	-- 1. Свёрнутый режим: кнопка 48×48 и быстрые команды слева вверху
-	local col = Instance.new("Frame")
-	col.Name = "CollapsedBar"
-	col.AnchorPoint = Vector2.zero
-	col.Position = UDim2.fromScale(0.01, 0.01)
-	col.Size = UDim2.fromOffset(216, 48)
-	col.BackgroundTransparency = 1
-	col.Parent = gui
-	_collapsedBar = col
-
-	local cLayout = Instance.new("UIListLayout")
-	cLayout.FillDirection = Enum.FillDirection.Horizontal
-	cLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	cLayout.Padding = UDim.new(0, 6)
-	cLayout.Parent = col
-
-	local hotPanic = makePixelButton(col, "!!", PAL.TrollBg, PAL.Troll, PAL.Yellow, 48)
-	hotPanic.Size = UDim2.fromOffset(48, 48)
-	hotPanic.Activated:Connect(function()
-		sendCmd("G_PANIC", {})
-	end)
-
-	local hotPause = makePixelButton(col, "||", PAL.ServiceBg, PAL.Service, PAL.Service, 48)
-	hotPause.Size = UDim2.fromOffset(48, 48)
-	hotPause.Activated:Connect(function()
-		sendCmd("G_PAUSE", {})
-	end)
-
-	local hotDrawer = makePixelButton(col, "ШТ", PAL.DarkBtn, PAL.Border, PAL.White, 48)
-	hotDrawer.Size = UDim2.fromOffset(48, 48)
-	hotDrawer.Activated:Connect(function()
-		setViewMode("Drawer")
-	end)
-
-	local keyBtn = makePixelButton(col, "ПНС", PAL.Case, PAL.CaseDark, PAL.Screen, 48)
-	keyBtn.Name = "OpenPult"
-	keyBtn.Size = UDim2.fromOffset(54, 48)
-	local function fitBar()
-		hotDrawer.Visible = gui.AbsoluteSize.X >= 870
-		hotPause.Visible = gui.AbsoluteSize.X >= 650
-	end
-	_trove:Connect(gui:GetPropertyChangedSignal("AbsoluteSize"), fitBar)
-	fitBar()
-	local shop = playerGui:FindFirstChild("ShopUI")
-	if shop and shop:IsA("ScreenGui") then
-		local function syncShop()
-			gui.Enabled = not shop.Enabled
+	)
+	bPov.LayoutOrder = 4
+	_compactPauseBtn = makeButton(
+		bar,
+		"||",
+		UDim2.fromOffset(38, 30),
+		C_AMBER_DIM,
+		C_CREAM,
+		12,
+		function()
+			sendCmd("G_PAUSE")
 		end
-		_trove:Connect(shop:GetPropertyChangedSignal("Enabled"), syncShop)
-		syncShop()
-	end
-	keyBtn.Activated:Connect(function()
-		setViewMode("Open")
-	end)
-
-	local led = Instance.new("Frame")
-	led.Name = "StatusLed"
-	led.AnchorPoint = Vector2.new(1, 0)
-	led.Position = UDim2.new(1, -4, 0, 4)
-	led.Size = UDim2.fromOffset(10, 10)
-	led.BackgroundColor3 = PAL.Yellow
-	led.Parent = keyBtn
-	local ledCorner = Instance.new("UICorner")
-	ledCorner.CornerRadius = UDim.new(0.5, 0)
-	ledCorner.Parent = led
-	_statusLed = led
-
-	-- 2. Шторка сверху (20% экрана, джойстик и прыжок свободны)
-	local drawer = Instance.new("Frame")
-	drawer.Name = "DrawerBar"
-	drawer.Visible = false
-	drawer.AnchorPoint = Vector2.new(0.5, 0)
-	drawer.Position = UDim2.fromScale(0.5, 0.01)
-	drawer.Size = UDim2.fromScale(0.86, 0.14)
-	drawer.BackgroundColor3 = PAL.Case
-	drawer.Parent = gui
-	addStroke(drawer, PAL.CaseDark, 2)
-	_drawerBar = drawer
-
-	local dInner = Instance.new("Frame")
-	dInner.Position = UDim2.fromOffset(6, 6)
-	dInner.Size = UDim2.new(1, -12, 1, -12)
-	dInner.BackgroundColor3 = PAL.Screen
-	dInner.Parent = drawer
-	addStroke(dInner, PAL.Border, 2)
-
-	local dStatus = Instance.new("TextLabel")
-	dStatus.Position = UDim2.fromScale(0.02, 0.06)
-	dStatus.Size = UDim2.fromScale(0.96, 0.36)
-	dStatus.BackgroundTransparency = 1
-	dStatus.FontFace = PIXEL_FONT
-	dStatus.TextXAlignment = Enum.TextXAlignment.Left
-	dStatus.TextScaled = true
-	dStatus.TextColor3 = PAL.Amber
-	dStatus.Text = "ПНС-66 · ШТОРКА"
-	dStatus.Parent = dInner
-	addTextLimit(dStatus, 7, 11)
-	_drawerPlayersLabel = dStatus
-
-	local dBtns = Instance.new("Frame")
-	dBtns.Position = UDim2.fromScale(0.02, 0.46)
-	dBtns.Size = UDim2.fromScale(0.96, 0.48)
-	dBtns.BackgroundTransparency = 1
-	dBtns.Parent = dInner
-
-	local db1 =
-		makePixelButton(dBtns, "!! ВСЁ ПЛОХО", PAL.TrollBg, PAL.Troll, PAL.Yellow, 28)
-	db1.Size = UDim2.fromScale(0.26, 1)
-	db1.Activated:Connect(function()
-		sendCmd("G_PANIC", {})
-	end)
-
-	local db2 =
-		makePixelButton(dBtns, "ТЕХПЕРЕРЫВ", PAL.ServiceBg, PAL.Service, PAL.Service, 28)
-	db2.Position = UDim2.fromScale(0.28, 0)
-	db2.Size = UDim2.fromScale(0.24, 1)
-	db2.Activated:Connect(function()
-		sendCmd("G_PAUSE", {})
-	end)
-
-	local db3 = makePixelButton(dBtns, "ОТКРЫТЬ", PAL.HelpBg, PAL.Help, PAL.White, 28)
-	db3.Position = UDim2.fromScale(0.54, 0)
-	db3.Size = UDim2.fromScale(0.22, 1)
-	db3.Activated:Connect(function()
-		setViewMode("Open")
-	end)
-
-	local db4 = makePixelButton(dBtns, "СВЕРНУТЬ", PAL.DarkBtn, PAL.Border, PAL.White, 28)
-	db4.Position = UDim2.fromScale(0.78, 0)
-	db4.Size = UDim2.fromScale(0.22, 1)
-	db4.Activated:Connect(function()
-		setViewMode("Collapsed")
-	end)
-
-	-- 3. Полная правая панель (бежевый корпус 1999 + чёрный CRT-экран)
-	local caseFrame = Instance.new("Frame")
-	caseFrame.Name = "PultPanelCase"
-	caseFrame.Visible = false
-	caseFrame.AnchorPoint = Vector2.new(1, 0.5)
-	caseFrame.Position = UDim2.fromScale(0.99, 0.50)
-	caseFrame.Size = UDim2.fromScale(0.56, 0.96)
-	caseFrame.BackgroundColor3 = PAL.Case
-	caseFrame.Parent = gui
-	addStroke(caseFrame, PAL.CaseDark, 3)
-	_panelCase = caseFrame
-
-	local caseLimit = Instance.new("UISizeConstraint")
-	caseLimit.MinSize = Vector2.new(286, 244)
-	caseLimit.MaxSize = Vector2.new(440, 680)
-	caseLimit.Parent = caseFrame
-
-	-- Шапка бежевого корпуса с винтами, тумблером СТЕКЛО и кнопками сворачивания
-	local topTitle = Instance.new("TextLabel")
-	topTitle.Position = UDim2.fromOffset(10, 4)
-	topTitle.Size = UDim2.new(1, -178, 0, 48)
-	topTitle.BackgroundTransparency = 1
-	topTitle.FontFace = PIXEL_FONT
-	topTitle.TextXAlignment = Enum.TextXAlignment.Left
-	topTitle.TextScaled = true
-	topTitle.TextColor3 = PAL.Screen
-	topTitle.Text = "ПНС-66 · ПУЛЬТ"
-	topTitle.Parent = caseFrame
-	addTextLimit(topTitle, 7, 11)
-
-	local glassBtn = makePixelButton(caseFrame, "СТК", PAL.DarkBtn, PAL.CaseDark, PAL.White, 22)
-	glassBtn.AnchorPoint = Vector2.new(1, 0)
-	glassBtn.Name = "glassBtn"
-	glassBtn.Position = UDim2.new(1, -110, 0, 4)
-	glassBtn.Size = UDim2.fromOffset(48, 48)
-	glassBtn.Activated:Connect(function()
-		_glassMode = not _glassMode
-		if _panelCase ~= nil and _panelScreen ~= nil then
-			_panelCase.BackgroundTransparency = if _glassMode then 0.45 else 0
-			_panelScreen.BackgroundTransparency = if _glassMode then 0.4 else 0
+	)
+	_compactPauseBtn.LayoutOrder = 5
+	local bStop = makeButton(
+		bar,
+		"Стоп",
+		UDim2.fromOffset(48, 30),
+		C_RED_DARK,
+		C_CREAM,
+		10,
+		function()
+			sendCmd("V_MUTE")
 		end
-	end)
+	)
+	bStop.LayoutOrder = 6
+	local bOpen = makeButton(
+		bar,
+		"ПУЛЬТ [F4]",
+		UDim2.fromOffset(108, 30),
+		C_AMBER,
+		C_BG,
+		11,
+		function()
+			setExpanded(true)
+			rebuildContent()
+		end
+	)
+	bOpen.LayoutOrder = 7
 
-	local minBtn = makePixelButton(caseFrame, "_", PAL.DarkBtn, PAL.CaseDark, PAL.Yellow, 22)
-	minBtn.AnchorPoint = Vector2.new(1, 0)
-	minBtn.Name = "minBtn"
-	minBtn.Position = UDim2.new(1, -58, 0, 4)
-	minBtn.Size = UDim2.fromOffset(48, 48)
-	minBtn.Activated:Connect(function()
-		setViewMode("Drawer")
-	end)
+	-- Bottom observation badge
+	local obsBadge = Instance.new("Frame")
+	obsBadge.Size = UDim2.fromOffset(460, 30)
+	obsBadge.Position = UDim2.new(0.5, 0, 1, -18)
+	obsBadge.AnchorPoint = Vector2.new(0.5, 1)
+	obsBadge.BackgroundColor3 = C_BG
+	obsBadge.BackgroundTransparency = 0.15
+	obsBadge.Visible = false
+	obsBadge.Parent = gui
+	addCorner(obsBadge, 5)
+	addStroke(obsBadge, C_AMBER_DIM, 1)
+	_obsBadge = obsBadge
+	_obsBadgeLbl = makeLabel(
+		obsBadge,
+		"",
+		UDim2.fromScale(1, 1),
+		12,
+		C_CREAM,
+		FONT_MONO,
+		Enum.TextXAlignment.Center
+	)
 
-	local closeBtn = makePixelButton(caseFrame, "X", PAL.TrollBg, PAL.Troll, PAL.White, 22)
-	closeBtn.AnchorPoint = Vector2.new(1, 0)
-	closeBtn.Name = "closeBtn"
-	closeBtn.Position = UDim2.new(1, -6, 0, 4)
-	closeBtn.Size = UDim2.fromOffset(48, 48)
-	closeBtn.Activated:Connect(function()
-		setViewMode("Collapsed")
-	end)
+	-- Expanded Console Window
+	local panel = Instance.new("Frame")
+	panel.Name = "ExpandedConsole"
+	panel.Size = UDim2.fromScale(0.84, 0.84)
+	panel.Position = UDim2.fromScale(0.5, 0.5)
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.BackgroundColor3 = C_BG
+	panel.BackgroundTransparency = 0.04
+	panel.BorderSizePixel = 0
+	panel.Visible = false
+	panel.Parent = gui
+	addCorner(panel, 8)
+	addStroke(panel, C_AMBER_DIM, 2)
+	local sz = Instance.new("UISizeConstraint")
+	sz.MinSize = Vector2.new(760, 480)
+	sz.MaxSize = Vector2.new(1120, 720)
+	sz.Parent = panel
+	_rootPanel = panel
 
-	-- Чёрный CRT-экран внутри корпуса
-	local screen = Instance.new("Frame")
-	screen.Name = "CrtScreen"
-	screen.Position = UDim2.fromOffset(8, 56)
-	screen.Size = UDim2.new(1, -16, 1, -64)
-	screen.BackgroundColor3 = PAL.Screen
-	screen.Parent = caseFrame
-	addStroke(screen, PAL.Border, 3)
-	_panelScreen = screen
+	-- Top Header
+	local header = Instance.new("Frame")
+	header.Size = UDim2.new(1, 0, 0, 48)
+	header.BackgroundColor3 = C_PANEL
+	header.BorderSizePixel = 0
+	header.Parent = panel
+	addCorner(header, 8)
+	addPadding(header, 12, 6)
 
-	local hStage = Instance.new("TextLabel")
-	hStage.Position = UDim2.fromOffset(8, 6)
-	hStage.Size = UDim2.new(1, -16, 0, 16)
-	hStage.BackgroundTransparency = 1
-	hStage.FontFace = PIXEL_FONT
-	hStage.TextXAlignment = Enum.TextXAlignment.Left
-	hStage.TextScaled = true
-	hStage.TextColor3 = PAL.Amber
-	hStage.Text = "ЭТАП 1 · СКЛАД #66"
-	hStage.Parent = screen
-	addTextLimit(hStage, 7, 10)
-	_headerStageLabel = hStage
+	local hLayout = Instance.new("UIListLayout")
+	hLayout.FillDirection = Enum.FillDirection.Horizontal
+	hLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	hLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	hLayout.Padding = UDim.new(0, 10)
+	hLayout.Parent = header
 
-	local hPlayers = Instance.new("TextLabel")
-	hPlayers.Position = UDim2.fromOffset(8, 24)
-	hPlayers.Size = UDim2.new(1, -16, 0, 14)
-	hPlayers.BackgroundTransparency = 1
-	hPlayers.FontFace = PIXEL_FONT
-	hPlayers.TextXAlignment = Enum.TextXAlignment.Left
-	hPlayers.TextScaled = true
-	hPlayers.TextColor3 = PAL.White
-	hPlayers.Text = "ПОДКЛЮЧЕНИЕ..."
-	hPlayers.Parent = screen
-	addTextLimit(hPlayers, 6, 9)
-	_headerPlayersLabel = hPlayers
+	local hBrand =
+		makeLabel(header, "ПУЛЬТ #66", UDim2.fromOffset(102, 32), 14, C_AMBER, FONT_HEAD)
+	hBrand.LayoutOrder = 1
+	_headerStageLbl =
+		makeLabel(header, "Лобби", UDim2.fromOffset(175, 32), 12, C_CREAM, FONT_HEAD)
+	_headerStageLbl.LayoutOrder = 2
+	_headerTimerLbl = makeLabel(header, "00:00", UDim2.fromOffset(62, 32), 14, C_GREEN, FONT_MONO)
+	_headerTimerLbl.LayoutOrder = 3
+	_headerVoiceLbl =
+		makeLabel(header, "Эфир тих", UDim2.fromOffset(170, 32), 11, C_MUTED, FONT_BODY)
+	_headerVoiceLbl.LayoutOrder = 4
+	_headerPauseBtn = makeButton(
+		header,
+		"|| ПАУЗА",
+		UDim2.fromOffset(96, 30),
+		C_AMBER_DIM,
+		C_CREAM,
+		11,
+		function()
+			sendCmd("G_PAUSE")
+		end
+	)
+	_headerPauseBtn.LayoutOrder = 5
+	local hMute = makeButton(
+		header,
+		"СТОП РЕЧЬ",
+		UDim2.fromOffset(92, 30),
+		C_RED_DARK,
+		C_CREAM,
+		10,
+		function()
+			sendCmd("V_MUTE")
+		end
+	)
+	hMute.LayoutOrder = 6
+	local hClose = makeButton(
+		header,
+		"СВЕРНУТЬ [F4]",
+		UDim2.fromOffset(112, 30),
+		C_CARD,
+		C_CREAM,
+		10,
+		function()
+			setExpanded(false)
+		end
+	)
+	hClose.LayoutOrder = 7
 
-	-- 4 вкладки
-	local tabsBar = Instance.new("Frame")
-	tabsBar.Position = UDim2.fromOffset(6, 44)
-	tabsBar.Size = UDim2.new(1, -12, 0, 48)
-	tabsBar.BackgroundTransparency = 1
-	tabsBar.Parent = screen
+	-- Inline Admin Feedback Bar
+	local fbBar = Instance.new("Frame")
+	fbBar.Size = UDim2.new(1, -16, 0, 26)
+	fbBar.Position = UDim2.fromOffset(8, 52)
+	fbBar.BackgroundColor3 = C_GREEN_DARK
+	fbBar.BorderSizePixel = 0
+	fbBar.Visible = false
+	fbBar.Parent = panel
+	addCorner(fbBar, 4)
+	_feedbackBar = fbBar
+	_feedbackLbl = makeLabel(fbBar, "", UDim2.new(1, -16, 1, 0), 11, C_CREAM, FONT_BODY)
+	_feedbackLbl.Position = UDim2.fromOffset(8, 0)
 
-	local tLayout = Instance.new("UIListLayout")
-	tLayout.FillDirection = Enum.FillDirection.Horizontal
-	tLayout.Padding = UDim.new(0.015, 0)
-	tLayout.Parent = tabsBar
+	-- Left Sidebar (9 sections)
+	local sidebar = Instance.new("Frame")
+	sidebar.Size = UDim2.new(0, 178, 1, -90)
+	sidebar.Position = UDim2.fromOffset(8, 84)
+	sidebar.BackgroundColor3 = C_PANEL
+	sidebar.BorderSizePixel = 0
+	sidebar.Parent = panel
+	addCorner(sidebar, 6)
+	addPadding(sidebar, 6, 6)
+	local sbLayout = Instance.new("UIListLayout")
+	sbLayout.Padding = UDim.new(0, 4)
+	sbLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	sbLayout.Parent = sidebar
 
-	local tabsSpec: { { Id: TabName, Label: string } } = {
-		{ Id = "Shift", Label = "СМЕНА" },
-		{ Id = "Balance", Label = "БАЛАНС" },
-		{ Id = "Stage", Label = "ЭТАП" },
-		{ Id = "Voice", Label = "ГОЛОС" },
-	}
-	for _, spec in ipairs(tabsSpec) do
-		local tb = makePixelButton(tabsBar, spec.Label, PAL.DarkBtn, PAL.Border, PAL.White, 28)
-		tb.Size = UDim2.fromScale(0.238, 1)
-		tb.Activated:Connect(function()
-			_activeTab = spec.Id
-			AudioController.PlaySfx("FlashlightClick", { VolumeScale = 0.45 })
-			rebuildActiveTab()
-		end)
-		_tabButtons[spec.Id] = tb
+	for _, sec in ipairs(PultConfig.Sections) do
+		local btn = makeButton(
+			sidebar,
+			sec.Title,
+			UDim2.new(1, 0, 0, 34),
+			if sec.Id == _activeSection then C_AMBER_DIM else C_PANEL,
+			if sec.Id == _activeSection then C_CREAM else C_MUTED,
+			11,
+			function()
+				_activeSection = sec.Id
+				for id, b in pairs(_sidebarButtons) do
+					local act = id == _activeSection
+					b.BackgroundColor3 = if act then C_AMBER_DIM else C_PANEL
+					b.TextColor3 = if act then C_CREAM else C_MUTED
+				end
+				rebuildContent()
+			end
+		)
+		btn.TextXAlignment = Enum.TextXAlignment.Left
+		btn.LayoutOrder = sec.Order
+		addPadding(btn, 8, 0)
+		_sidebarButtons[sec.Id] = btn
 	end
 
-	-- Контентная область с прокруткой
+	-- Right Scrolling Content
 	local scroll = Instance.new("ScrollingFrame")
-	scroll.Name = "TabContent"
-	scroll.Position = UDim2.fromOffset(6, 98)
-	scroll.Size = UDim2.new(1, -12, 1, -104)
+	scroll.Size = UDim2.new(1, -202, 1, -90)
+	scroll.Position = UDim2.fromOffset(194, 84)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
-	scroll.ScrollBarThickness = 5
+	scroll.CanvasSize = UDim2.fromOffset(0, 0)
 	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-	scroll.Parent = screen
+	scroll.ScrollBarThickness = 6
+	scroll.ScrollBarImageColor3 = C_AMBER_DIM
+	scroll.Parent = panel
 	_contentScroll = scroll
 
-	local sLayout = Instance.new("UIListLayout")
-	sLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	sLayout.Padding = UDim.new(0, 6)
-	sLayout.Parent = scroll
+	-- Admin-only Confirm Modal
+	local conf = Instance.new("Frame")
+	conf.Size = UDim2.fromScale(1, 1)
+	conf.BackgroundColor3 = Color3.new(0, 0, 0)
+	conf.BackgroundTransparency = 0.45
+	conf.Visible = false
+	conf.ZIndex = 20
+	conf.Parent = panel
+	_confirmOverlay = conf
 
-	local sPad = Instance.new("UIPadding")
-	sPad.PaddingRight = UDim.new(0, 6)
-	sPad.PaddingBottom = UDim.new(0, 10)
-	sPad.Parent = scroll
+	local cBox = Instance.new("Frame")
+	cBox.Size = UDim2.fromOffset(380, 175)
+	cBox.Position = UDim2.fromScale(0.5, 0.5)
+	cBox.AnchorPoint = Vector2.new(0.5, 0.5)
+	cBox.BackgroundColor3 = C_PANEL
+	cBox.Parent = conf
+	addCorner(cBox, 8)
+	addStroke(cBox, C_RED, 2)
+	addPadding(cBox, 16, 14)
+
+	_confirmTitleLbl = makeLabel(
+		cBox,
+		"Подтверждение",
+		UDim2.new(1, 0, 0, 24),
+		15,
+		C_AMBER,
+		FONT_HEAD
+	)
+	_confirmDescLbl = makeLabel(
+		cBox,
+		"",
+		UDim2.new(1, 0, 0, 68),
+		12,
+		C_CREAM,
+		FONT_BODY,
+		Enum.TextXAlignment.Left,
+		true
+	)
+	_confirmDescLbl.Position = UDim2.fromOffset(0, 30)
+
+	local cRow = makeFlowRow(cBox, 36)
+	cRow.Position = UDim2.new(0, 0, 1, -36)
+	makeButton(
+		cRow,
+		"ПОДТВЕРДИТЬ",
+		UDim2.fromOffset(160, 34),
+		C_RED,
+		C_CREAM,
+		12,
+		function()
+			conf.Visible = false
+			local cb = _confirmCallback
+			_confirmCallback = nil
+			if cb ~= nil then
+				cb()
+			end
+		end
+	)
+	makeButton(cRow, "ОТМЕНА", UDim2.fromOffset(160, 34), C_CARD, C_CREAM, 12, function()
+		conf.Visible = false
+		_confirmCallback = nil
+	end)
+
+	setExpanded(false)
+end
+
+local function showSoundCheckForAll()
+	if _localPlayer == nil then
+		return
+	end
+	local pg = _localPlayer:FindFirstChildOfClass("PlayerGui")
+	if pg == nil then
+		return
+	end
+	if _soundCheckOverlay ~= nil then
+		_soundCheckOverlay:Destroy()
+	end
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "Station66SoundCheck"
+	sg.ResetOnSpawn = false
+	sg.DisplayOrder = 95
+	sg.Parent = pg
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(220, 54)
+	btn.Position = UDim2.fromScale(0.5, 0.78)
+	btn.AnchorPoint = Vector2.new(0.5, 0.5)
+	btn.BackgroundColor3 = C_AMBER
+	btn.TextColor3 = C_BG
+	btn.Font = FONT_HEAD
+	btn.TextSize = 16
+	btn.Text = "СЛЫШУ ✓"
+	btn.Parent = sg
+	addCorner(btn, 8)
+	btn.Activated:Connect(function()
+		sendCmd("SYS_SOUND_ACK")
+		sg:Destroy()
+		_soundCheckOverlay = nil
+	end)
+	_soundCheckOverlay = sg :: any
+	task.delay(15, function()
+		if sg.Parent ~= nil then
+			sg:Destroy()
+		end
+	end)
+end
+
+local function playRemoteSfx(sfxId: string, volScale: number)
+	local spec = AudioConfig.Sfx[sfxId]
+	if spec == nil then
+		return
+	end
+	local snd = Instance.new("Sound")
+	snd.SoundId = spec.SoundId
+	snd.Volume = (spec.Volume or 0.7) * volScale
+	snd.Parent = SoundService
+	snd:Play()
+	task.delay(6, function()
+		if snd.Parent ~= nil then
+			snd:Destroy()
+		end
+	end)
 end
 
 function PultController.Init()
@@ -1737,85 +2669,175 @@ function PultController.Init()
 end
 
 function PultController.Start()
-	local localPlayer = Players.LocalPlayer
-	local playerGui = SafeWait.WaitForChildWarn(localPlayer, "PlayerGui")
-	if playerGui == nil or not playerGui:IsA("PlayerGui") then
+	_cmdEvt = RemoteNames.GetEvent(RemoteNames.Events.PultCommand)
+	local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.PultState)
+	if stateEvt == nil then
 		return
 	end
 
-	_isAdmin = RunService:IsStudio()
-		or PultConfig.IsAdminPlayer(localPlayer)
-		or localPlayer:GetAttribute("IsPultAdmin") == true
-
-	buildSharedOverlay(playerGui)
-	if _isAdmin then
-		buildAdminGui(playerGui)
-	end
-
-	local function updateWaiting()
-		if _waitBanner then
-			_waitBanner.Visible = not _isAdmin
-				and Workspace:GetAttribute("ShiftStarted") ~= true
-				and Workspace:GetAttribute("FinaleActive") ~= true
+	_trove:Connect(stateEvt.OnClientEvent, function(payload: unknown)
+		if typeof(payload) ~= "table" then
+			return
 		end
-	end
-	_trove:Connect(Workspace:GetAttributeChangedSignal("ShiftStarted"), updateWaiting)
-	_trove:Connect(Workspace:GetAttributeChangedSignal("FinaleActive"), updateWaiting)
-	updateWaiting()
-
-	_trove:Connect(Workspace:GetAttributeChangedSignal("Paused"), function()
-		if _pauseOverlay ~= nil then
-			_pauseOverlay.Visible = Workspace:GetAttribute("Paused") == true
+		local data = payload :: { [string]: any }
+		if data.Kind == "PlaySfx" and typeof(data.SfxId) == "string" then
+			playRemoteSfx(data.SfxId, tonumber(data.VolumeScale) or 0.9)
+			return
+		elseif data.Kind == "SoundCheck" then
+			showSoundCheckForAll()
+			return
+		elseif data.Kind == "Snapshot" then
+			if not isAdminLocal() then
+				return
+			end
+			if not _built then
+				buildConsoleUi()
+			end
+			_snapshot = data
+			updateHeaders(data)
+			if
+				_expanded
+				and os.clock() - _lastContentRebuild >= 0.45
+				and UserInputService:GetFocusedTextBox() == nil
+			then
+				local key = tostring(data.Stage) .. "|" .. _activeSection
+				if
+					_activeSection ~= "Voice"
+					or key ~= _lastRenderedKey
+					or data.ActiveVoice ~= nil
+				then
+					_lastRenderedKey = key
+					rebuildContent()
+				end
+			end
 		end
 	end)
 
-	local stateEvt = RemoteNames.GetEvent(RemoteNames.Events.PultState)
-	if stateEvt ~= nil then
-		_trove:Connect(stateEvt.OnClientEvent, function(payload: unknown)
-			if typeof(payload) ~= "table" then
-				return
-			end
-			local data = payload :: { [string]: any }
-			if data.Kind == "SoundCheck" then
-				if _soundCheckBtn ~= nil then
-					_soundCheckBtn.Visible = true
-				end
-			elseif data.Kind == "PlaySfx" and typeof(data.SfxId) == "string" then
-				AudioController.PlaySfx(data.SfxId, {
-					VolumeScale = if typeof(data.VolumeScale) == "number"
-						then data.VolumeScale
-						else 0.9,
-				})
-			elseif data.Kind == "Snapshot" and _isAdmin then
-				_lastSnap = data
-				updateHeadersFromSnapshot(data)
-				if
-					_viewMode == "Open"
-					and not _isHoldingAction
-					and _activeTab ~= "Voice"
-					and os.clock() >= _uiFreezeUntil
-				then
-					rebuildActiveTab()
-				end
-			end
-		end)
+	if not isAdminLocal() then
+		return
 	end
 
-	-- Синхронизация местного времени телефона ведущего до полуночи (00:00)
-	if _isAdmin then
-		_trove:Add(task.spawn(function()
-			while true do
-				local t = os.date("*t")
-				local secToMidnight = (23 - t.hour) * 3600 + (59 - t.min) * 60 + (60 - t.sec)
-				sendCmd("SYS_MIDNIGHT", { Seconds = secToMidnight })
-				task.wait(30)
+	buildConsoleUi()
+
+	_trove:Connect(UserInputService.InputBegan, function(input: InputObject, gp: boolean)
+		if input.KeyCode == Enum.KeyCode.F4 then
+			setExpanded(not _expanded)
+			if _expanded then
+				rebuildContent()
 			end
-		end))
-	end
+			return
+		end
+		if gp then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.P then
+			setExpanded(not _expanded)
+			if _expanded then
+				rebuildContent()
+			end
+		elseif input.UserInputType == Enum.UserInputType.MouseButton2 and _camMode == "FreeCam" then
+			_rmbDragging = true
+		end
+	end)
+
+	_trove:Connect(UserInputService.InputEnded, function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			_rmbDragging = false
+		end
+	end)
+
+	_trove:Connect(UserInputService.InputChanged, function(input: InputObject)
+		if _camMode ~= "FreeCam" then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseMovement and _rmbDragging then
+			_freeCamYaw -= input.Delta.X * 0.0045
+			_freeCamPitch = math.clamp(_freeCamPitch - input.Delta.Y * 0.0045, -1.45, 1.45)
+		elseif input.UserInputType == Enum.UserInputType.MouseWheel then
+			_freeCamSpeed = math.clamp(_freeCamSpeed + input.Position.Z * 6, 10, 140)
+		end
+	end)
+
+	_trove:Connect(RunService.RenderStepped, function(dt: number)
+		_fpsValue = _fpsValue * 0.9 + (1 / math.max(dt, 0.001)) * 0.1
+		if _camMode == "Off" then
+			return
+		end
+		local cam = Workspace.CurrentCamera
+		if cam == nil then
+			return
+		end
+		if _camMode == "FreeCam" then
+			cam.CameraType = Enum.CameraType.Scriptable
+			local rot = CFrame.Angles(0, _freeCamYaw, 0) * CFrame.Angles(_freeCamPitch, 0, 0)
+			local move = Vector3.zero
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+				move += Vector3.new(0, 0, -1)
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+				move += Vector3.new(0, 0, 1)
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+				move += Vector3.new(-1, 0, 0)
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+				move += Vector3.new(1, 0, 0)
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.E) then
+				move += Vector3.new(0, 1, 0)
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Q) then
+				move += Vector3.new(0, -1, 0)
+			end
+			local boost = if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then 2.4 else 1.0
+			if move.Magnitude > 0 then
+				_freeCamPos += rot:VectorToWorldSpace(move.Unit) * _freeCamSpeed * boost * dt
+			end
+			cam.CFrame = CFrame.new(_freeCamPos) * rot
+			if os.clock() - _lastFreeFocusSent >= 0.6 then
+				_lastFreeFocusSent = os.clock()
+				sendCmd("OBS_FREECAM_FOCUS", { Position = _freeCamPos })
+			end
+		elseif _camMode == "Location" and _camLocationId ~= nil then
+			for _, loc in ipairs(PultConfig.LocationCameras) do
+				if loc.Id == _camLocationId then
+					cam.CameraType = Enum.CameraType.Scriptable
+					cam.CFrame = CFrame.lookAt(loc.Position, loc.LookAt)
+					break
+				end
+			end
+		elseif (_camMode == "Follow" or _camMode == "POV") and _camTargetUserId ~= nil then
+			local snap = _snapshot
+			if snap ~= nil and snap.Boss66CutsceneActive == true then
+				return
+			end
+			local target = Players:GetPlayerByUserId(_camTargetUserId)
+			local char = target and target.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local head = char and char:FindFirstChild("Head")
+			if _camMode == "Follow" then
+				if hum ~= nil then
+					cam.CameraType = Enum.CameraType.Custom
+					cam.CameraSubject = hum
+				end
+			elseif _camMode == "POV" and head ~= nil and head:IsA("BasePart") then
+				cam.CameraType = Enum.CameraType.Scriptable
+				cam.CFrame =
+					CFrame.lookAt(head.Position, head.Position + head.CFrame.LookVector * 12)
+			end
+		end
+	end)
 end
 
 function PultController.Destroy()
+	PlayerAnimController.SetLocalPreviewClip(nil)
+	_previewAnimLabel = "Выкл"
+	_contentTrove:Clean()
 	_trove:Clean()
+	if _gui ~= nil then
+		_gui:Destroy()
+		_gui = nil
+	end
 end
 
 return PultController

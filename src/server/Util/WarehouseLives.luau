@@ -99,6 +99,20 @@ function WarehouseLives.ReleaseToken(token: any)
 	_spent[token] = nil
 end
 
+function WarehouseLives.AdjustLives(delta: number): number
+	if not _active then
+		return _lives
+	end
+	local nextLives = math.clamp(_lives + math.round(delta), 1, WarehouseLives.MaxLives)
+	_lives = nextLives
+	if nextLives > 0 and _breached then
+		_breached = false
+		Workspace:SetAttribute("WarehouseBreachAt", nil)
+	end
+	syncAttributes()
+	return _lives
+end
+
 function WarehouseLives.GrantSafe(player: Player, seconds: number?)
 	_safeUntil[player] = RoundClock.Now() + (seconds or WarehouseLives.SafeSeconds)
 end
